@@ -130,6 +130,10 @@
         </array>
       </dict>
     </dict>
+    <!-- Local Live Activities for a plan that is underway. This does not
+         register push-to-start or push updates. -->
+    <key>NSSupportsLiveActivities</key>
+    <true />
     <!-- â”€â”€ App Transport Security â”€â”€ -->
     <key>NSAppTransportSecurity</key>
     <dict>

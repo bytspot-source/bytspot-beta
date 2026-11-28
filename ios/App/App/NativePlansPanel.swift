@@ -1926,6 +1926,16 @@ struct NativePlansPanel: View {
                   sessionStore.authenticatedUserID == userID else { return }
             plans = loaded
             errorMessage = nil
+            let snapshot = loaded
+            let api = client
+            let store = sessionStore
+            let stillSignedIn: @escaping () -> Bool = { [weak store] in
+                store?.canAttachBearerToken == true && store?.authenticatedUserID == userID
+            }
+            Task { @MainActor in
+                guard stillSignedIn() else { return }
+                await BytspotPlanSurfaceSync.apply(plans: snapshot, client: api, selfUserID: userID, stillCurrent: stillSignedIn)
+            }
         } catch {
             guard !Task.isCancelled, reloadGeneration == generation,
                   sessionStore.authenticatedUserID == userID else { return }

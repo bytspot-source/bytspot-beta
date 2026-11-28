@@ -4708,27 +4708,6 @@ struct NativeVenueSummary: Identifiable, Equatable {
     var control: NativeVenueControl = .listed
     /// The venues slug, when the payload sent one. Database ids are not slugs.
     var slug: String? = nil
-
-    /// `venues.getBySlug`. A vibe-match tap opens this place from the slug in
-    /// the push URL. A payload that is not a venue returns nil.
-    enum BySlug {
-        static let path = "/trpc/venues.getBySlug"
-
-        static func input(slug: String) -> [String: Any]? {
-            guard let slug = NativeBestTimeToGo.slug(slug) else { return nil }
-            return ["slug": slug]
-        }
-
-        static func summary(from payload: Any) -> NativeVenueSummary? {
-            guard var item = payload as? [String: Any] else { return nil }
-            if let crowd = item["crowd"] as? [String: Any],
-               crowd["label"] == nil,
-               let current = crowd["current"] as? [String: Any] {
-                item["crowd"] = current
-            }
-            return NativeTabContentSnapshot.canonicalVenue(from: item)
-        }
-    }
     /// Present only when this payload already included `bestTimeToGo`.
     var bestTimeToGo: NativeBestTimeToGo? = nil
 
@@ -6785,6 +6764,27 @@ final class NativeTabContentStore: ObservableObject {
         case "service": return "checkmark.seal.fill"
         default: return "mappin.and.ellipse"
         }
+    }
+}
+
+/// `venues.getBySlug`. A vibe-match tap opens this place from the slug in
+/// the push URL. A payload that is not a venue returns nil.
+enum NativeVenueBySlug {
+    static let path = "/trpc/venues.getBySlug"
+
+    static func input(slug: String) -> [String: Any]? {
+        guard let slug = NativeBestTimeToGo.slug(slug) else { return nil }
+        return ["slug": slug]
+    }
+
+    static func summary(from payload: Any) -> NativeVenueSummary? {
+        guard var item = payload as? [String: Any] else { return nil }
+        if let crowd = item["crowd"] as? [String: Any],
+           crowd["label"] == nil,
+           let current = crowd["current"] as? [String: Any] {
+            item["crowd"] = current
+        }
+        return NativeTabContentSnapshot.canonicalVenue(from: item)
     }
 }
 

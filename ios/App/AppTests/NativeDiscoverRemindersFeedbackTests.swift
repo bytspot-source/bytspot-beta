@@ -402,7 +402,7 @@ final class NativeDiscoverRemindersFeedbackTests: XCTestCase {
         XCTAssertEqual(blank.requestedTab, .discover)
         XCTAssertNil(blank.requestedDestination)
 
-        let summary = NativeVenueSummary.BySlug.summary(from: [
+        let summary = NativeVenueBySlug.summary(from: [
             "id": "venue-1", "name": "Daylight", "slug": "daylight", "address": "Midtown",
             "lat": 33.781, "lng": -84.3833, "category": "brunch",
             "crowd": ["current": ["level": 2, "label": "Busy", "source": "typical"], "history": []],
@@ -412,10 +412,10 @@ final class NativeDiscoverRemindersFeedbackTests: XCTestCase {
         XCTAssertEqual(summary?.checkInVenueID, "venue-1")
         XCTAssertEqual(summary?.name, "Daylight")
         XCTAssertEqual(summary?.crowd?.label, "Busy")
-        XCTAssertNil(NativeVenueSummary.BySlug.summary(from: ["id": "venue-1", "name": "Daylight", "slug": "daylight"]))
-        XCTAssertNil(NativeVenueSummary.BySlug.input(slug: " "))
-        XCTAssertEqual(NativeVenueSummary.BySlug.input(slug: "daylight")?["slug"] as? String, "daylight")
-        XCTAssertEqual(NativeVenueSummary.BySlug.path, "/trpc/venues.getBySlug")
+        XCTAssertNil(NativeVenueBySlug.summary(from: ["id": "venue-1", "name": "Daylight", "slug": "daylight"]))
+        XCTAssertNil(NativeVenueBySlug.input(slug: " "))
+        XCTAssertEqual(NativeVenueBySlug.input(slug: "daylight")?["slug"] as? String, "daylight")
+        XCTAssertEqual(NativeVenueBySlug.path, "/trpc/venues.getBySlug")
     }
 
     @MainActor

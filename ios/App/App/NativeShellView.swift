@@ -1484,9 +1484,9 @@ private struct NativeVenueLinkSheet: View {
     private func load() async {
         guard venue == nil, !unavailable else { return }
         let client = BytspotAPIClient(tokenProvider: { sessionStore.canAttachBearerToken ? sessionStore.token : nil })
-        guard let input = NativeVenueSummary.BySlug.input(slug: slug),
-              let payload = try? await client.trpcQueryPayload(path: NativeVenueSummary.BySlug.path, input: input),
-              let summary = NativeVenueSummary.BySlug.summary(from: payload) else {
+        guard let input = NativeVenueBySlug.input(slug: slug),
+              let payload = try? await client.trpcQueryPayload(path: NativeVenueBySlug.path, input: input),
+              let summary = NativeVenueBySlug.summary(from: payload) else {
             unavailable = true
             return
         }

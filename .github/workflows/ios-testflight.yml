@@ -192,7 +192,7 @@ jobs:
           if not raw:
               raise SystemExit(
                   'APPLE_WIDGET_PROVISIONING_PROFILE secret is empty or unavailable. '
-                  'Create an App Store profile for com.bytspot.app.Widget with the '
+                  'Create an App Store profile for com.bytspot.app.widget with the '
                   'group.com.bytspot.app App Group, then store the .mobileprovision as that secret.'
               )
 

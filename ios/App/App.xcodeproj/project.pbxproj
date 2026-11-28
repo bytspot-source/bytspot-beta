@@ -1024,7 +1024,7 @@
 					"@executable_path/../../Frameworks",
 				);
 				MARKETING_VERSION = 1.1.23;
-				PRODUCT_BUNDLE_IDENTIFIER = com.bytspot.app.Widget;
+				PRODUCT_BUNDLE_IDENTIFIER = com.bytspot.app.widget;
 				PRODUCT_BUNDLE_PACKAGE_TYPE = "XPC!";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
@@ -1050,7 +1050,7 @@
 					"@executable_path/../../Frameworks",
 				);
 				MARKETING_VERSION = 1.1.23;
-				PRODUCT_BUNDLE_IDENTIFIER = com.bytspot.app.Widget;
+				PRODUCT_BUNDLE_IDENTIFIER = com.bytspot.app.widget;
 				PRODUCT_BUNDLE_PACKAGE_TYPE = "XPC!";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;

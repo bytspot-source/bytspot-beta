@@ -115,7 +115,7 @@ platform :ios do
       team_id:               apple_team_id,
       targets:               ["Widget"],
       build_configurations:  ["Release"],
-      bundle_identifier:     "com.bytspot.app.Widget",
+      bundle_identifier:     "com.bytspot.app.widget",
       profile_uuid:          widget_profile_uuid,
       code_sign_identity:    "Apple Distribution"
     )
@@ -147,7 +147,7 @@ platform :ios do
         provisioningProfiles:  {
           "com.bytspot.app"        => app_profile_uuid,
           "com.bytspot.app.Clip"   => clip_profile_uuid,
-          "com.bytspot.app.Widget" => widget_profile_uuid
+          "com.bytspot.app.widget" => widget_profile_uuid
         }
       },
       skip_profile_detection: true,

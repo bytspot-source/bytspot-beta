@@ -145,9 +145,9 @@ struct BytspotPlanSurfaceTests {
         #expect(BytspotPlanSurfacePolicy.nextBoundary(plans: over, now: now) == nil)
         #expect(BytspotPlanSurfacePolicy.inProgressPlan(over, now: now) == nil)
 
-        let activeEarly = plan("server", title: "Already going", state: "active",
+        let activeEarly = plan("server", title: "Already going",
                                startsAt: "2026-11-28T21:00:00Z", endsAt: "2026-11-28T23:00:00Z",
-                               items: [stop("d", name: "Rooftop")])
+                               state: "active", items: [stop("d", name: "Rooftop")])
         let earlyContent = BytspotHomeWidgetModel.content(
             snapshot: BytspotPlanSurfacePolicy.widgetSnapshot(plans: [activeEarly], now: now), now: now)
         #expect(earlyContent.eyebrow == BytspotSurfaceCopy.happeningEyebrow)

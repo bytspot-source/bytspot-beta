@@ -4131,7 +4131,42 @@ final class NativeProfileDataAPITests: XCTestCase {
         let record = try decode(NativeNotificationPreferences.self, from: ["result": ["data": ["json": prefs]]])
         XCTAssertEqual(record, .webDefaults)
         XCTAssertFalse(record.push.nearby)
+        XCTAssertFalse(record.push.vibe)
+        XCTAssertTrue(record.push.reservations)
+        XCTAssertTrue(record.push.promotions)
+        XCTAssertTrue(record.push.reminders)
+        XCTAssertTrue(record.push.insider)
         XCTAssertFalse(record.email.promotions)
+    }
+
+    func testVibeMatchPreferenceStaysOffUnlessTheMemberTurnsItOn() throws {
+        let legacy: [String: Any] = [
+            "push": ["reservations": true, "promotions": true, "reminders": true, "insider": true, "nearby": false, "party": true] as [String: Any],
+            "email": ["reservations": true, "promotions": false, "newsletter": true, "receipts": true] as [String: Any],
+            "sms": ["reservations": true, "reminders": true, "emergencies": true] as [String: Any]
+        ]
+        let missing = try decode(NativeNotificationPreferences.self, from: ["result": ["data": ["json": legacy]]])
+        XCTAssertEqual(missing, .webDefaults, "A row saved before push.vibe existed stays off, and party is left to the server")
+        XCTAssertFalse(missing.push.vibe)
+
+        var nonBoolean = legacy
+        var push = nonBoolean["push"] as! [String: Any]
+        push["vibe"] = "yes"
+        nonBoolean["push"] = push
+        XCTAssertFalse(try decode(NativeNotificationPreferences.self, from: ["result": ["data": ["json": nonBoolean]]]).push.vibe)
+
+        push["vibe"] = true
+        nonBoolean["push"] = push
+        let optedIn = try decode(NativeNotificationPreferences.self, from: ["result": ["data": ["json": nonBoolean]]])
+        XCTAssertTrue(optedIn.push.vibe)
+        XCTAssertFalse(optedIn.push.nearby, "Turning vibe matches on does not change the other push defaults")
+
+        let saved = NativeProfileDataAPI.notificationInput(optedIn)
+        let savedPush = try XCTUnwrap(saved["push"] as? [String: Bool])
+        XCTAssertEqual(savedPush["vibe"], true)
+        XCTAssertNil(savedPush["party"], "An update omits party so a stored party choice is kept")
+        XCTAssertEqual(savedPush["reservations"], true)
+        XCTAssertEqual(savedPush["nearby"], false)
     }
 
     func testTRPCDecodeUnwrapsUserPreferenceEnvelope() throws {
@@ -4146,6 +4181,8 @@ final class NativeProfileDataAPITests: XCTestCase {
         let notificationInput = NativeProfileDataAPI.notificationInput(.webDefaults)
         XCTAssertEqual((notificationInput["push"] as? [String: Bool])?["reservations"], true)
         XCTAssertEqual((notificationInput["push"] as? [String: Bool])?["nearby"], false)
+        XCTAssertEqual((notificationInput["push"] as? [String: Bool])?["vibe"], false)
+        XCTAssertNil((notificationInput["push"] as? [String: Bool])?["party"])
         XCTAssertEqual((notificationInput["email"] as? [String: Bool])?["promotions"], false)
 
         let parking = NativeUserPreferencesRecord.Parking(covered: true, evCharging: true, security: "premium")
@@ -9478,6 +9515,15 @@ final class NativeLaunchRoutingTests: XCTestCase {
         NativeLaunchRouting.publish(userActivities: [activity("https://bytspot.app/p/GREEN-1")])
         let drained = NativeIncomingURLCenter.drain()
         XCTAssertEqual(drained.count, 1)
+        XCTAssertEqual(drained.first?.1, .universalLink)
+    }
+
+    func testVibeMatchWithNoPlaceOpensDiscoverAndDoesNotRunAnAction() {
+        NativeLaunchRouting.publish(notificationPayload: ["type": "vibe.match"], notificationAction: NativePushActions.directions)
+        XCTAssertTrue(NativeIncomingURLCenter.drain().isEmpty)
+        NativeLaunchRouting.publish(notificationPayload: ["type": "vibe.match", "url": "https://bytspot.app/party/p_9"])
+        let drained = NativeIncomingURLCenter.drain()
+        XCTAssertEqual(drained.first?.0.absoluteString, "https://bytspot.app/party/p_9")
         XCTAssertEqual(drained.first?.1, .universalLink)
     }
 

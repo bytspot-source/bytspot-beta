@@ -350,6 +350,75 @@ final class NativeDiscoverRemindersFeedbackTests: XCTestCase {
     }
 
     @MainActor
+    private func openVibeMatch(_ payload: [AnyHashable: Any]) throws -> NativeNavigationCoordinator {
+        let url = try XCTUnwrap(NativePushActions.routeURL(from: payload, actionIdentifier: UNNotificationDefaultActionIdentifier), "\(payload)")
+        let navigation = NativeNavigationCoordinator()
+        XCTAssertTrue(navigation.handle(url: url), url.absoluteString)
+        return navigation
+    }
+
+    @MainActor
+    func testVibeMatchTapOpensThePlaceOrDiscoverAndHasNoActions() throws {
+        XCTAssertEqual(NativeNotificationCopy.vibeMatchesTitle, "Vibe matches")
+        XCTAssertEqual(NativeNotificationCopy.vibeMatchesSubtitle, "A heads-up when a new spot or party fits your vibes. Max 1 a day.")
+        XCTAssertFalse(NativeNotificationCopy.vibeMatchesTitle.lowercased().contains("live"))
+        XCTAssertFalse(NativeNotificationCopy.vibeMatchesSubtitle.lowercased().contains("live"))
+        XCTAssertEqual(NativePushActions.foregroundPresentation, [.banner, .list, .sound])
+        XCTAssertEqual(Set(NativePushActions.categories.map(\.identifier)), [NativePushActions.partyReminder])
+
+        let party = try openVibeMatch(["type": "vibe.match", "url": "https://bytspot.app/party/p_123"])
+        guard case .party(let partyRoute)? = party.requestedDestination else { return XCTFail("party") }
+        XCTAssertEqual(partyRoute.partyID, "p_123")
+
+        let venueNavigation = try openVibeMatch(["type": "vibe.match", "url": "https://bytspot.app/venue/daylight"])
+        XCTAssertEqual(venueNavigation.requestedTab, .discover)
+        XCTAssertEqual(venueNavigation.requestedDestination, .venue(slug: "daylight"))
+        XCTAssertTrue(BytspotNativeShellView.destinationBypassesLaunchSuppression(.venue(slug: "daylight")))
+        XCTAssertTrue(NativeAuthLaunchContract.bypassesLaunchFlow(for: .venue(slug: "daylight")))
+
+        let fromID = try XCTUnwrap(NativePushActions.routeURL(from: ["type": "Vibe.Match", "partyId": "party-1"], actionIdentifier: UNNotificationDefaultActionIdentifier))
+        XCTAssertEqual(NativePartyPassRoute(url: fromID)?.partyID, "party-1")
+        let fromThread = try XCTUnwrap(NativePushActions.routeURL(from: ["type": "vibe.match", "aps": ["thread-id": "venue:the-optimist"]], actionIdentifier: UNNotificationDefaultActionIdentifier))
+        XCTAssertEqual(NativeVenueLinkRoute(url: fromThread)?.slug, "the-optimist")
+
+        let discover = try openVibeMatch(["type": "vibe.match"])
+        XCTAssertEqual(discover.requestedTab, .discover)
+        XCTAssertNil(discover.requestedDestination)
+        let foreign = try openVibeMatch(["type": "vibe.match", "url": "https://evil.example/venue/x", "id": "not-a-kind"])
+        XCTAssertEqual(foreign.requestedTab, .discover)
+        XCTAssertNil(foreign.requestedDestination)
+
+        let withActions: [AnyHashable: Any] = [
+            "type": "vibe.match",
+            "url": "https://bytspot.app/party/p_1",
+            "actions": ["directions": "https://bytspot.app/party/p_1?intent=arrival"]
+        ]
+        XCTAssertNil(NativePushActions.routeURL(from: withActions, actionIdentifier: NativePushActions.directions))
+        XCTAssertEqual(NativePushActions.routeURL(from: withActions, actionIdentifier: UNNotificationDefaultActionIdentifier)?.absoluteString,
+                       "https://bytspot.app/party/p_1")
+
+        let blank = NativeNavigationCoordinator()
+        XCTAssertTrue(blank.handle(url: try XCTUnwrap(URL(string: "https://bytspot.app/venue/%20"))))
+        XCTAssertEqual(blank.requestedTab, .discover)
+        XCTAssertNil(blank.requestedDestination)
+
+        let summary = NativeVenueSummary.BySlug.summary(from: [
+            "id": "venue-1", "name": "Daylight", "slug": "daylight", "address": "Midtown",
+            "lat": 33.781, "lng": -84.3833, "category": "brunch",
+            "crowd": ["current": ["level": 2, "label": "Busy", "source": "typical"], "history": []],
+            "parking": []
+        ])
+        XCTAssertEqual(summary?.slug, "daylight")
+        XCTAssertEqual(summary?.checkInVenueID, "venue-1")
+        XCTAssertEqual(summary?.name, "Daylight")
+        XCTAssertEqual(summary?.crowd?.label, "Busy")
+        XCTAssertNil(NativeVenueSummary.BySlug.summary(from: ["id": "venue-1", "name": "Daylight", "slug": "daylight"]))
+        XCTAssertNil(NativeVenueSummary.BySlug.input(slug: " "))
+        XCTAssertEqual(NativeVenueSummary.BySlug.input(slug: "daylight")?["slug"] as? String, "daylight")
+        XCTAssertEqual(NativeVenueSummary.BySlug.path, "/trpc/venues.getBySlug")
+    }
+
+    @MainActor
     func testNotificationSettingsLinkOpensProfileNotifications() {
         let navigation = NativeNavigationCoordinator()
         XCTAssertTrue(navigation.handle(url: NativePushActions.settingsURL))

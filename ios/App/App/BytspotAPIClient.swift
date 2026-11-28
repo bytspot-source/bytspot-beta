@@ -2566,7 +2566,49 @@ struct NativeWalletLedgerSnapshot: Codable, Equatable {
 }
 
 struct NativeNotificationPreferences: Codable, Equatable {
-    struct Push: Codable, Equatable { var reservations: Bool; var promotions: Bool; var reminders: Bool; var insider: Bool; var nearby: Bool }
+    struct Push: Codable, Equatable {
+        var reservations: Bool
+        var promotions: Bool
+        var reminders: Bool
+        var insider: Bool
+        var nearby: Bool
+        /// `push.vibe`. Off unless this member turns it on. A missing or
+        /// non-boolean value stays off, matching the API.
+        var vibe: Bool
+
+        init(reservations: Bool, promotions: Bool, reminders: Bool, insider: Bool, nearby: Bool, vibe: Bool = false) {
+            self.reservations = reservations
+            self.promotions = promotions
+            self.reminders = reminders
+            self.insider = insider
+            self.nearby = nearby
+            self.vibe = vibe
+        }
+
+        enum CodingKeys: String, CodingKey {
+            case reservations, promotions, reminders, insider, nearby, vibe
+        }
+
+        init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            reservations = try container.decode(Bool.self, forKey: .reservations)
+            promotions = try container.decode(Bool.self, forKey: .promotions)
+            reminders = try container.decode(Bool.self, forKey: .reminders)
+            insider = try container.decode(Bool.self, forKey: .insider)
+            nearby = try container.decode(Bool.self, forKey: .nearby)
+            vibe = (try? container.decodeIfPresent(Bool.self, forKey: .vibe)) ?? false
+        }
+
+        func encode(to encoder: Encoder) throws {
+            var container = encoder.container(keyedBy: CodingKeys.self)
+            try container.encode(reservations, forKey: .reservations)
+            try container.encode(promotions, forKey: .promotions)
+            try container.encode(reminders, forKey: .reminders)
+            try container.encode(insider, forKey: .insider)
+            try container.encode(nearby, forKey: .nearby)
+            try container.encode(vibe, forKey: .vibe)
+        }
+    }
     struct Email: Codable, Equatable { var reservations: Bool; var promotions: Bool; var newsletter: Bool; var receipts: Bool }
     struct SMS: Codable, Equatable { var reservations: Bool; var reminders: Bool; var emergencies: Bool }
 
@@ -2575,7 +2617,7 @@ struct NativeNotificationPreferences: Codable, Equatable {
     var sms: SMS
 
     static let webDefaults = NativeNotificationPreferences(
-        push: Push(reservations: true, promotions: true, reminders: true, insider: true, nearby: false),
+        push: Push(reservations: true, promotions: true, reminders: true, insider: true, nearby: false, vibe: false),
         email: Email(reservations: true, promotions: false, newsletter: true, receipts: true),
         sms: SMS(reservations: true, reminders: true, emergencies: true)
     )
@@ -3738,7 +3780,7 @@ struct NativeProfileDataAPI {
 
     static func notificationInput(_ preferences: NativeNotificationPreferences) -> [String: Any] {
         [
-            "push": ["reservations": preferences.push.reservations, "promotions": preferences.push.promotions, "reminders": preferences.push.reminders, "insider": preferences.push.insider, "nearby": preferences.push.nearby],
+            "push": ["reservations": preferences.push.reservations, "promotions": preferences.push.promotions, "reminders": preferences.push.reminders, "insider": preferences.push.insider, "nearby": preferences.push.nearby, "vibe": preferences.push.vibe],
             "email": ["reservations": preferences.email.reservations, "promotions": preferences.email.promotions, "newsletter": preferences.email.newsletter, "receipts": preferences.email.receipts],
             "sms": ["reservations": preferences.sms.reservations, "reminders": preferences.sms.reminders, "emergencies": preferences.sms.emergencies]
         ]
@@ -4614,6 +4656,27 @@ struct NativeVenueSummary: Identifiable, Equatable {
     var control: NativeVenueControl = .listed
     /// The venues slug, when the payload sent one. Database ids are not slugs.
     var slug: String? = nil
+
+    /// `venues.getBySlug`. A vibe-match tap opens this place from the slug in
+    /// the push URL. A payload that is not a venue returns nil.
+    enum BySlug {
+        static let path = "/trpc/venues.getBySlug"
+
+        static func input(slug: String) -> [String: Any]? {
+            guard let slug = NativeBestTimeToGo.slug(slug) else { return nil }
+            return ["slug": slug]
+        }
+
+        static func summary(from payload: Any) -> NativeVenueSummary? {
+            guard var item = payload as? [String: Any] else { return nil }
+            if let crowd = item["crowd"] as? [String: Any],
+               crowd["label"] == nil,
+               let current = crowd["current"] as? [String: Any] {
+                item["crowd"] = current
+            }
+            return NativeTabContentSnapshot.canonicalVenue(from: item)
+        }
+    }
     /// Present only when this payload already included `bestTimeToGo`.
     var bestTimeToGo: NativeBestTimeToGo? = nil
 

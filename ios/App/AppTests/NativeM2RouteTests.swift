@@ -515,4 +515,122 @@ struct NativeM2RouteTests {
         await store.load(["abc"], now: now.addingTimeInterval(NativeOpenStatusStore.retryAfter + 60))
         #expect(asked.count == 2)
     }
+
+    @Test func trafficIntelShowsNoMinutesWhenMapKitFailsOrLocationIsMissing() throws {
+        let stub = EstimatorStub()
+        let model = NativeM2RouteModel(estimator: stub.estimate, now: { referenceDate })
+        let destination = NativeM2RouteDestination(venue: venue())
+        model.load(destination: destination, location: location(), authorized: true)
+        #expect(model.state == .loading)
+        let waiting = NativeTrafficIntelDrive.card(state: model.state, distanceText: "1.4 mi")
+        #expect(!waiting.showsMinutes)
+        #expect(waiting.value == "1.4 mi")
+        #expect(!waiting.value.contains("min"))
+
+        stub.requests[0].completion(.failure(.unavailable))
+        #expect(model.state == .failed)
+        let failed = NativeTrafficIntelDrive.card(state: model.state, distanceText: "1.4 mi")
+        #expect(!failed.showsMinutes)
+        #expect(failed.value == "1.4 mi")
+        #expect(failed.subtitle == NativeTrafficIntelDrive.unavailable)
+        // The old formula (miles × 9, floor 3, 0.6 mi when distance was missing) must not return.
+        #expect(failed.value != "13 min")
+        #expect(failed.value != "3 min")
+        #expect(NativeTrafficIntelDrive.readableDistance("0.6") == nil)
+        #expect(NativeTrafficIntelDrive.readableDistance("8–14 min") == nil)
+        #expect(NativeTrafficIntelDrive.readableDistance("Stay") == nil)
+
+        model.load(destination: destination, location: nil, authorized: false)
+        let missingOrigin = NativeTrafficIntelDrive.card(state: model.state, distanceText: "")
+        #expect(model.state == .unavailable(NativeM2RouteCopy.missingOrigin))
+        #expect(!missingOrigin.showsMinutes)
+        #expect(missingOrigin.value == NativeTrafficIntelDrive.unavailable)
+
+        model.load(destination: NativeM2RouteDestination(venue: venue(latitude: 0, longitude: 0)),
+                   location: location(), authorized: true)
+        let missingDestination = NativeTrafficIntelDrive.card(state: model.state, distanceText: "Here")
+        #expect(model.state == .unavailable(NativeM2RouteCopy.missingDestination))
+        #expect(!missingDestination.showsMinutes)
+        #expect(missingDestination.value == NativeTrafficIntelDrive.unavailable)
+
+        let readyMetrics = try metrics(seconds: 601)
+        model.load(destination: destination, location: location(), authorized: true)
+        stub.requests[stub.requests.count - 1].completion(.success(readyMetrics))
+        let ready = NativeTrafficIntelDrive.card(state: model.state, distanceText: "1.4 mi")
+        #expect(ready.showsMinutes)
+        #expect(ready.subtitle == "Apple Maps estimate")
+        #expect(ready.value == readyMetrics.minutesLabel)
+        #expect(ready.value != "13 min")
+    }
+
+    @Test func trafficIntelHidesBusynessInsteadOfInventingChill() {
+        let now = referenceDate
+        #expect(NativeTrafficIntelBusyness.card(crowd: nil, now: now) == nil)
+        let blank = NativeCrowdSummary(level: 1, label: "   ", waitMins: nil, source: "bytspot", recordedAt: now)
+        #expect(NativeTrafficIntelBusyness.card(crowd: blank, now: now) == nil)
+
+        let unstamped = NativeCrowdSummary(level: 4, label: "Packed", waitMins: 8, source: "sensor")
+        let unstampedCard = NativeTrafficIntelBusyness.card(crowd: unstamped, now: now)
+        #expect(unstampedCard?.title == "Typical busyness")
+        #expect(unstampedCard?.value == "Typical · Packed")
+
+        let stale = NativeCrowdSummary(level: 1, label: "Chill", waitMins: nil, source: "bytspot",
+                                       recordedAt: now.addingTimeInterval(-(31 * 60)))
+        let staleCard = NativeTrafficIntelBusyness.card(crowd: stale, now: now)
+        #expect(staleCard?.title == "Typical busyness")
+        #expect(staleCard?.value == "Typical · Chill")
+
+        let future = NativeCrowdSummary(level: 2, label: "Active", waitMins: 5, source: "user_report",
+                                        recordedAt: now.addingTimeInterval(60))
+        #expect(NativeTrafficIntelBusyness.card(crowd: future, now: now)?.value == "Typical · Active")
+
+        let fresh = NativeCrowdSummary(level: 4, label: "Packed", waitMins: 8, source: "sensor",
+                                       recordedAt: now.addingTimeInterval(-(10 * 60)))
+        let freshCard = NativeTrafficIntelBusyness.card(crowd: fresh, now: now)
+        #expect(freshCard?.title == "Busyness")
+        #expect(freshCard?.value == "Packed")
+        #expect(freshCard?.subtitle == "~8m wait · Level 4/4")
+        #expect(NativeTrafficIntelBusyness.isFreshLive(source: "typical", recordedAt: now, now: now) == false)
+    }
+
+    @Test func valetHidesEtaAndPriceUntilAProviderQuoteExists() {
+        #expect(NativeValetQuotePresentation.displayed(id: nil, price: "$68–$96", eta: "8–14 min") == nil)
+        #expect(NativeValetQuotePresentation.displayed(id: NativeValetQuotePresentation.previewID, price: "$180–$240", eta: "18–25 min") == nil)
+        #expect(NativeValetQuotePresentation.displayed(id: "quote-9", price: "  ", eta: nil) == nil)
+        let shown = NativeValetQuotePresentation.displayed(id: "quote-9", price: "$24", eta: "6 min")
+        #expect(shown?.price == "$24")
+        #expect(shown?.eta == "6 min")
+        #expect(shown?.eyebrow == "QUOTE READY")
+        let etaOnly = NativeValetQuotePresentation.displayed(id: "quote-9", price: nil, eta: "6 min")
+        #expect(etaOnly?.price == nil)
+        #expect(etaOnly?.eta == "6 min")
+    }
+
+    @Test func mapFunctionSubtitlesDoNotClaimLiveTraffic() {
+        #expect(BytspotMapIntelligenceFunction.aiNavigation.subtitle == "Ask the concierge for a route")
+        #expect(BytspotMapIntelligenceFunction.trafficIntelligence.subtitle == "Apple Maps drive times and typical busyness")
+        #expect(!BytspotMapIntelligenceFunction.aiNavigation.subtitle.localizedCaseInsensitiveContains("live"))
+        #expect(!BytspotMapIntelligenceFunction.trafficIntelligence.subtitle.localizedCaseInsensitiveContains("live congestion"))
+    }
+
+    @Test func trafficIntelSheetUsesMapKitEtaAndDoesNotInventACrowd() throws {
+        let app = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("App")
+        let source = try String(contentsOf: app.appendingPathComponent("NativeShellView.swift"), encoding: .utf8)
+        let start = try #require(source.range(of: "private struct NativeTrafficIntelSheet: View {"))
+        let end = try #require(source.range(of: "private struct NativeTrafficIntelMetricCard: View {", range: start.upperBound..<source.endIndex))
+        let sheet = String(source[start.lowerBound..<end.lowerBound])
+        #expect(!sheet.contains("* 9"))
+        #expect(!sheet.contains("?? 0.6"))
+        #expect(!sheet.contains("label: \"Chill\""))
+        #expect(!sheet.contains("Local Congestion"))
+        #expect(sheet.contains("NativeM2RouteModel()"))
+        #expect(sheet.contains("NativeTrafficIntelDrive.card"))
+        #expect(sheet.contains("NativeTrafficIntelBusyness.card"))
+        let valetStart = try #require(source.range(of: "private struct NativeValetPremiumRideSheet: View {"))
+        let valetEnd = try #require(source.range(of: "private struct NativeValetLivePanel: View {", range: valetStart.upperBound..<source.endIndex))
+        let valet = String(source[valetStart.lowerBound..<valetEnd.lowerBound])
+        #expect(!valet.contains("liveQuote ?? .preview"))
+        #expect(!valet.contains(".preview(for:"))
+        #expect(valet.contains("if let providerQuote"))
+    }
 }

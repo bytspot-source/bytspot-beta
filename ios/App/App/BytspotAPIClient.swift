@@ -5254,9 +5254,7 @@ struct NativeRecommendedPlace: Identifiable, Equatable {
     }
 
     var badge: String {
-        if let crowd {
-            return crowd.isLiveOccupancy || crowd.label.localizedCaseInsensitiveContains("typical") ? crowd.label : "Typical · \(crowd.label)"
-        }
+        if let crowd { return crowd.label }
         if isOpen == true { return "Open now" }
         if let rating { return String(format: "%.1f★", rating) }
         return "Nearby"

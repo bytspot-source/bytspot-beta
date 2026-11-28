@@ -7397,9 +7397,9 @@ enum NativeHomeRegionPresentation {
         if venue.parking.isKnown && venue.parking.totalAvailable > 0 {
             liveDetails.append("\(venue.parking.totalAvailable) spots")
         }
-        if let crowd = venue.crowd {
-            let label = crowd.label.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !label.isEmpty { liveDetails.append(crowd.isLiveOccupancy ? label : "Typical · \(label)") }
+        if let rawLabel = venue.crowd?.label {
+            let label = rawLabel.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !label.isEmpty { liveDetails.append(label) }
         }
         if !liveDetails.isEmpty { return liveDetails.joined(separator: " · ") }
 

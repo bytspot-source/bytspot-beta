@@ -6777,6 +6777,7 @@ enum NativeVenueBySlug {
         return ["slug": slug]
     }
 
+    @MainActor
     static func summary(from payload: Any) -> NativeVenueSummary? {
         guard var item = payload as? [String: Any] else { return nil }
         if let crowd = item["crowd"] as? [String: Any],
@@ -6784,7 +6785,7 @@ enum NativeVenueBySlug {
            let current = crowd["current"] as? [String: Any] {
             item["crowd"] = current
         }
-        return NativeTabContentSnapshot.canonicalVenue(from: item)
+        return NativeTabContentStore.canonicalVenue(from: item)
     }
 }
 

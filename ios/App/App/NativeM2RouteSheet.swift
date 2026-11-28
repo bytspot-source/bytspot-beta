@@ -472,3 +472,83 @@ struct NativeM2ArrivalModule: View {
         .accessibilityIdentifier("native-m2-arrival")
     }
 }
+
+/// Drive time on the Traffic Intel sheet. Minutes come only from the same
+/// Apple Maps ETA the route sheet and plan timeline already ask for
+/// (`MKDirections.calculateETA`). A miss, a missing fix, or missing coordinates
+/// never become a guessed number of minutes.
+enum NativeTrafficIntelDrive {
+    static let estimateLabel = "Apple Maps estimate"
+    static let unavailable = "Drive time unavailable"
+
+    struct Card: Equatable {
+        let value: String
+        let subtitle: String
+        let showsMinutes: Bool
+        let progress: Double
+    }
+
+    static func card(state: NativeM2RouteModel.State, distanceText: String) -> Card {
+        if case .ready(let metrics, _) = state {
+            let fraction = metrics.expectedTravelTime / (45 * 60)
+            return Card(value: metrics.minutesLabel, subtitle: estimateLabel, showsMinutes: true,
+                        progress: min(max(fraction, 0.08), 1))
+        }
+        if let distance = readableDistance(distanceText) {
+            return Card(value: distance, subtitle: unavailable, showsMinutes: false, progress: 0)
+        }
+        return Card(value: unavailable, subtitle: "Apple Maps did not return a drive time", showsMinutes: false, progress: 0)
+    }
+
+    /// A catalog phrase such as "Stay" or "Here" is not a distance.
+    static func readableDistance(_ raw: String) -> String? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let pattern = #"(?i)(?<!\d)\d+(?:\.\d+)?\s?(mi|km|ft|feet|meters|miles)\b|\b\d+(?:\.\d+)?\s?m\b"#
+        guard trimmed.range(of: pattern, options: .regularExpression) != nil else { return nil }
+        return trimmed
+    }
+}
+
+/// Venue busyness on the Traffic Intel sheet. This is not road congestion.
+/// A missing reading stays hidden. "Typical ·" stays on unless the source is
+/// bytspot, user_report, or sensor and the stamp is at most 30 minutes old.
+enum NativeTrafficIntelBusyness {
+    static let freshFor: TimeInterval = 30 * 60
+    static let liveSources: Set<String> = ["bytspot", "user_report", "sensor"]
+
+    struct Card: Equatable {
+        let title: String
+        let value: String
+        let subtitle: String
+        let level: Int
+        let progress: Double
+    }
+
+    static func card(crowd: NativeCrowdSummary?, now: Date = Date()) -> Card? {
+        guard let crowd else { return nil }
+        let label = crowd.label.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !label.isEmpty else { return nil }
+        let live = isFreshLive(source: crowd.source, recordedAt: crowd.recordedAt, now: now)
+        let wait = crowd.waitMins.flatMap { $0 > 0 ? $0 : nil }
+        let subtitle: String
+        if let wait {
+            subtitle = live ? "~\(wait)m wait · Level \(crowd.level)/4" : "typically ~\(wait)m wait · Level \(crowd.level)/4"
+        } else {
+            subtitle = live ? "Level \(crowd.level)/4" : "Typical for this hour · Level \(crowd.level)/4"
+        }
+        return Card(
+            title: live ? "Busyness" : "Typical busyness",
+            value: live ? label : "Typical · \(label)",
+            subtitle: subtitle,
+            level: crowd.level,
+            progress: min(max(Double(crowd.level) / 4.0, 0), 1)
+        )
+    }
+
+    static func isFreshLive(source: String?, recordedAt: Date?, now: Date) -> Bool {
+        guard let source, liveSources.contains(source.lowercased()), let recordedAt else { return false }
+        let age = now.timeIntervalSince(recordedAt)
+        return age >= 0 && age <= freshFor
+    }
+}

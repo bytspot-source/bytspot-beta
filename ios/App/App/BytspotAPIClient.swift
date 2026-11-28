@@ -4044,7 +4044,7 @@ struct NativeCrowdSummary: Equatable {
         self.recordedAt = recordedAt
     }
 
-    /// A live source counts only while the reading is 30 minutes old or newer.
+    /// Timestamp fields a crowd payload may use. Missing or unreadable means not fresh.
     static func recordedDate(in value: [String: Any]) -> Date? {
         for key in ["recordedAt", "updatedAt", "observedAt"] {
             if let raw = value[key] as? String {

@@ -9549,10 +9549,10 @@ private struct NativeValetQuote: Identifiable, Equatable {
     init(record: NativeMobilityQuoteRecord, fallbackService: NativeValetServiceClass) {
         self.id = record.id
         self.service = NativeValetServiceClass(rawValue: record.serviceClass ?? "") ?? fallbackService
-        self.price = record.priceLabel ?? fallbackService.quoteLabel
-        self.eta = record.etaLabel ?? fallbackService.etaLabel
-        self.pickup = record.pickupLabel ?? "Pickup confidence ready"
-        self.cancellation = record.cancellationLabel ?? "Cancellation shown before dispatch"
+        self.price = record.priceLabel ?? ""
+        self.eta = record.etaLabel ?? ""
+        self.pickup = record.pickupLabel ?? ""
+        self.cancellation = record.cancellationLabel ?? ""
     }
 
     var currencySymbol: String {
@@ -10447,6 +10447,31 @@ private enum NativeValetQuoteHeadlineContract {
     static let focalFacts = ["Pickup", "Vehicle"]
 }
 
+/// Price and ETA render only for a provider quote. The preview id and a missing
+/// quote stay hidden, including the canned service ranges.
+enum NativeValetQuotePresentation {
+    struct Displayed: Equatable {
+        let price: String?
+        let eta: String?
+        let eyebrow: String
+    }
+
+    static let previewID = "BYT-PREVIEW"
+
+    static func displayed(id: String?, price: String?, eta: String?) -> Displayed? {
+        guard let id, id != previewID else { return nil }
+        let price = nonempty(price)
+        let eta = nonempty(eta)
+        guard price != nil || eta != nil else { return nil }
+        return Displayed(price: price, eta: eta, eyebrow: NativeValetQuoteHeadlineContract.quoteReadyEyebrow)
+    }
+
+    private static func nonempty(_ raw: String?) -> String? {
+        let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return trimmed.isEmpty ? nil : trimmed
+    }
+}
+
 private enum NativeValetLocationPickerContract {
     static let useCurrentLocationTitle = "Use current location"
     static let confirmPickupTitle = "Use this pickup"
@@ -10967,7 +10992,9 @@ private struct NativeValetPremiumRideSheet: View {
     @State private var activeLocationField: NativeValetLocationFieldKind?
     @StateObject private var currentLocation = NativeValetLocationProvider()
 
-    private var quote: NativeValetQuote { liveQuote ?? .preview(for: selectedService) }
+    private var providerQuote: NativeValetQuotePresentation.Displayed? {
+        NativeValetQuotePresentation.displayed(id: liveQuote?.id, price: liveQuote?.price, eta: liveQuote?.eta)
+    }
     private var accent: Color { NativeTheme.cyan }
     private var vehicleOptions: [NativeValetServiceClass] { [.businessSedan, .businessSUV, .firstClass, .vanShuttle] }
     private var readinessSubtitle: String {
@@ -10982,6 +11009,7 @@ private struct NativeValetPremiumRideSheet: View {
             VStack(alignment: .leading, spacing: 16) {
                 hero
                 rideRoutePanel
+                if let providerQuote { quoteHeadline(providerQuote) }
                 thirdPartyRidePanel
                 if !statusMessage.isEmpty { statusBanner }
             }
@@ -11164,7 +11192,7 @@ private struct NativeValetPremiumRideSheet: View {
 
     private var routeEntryMap: some View {
         Button(action: { activeLocationField = pickupPlace == nil ? .pickup : .dropoff }) {
-            NativeValetRouteMapPreview(pickup: pickup, dropoff: dropoff, pickupCoordinate: pickupPlace?.coordinate, dropoffCoordinate: dropoffPlace?.coordinate, etaLabel: quote.eta, accent: accent)
+            NativeValetRouteMapPreview(pickup: pickup, dropoff: dropoff, pickupCoordinate: pickupPlace?.coordinate, dropoffCoordinate: dropoffPlace?.coordinate, etaLabel: providerQuote?.eta ?? "", accent: accent)
                 .overlay(alignment: .topLeading) {
                     HStack(spacing: 6) {
                         Image(systemName: "map.fill").font(.system(size: 10.5, weight: .black))
@@ -11243,10 +11271,10 @@ private struct NativeValetPremiumRideSheet: View {
         }
     }
 
-    private var quoteHeadline: some View {
+    private func quoteHeadline(_ shown: NativeValetQuotePresentation.Displayed) -> some View {
         VStack(alignment: .leading, spacing: 16) {
             HStack {
-                Text(showsStatus ? NativeValetQuoteHeadlineContract.confirmedEyebrow : NativeValetQuoteHeadlineContract.quoteReadyEyebrow).font(.system(size: 10.5, weight: .black)).tracking(1.3).foregroundColor(accent)
+                Text(showsStatus ? NativeValetQuoteHeadlineContract.confirmedEyebrow : shown.eyebrow).font(.system(size: 10.5, weight: .black)).tracking(1.3).foregroundColor(accent)
                 Spacer()
                 HStack(spacing: 5) {
                     Image(systemName: showsStatus ? "clock.badge.checkmark.fill" : "lock.shield.fill").font(.system(size: 10.5, weight: .black))
@@ -11254,14 +11282,17 @@ private struct NativeValetPremiumRideSheet: View {
                 }
                 .foregroundColor(NativeTheme.emerald)
             }
-            HStack(alignment: .firstTextBaseline, spacing: 7) {
-                Text(quote.price).font(.system(size: 36, weight: .black)).foregroundColor(NativeTheme.textPrimary).lineLimit(1).minimumScaleFactor(0.6)
-                Text(NativeValetQuoteHeadlineContract.fareCaption).font(.system(size: 12.5, weight: .bold)).foregroundColor(NativeTheme.textTertiary)
+            if let price = shown.price {
+                HStack(alignment: .firstTextBaseline, spacing: 7) {
+                    Text(price).font(.system(size: 36, weight: .black)).foregroundColor(NativeTheme.textPrimary).lineLimit(1).minimumScaleFactor(0.6)
+                    Text(NativeValetQuoteHeadlineContract.fareCaption).font(.system(size: 12.5, weight: .bold)).foregroundColor(NativeTheme.textTertiary)
+                }
             }
-            HStack(spacing: 12) {
-                headlineFact(NativeValetQuoteHeadlineContract.focalFacts[0], pickupTime, "clock.fill")
-                Rectangle().fill(NativePolish.softBorder).frame(width: 1, height: 34)
-                headlineFact(NativeValetQuoteHeadlineContract.focalFacts[1], quote.service.title, quote.service.systemImage)
+            if let eta = shown.eta {
+                headlineFact("ETA", eta, "clock.fill")
+            }
+            if let service = liveQuote?.service {
+                headlineFact(NativeValetQuoteHeadlineContract.focalFacts[1], service.title, service.systemImage)
             }
         }
         .padding(18)
@@ -11290,7 +11321,7 @@ private struct NativeValetPremiumRideSheet: View {
     private var routeMapPreview: some View {
         VStack(alignment: .leading, spacing: 10) {
             sectionHeader("Route preview", "Pickup and drop-off mapped for your transfer. The live route is confirmed at pickup.")
-            NativeValetRouteMapPreview(pickup: pickup, dropoff: dropoff, pickupCoordinate: pickupPlace?.coordinate, dropoffCoordinate: dropoffPlace?.coordinate, etaLabel: quote.eta, accent: accent)
+            NativeValetRouteMapPreview(pickup: pickup, dropoff: dropoff, pickupCoordinate: pickupPlace?.coordinate, dropoffCoordinate: dropoffPlace?.coordinate, etaLabel: providerQuote?.eta ?? "", accent: accent)
         }
         .padding(16)
         .nativePanel()
@@ -11298,24 +11329,26 @@ private struct NativeValetPremiumRideSheet: View {
 
     private var fareBreakdownPanel: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Button(action: { nativeImpactLight(); withAnimation(.easeInOut(duration: 0.2)) { showFareBreakdown.toggle() } }) {
-                HStack(alignment: .top, spacing: 8) {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text("Authorization estimate").nativeTitle(16)
-                        Text("Final dispatch occurs after authorization review.").nativeBody(size: 12.5)
+            if let liveQuote, let price = providerQuote?.price {
+                Button(action: { nativeImpactLight(); withAnimation(.easeInOut(duration: 0.2)) { showFareBreakdown.toggle() } }) {
+                    HStack(alignment: .top, spacing: 8) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("Authorization estimate").nativeTitle(16)
+                            Text("Final dispatch occurs after authorization review.").nativeBody(size: 12.5)
+                        }
+                        Spacer(minLength: 0)
+                        Image(systemName: showFareBreakdown ? "chevron.up" : "chevron.down").font(.system(size: 13, weight: .black)).foregroundColor(accent)
                     }
-                    Spacer(minLength: 0)
-                    Image(systemName: showFareBreakdown ? "chevron.up" : "chevron.down").font(.system(size: 13, weight: .black)).foregroundColor(accent)
                 }
-            }
-            .buttonStyle(.plain)
-            if showFareBreakdown {
-                VStack(spacing: 0) {
-                    ForEach(Array(quote.fareBreakdown.enumerated()), id: \.offset) { _, row in
-                        fareBreakdownRow(row.0, row.1, emphasized: false)
+                .buttonStyle(.plain)
+                if showFareBreakdown {
+                    VStack(spacing: 0) {
+                        ForEach(Array(liveQuote.fareBreakdown.enumerated()), id: \.offset) { _, row in
+                            fareBreakdownRow(row.0, row.1, emphasized: false)
+                        }
+                        Rectangle().fill(NativePolish.softBorder).frame(height: 1).padding(.vertical, 7)
+                        fareBreakdownRow("Total fare", price, emphasized: true)
                     }
-                    Rectangle().fill(NativePolish.softBorder).frame(height: 1).padding(.vertical, 7)
-                    fareBreakdownRow("Total fare", quote.price, emphasized: true)
                 }
             }
         }
@@ -17611,6 +17644,7 @@ private struct NativeMapExploreView: View {
         .sheet(item: $trafficIntelVenue, onDismiss: { communityReportStatus = nil }) { venue in
             let sheet = NativeTrafficIntelSheet(venue: venue, reports: visibleCommunityReports, statusMessage: communityReportStatus,
                                                 onAddReport: submitCommunityReport, onVote: voteOnCommunityReport)
+                .environmentObject(locationStore)
             if #available(iOS 16.0, *) {
                 sheet
                     .presentationDetents([.medium, .large])
@@ -20025,6 +20059,7 @@ private struct NativeServiceHereOptionRow: View {
     }
 }
 
+@MainActor
 private struct NativeTrafficIntelSheet: View {
     let venue: NativeVenueSummary
     let reports: [NativeCommunityReport]
@@ -20032,6 +20067,8 @@ private struct NativeTrafficIntelSheet: View {
     let onAddReport: (NativeCommunityReport.Category) -> Void
     let onVote: (NativeCommunityReport, Bool) -> Void
     @Environment(\.colorScheme) private var colorScheme
+    @EnvironmentObject private var locationStore: NativeLocationStore
+    @StateObject private var driveModel = NativeM2RouteModel()
     @State private var showReportPicker = false
 
     init(venue: NativeVenueSummary,
@@ -20050,21 +20087,23 @@ private struct NativeTrafficIntelSheet: View {
         ScrollView(showsIndicators: false) {
             VStack(alignment: .leading, spacing: 16) {
                 header
-                NativeTrafficIntelMetricCard(
-                    icon: "waveform.path.ecg",
-                    title: "Local Congestion",
-                    value: congestionLabel,
-                    subtitle: congestionSubtitle,
-                    accent: congestionColor,
-                    progress: congestionProgress
-                )
+                if let busyness = NativeTrafficIntelBusyness.card(crowd: venue.crowd) {
+                    NativeTrafficIntelMetricCard(
+                        icon: "waveform.path.ecg",
+                        title: busyness.title,
+                        value: busyness.value,
+                        subtitle: busyness.subtitle,
+                        accent: busynessColor(busyness.level),
+                        progress: busyness.progress
+                    )
+                }
                 NativeTrafficIntelMetricCard(
                     icon: "car.fill",
                     title: "Travel Estimates",
-                    value: travelEstimate,
-                    subtitle: "Based on \(venue.distance) from the current map context",
+                    value: driveCard.value,
+                    subtitle: driveCard.subtitle,
                     accent: NativeTheme.cyan,
-                    progress: min(max(Double(travelMinutes) / 24.0, 0.10), 1.0)
+                    progress: driveCard.progress
                 )
                 NativeTrafficIntelMetricCard(
                     icon: "parkingsign.circle.fill",
@@ -20084,6 +20123,10 @@ private struct NativeTrafficIntelSheet: View {
         .background(NativePolish.elevatedSurface.ignoresSafeArea())
         .overlay(Rectangle().fill(NativePolish.softBorder).frame(height: 1), alignment: .top)
         .accessibilityIdentifier("native-map-traffic-intel-sheet")
+        .onAppear { refreshDriveEstimate() }
+        .onChange(of: locationStore.lastLocation) { _ in refreshDriveEstimate() }
+        .onChange(of: locationStore.authorizationState) { _ in refreshDriveEstimate() }
+        .onDisappear { driveModel.cancel() }
         .sheet(isPresented: $showReportPicker) {
             if #available(iOS 16.0, *) {
                 NativeCommunityReportPickerSheet(onSubmit: onAddReport)
@@ -20137,31 +20180,27 @@ private struct NativeTrafficIntelSheet: View {
         .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
     }
 
-    private var crowd: NativeCrowdSummary { venue.crowd ?? NativeCrowdSummary(level: 1, label: "Chill", waitMins: nil) }
-    private var congestionProgress: Double { min(max(Double(crowd.level) / 4.0, 0.12), 1.0) }
-    private var congestionLabel: String { crowd.isLiveOccupancy ? crowd.label : "Typical · \(crowd.label)" }
-    private var congestionSubtitle: String {
-        if crowd.isLiveOccupancy {
-            return crowd.waitMins.map { "~\($0)m wait · Level \(crowd.level)/4" } ?? "Level \(crowd.level)/4"
-        }
-        return crowd.waitMins.map { "typically ~\($0)m wait · Level \(crowd.level)/4" } ?? "Typical for this hour · Level \(crowd.level)/4"
+    private var driveCard: NativeTrafficIntelDrive.Card {
+        NativeTrafficIntelDrive.card(state: driveModel.state, distanceText: venue.distance)
     }
 
-    private var congestionColor: Color {
-        switch crowd.level {
+    /// Same Apple Maps ETA as the route sheet. Read only: no permission prompt and no guessed minutes.
+    private func refreshDriveEstimate() {
+        driveModel.load(
+            destination: NativeM2RouteDestination(venue: venue),
+            location: locationStore.lastLocation,
+            authorized: locationStore.authorizationState == .allowed
+        )
+    }
+
+    private func busynessColor(_ level: Int) -> Color {
+        switch level {
         case 1: return NativeTheme.emerald
         case 2: return NativeTheme.cyan
         case 3: return NativeTheme.orange
         default: return NativeTheme.pink
         }
     }
-
-    private var travelMinutes: Int {
-        let miles = Double(venue.distance.components(separatedBy: CharacterSet(charactersIn: "0123456789.").inverted).joined()) ?? 0.6
-        return max(3, Int((miles * 9.0).rounded()) + max(crowd.level - 1, 0) * 2)
-    }
-
-    private var travelEstimate: String { "\(travelMinutes) min" }
 
     private var parkingProgress: Double {
         guard venue.parking.isKnown else { return 0 }
@@ -20210,6 +20249,8 @@ private struct NativeTrafficIntelMetricCard: View {
                     Text(value)
                         .font(.system(size: 27, weight: .black))
                         .foregroundColor(NativeTheme.textPrimary)
+                        .lineLimit(2)
+                        .minimumScaleFactor(0.55)
                 }
                 Spacer()
             }
@@ -22933,9 +22974,9 @@ enum BytspotMapIntelligenceFunction: String, CaseIterable, Identifiable {
 
     var subtitle: String {
         switch self {
-        case .aiNavigation: return "Smart routing around live conditions"
+        case .aiNavigation: return "Ask the concierge for a route"
         case .spotRadar: return "Surface hidden spots & gems nearby"
-        case .trafficIntelligence: return "Live congestion & travel estimates"
+        case .trafficIntelligence: return "Apple Maps drive times and typical busyness"
         }
     }
 

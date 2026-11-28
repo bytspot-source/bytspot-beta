@@ -4033,7 +4033,7 @@ struct NativeCrowdSummary: Equatable {
     /// `bytspot` / `user_report` / `sensor` are Live. Everything else — including
     /// `typical`, leftover `simulation`, and a missing source — is a catalog.
     let source: String?
-    /// When the door, host, or sensor wrote the reading. Missing is not a fresh live reading.
+    /// When the door, host, or sensor wrote the reading. Missing is not live.
     let recordedAt: Date?
 
     init(level: Int, label: String, waitMins: Int?, source: String? = nil, recordedAt: Date? = nil) {
@@ -4062,10 +4062,7 @@ struct NativeCrowdSummary: Equatable {
     }
 
     var isLiveOccupancy: Bool {
-        switch source?.lowercased() {
-        case "bytspot", "user_report", "sensor": return true
-        default: return false
-        }
+        NativeCollapseInstrument.occupancyKind(source: source, recordedAt: recordedAt) == .live
     }
 }
 

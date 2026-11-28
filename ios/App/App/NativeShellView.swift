@@ -13478,6 +13478,7 @@ private struct NativeDiscoverFeatureCard: View {
                             authorized: locationStore.authorizationState == .allowed) {
                             Label(distance, systemImage: "location").font(.footnote).foregroundColor(.white.opacity(0.72))
                         }
+                        NativeBestTimeSummaryLine(summary: venue.bestTimeToGo?.summary)
                         Text(isPartner ? NativeDiscoverBrowsePolicy.partnerLine : NativeDiscoverBrowsePolicy.availabilityLine(offering: card.offering, nearbyParty: card.nearbyParty))
                             .font(.footnote).foregroundColor(.white.opacity(0.72))
                     }
@@ -13773,6 +13774,7 @@ private struct NativeVenueDetailView: View {
     @State private var partnerOfferings: [NativeWindowListing] = []
     @State private var askingOffering: NativeWindowListing?
     @StateObject private var driveEstimate = NativeM2RouteModel()
+    @State private var bestTime: NativeBestTimeToGo?
 
     private var openStatus: NativeVenueOpenStatus { NativeVenueHours.openStatus(category: venue.discoverType) }
     private var currentTrustLevel: BytspotTrustLevel { .staticDiscovery }
@@ -13833,6 +13835,7 @@ private struct NativeVenueDetailView: View {
             })
         }
         .task(id: venue.id) { await loadSuppliedDetails() }
+        .task(id: bestTimeLoadKey) { await loadBestTime() }
         .task(id: transactions.accountRevision) { await refreshDetailTransactions() }
         .onReceive(NotificationCenter.default.publisher(for: .nativePlanDidChange)) { _ in
             Task { await refreshDetailTransactions() }
@@ -14307,6 +14310,38 @@ private struct NativeVenueDetailView: View {
         driveEstimate.load(destination: NativeM2RouteDestination(venue: venue), location: locationStore.lastLocation, authorized: true)
     }
 
+    /// MapKit's driving ETA, when this sheet already has one. Longer than three
+    /// hours is left off the request so leave-by is not invented.
+    private var knownDriveMinutes: Int? {
+        guard case .ready(let metrics, _) = driveEstimate.state else { return nil }
+        return NativeBestTimeToGo.driveMinutes(fromTravel: metrics.expectedTravelTime)
+    }
+
+    private var bestTimeLoadKey: String {
+        "\(venue.slug ?? "")|\(knownDriveMinutes.map { String($0) } ?? "none")"
+    }
+
+    private var shownBestTime: NativeBestTimeToGo? { bestTime ?? venue.bestTimeToGo }
+
+    @ViewBuilder private var bestTimeSection: some View {
+        if let estimate = shownBestTime {
+            NativeBestTimeToGoRow(estimate: estimate)
+        }
+    }
+
+    private func loadBestTime() async {
+        guard let slug = NativeBestTimeToGo.slug(venue.slug) else { return }
+        let origin = NativeM2RouteModel.origin(location: locationStore.lastLocation, authorized: locationStore.authorizationState == .allowed)
+        let loaded = try? await NativeBestTimeAPI(client: BytspotAPIClient()).estimate(
+            slug: slug,
+            driveMinutes: knownDriveMinutes,
+            originLat: origin?.latitude,
+            originLng: origin?.longitude
+        )
+        guard !Task.isCancelled else { return }
+        if let loaded { bestTime = loaded }
+    }
+
     /// "Route · 12 min" once the drive time is known, else "Route".
     private var routeTitle: String {
         if case .ready(let metrics, _) = driveEstimate.state { return "Route · \(metrics.minutesLabel)" }
@@ -14388,6 +14423,7 @@ private struct NativeVenueDetailView: View {
     private var bytspotContent: some View {
         VStack(alignment: .leading, spacing: 20) {
             placeHeader
+            bestTimeSection
             if let transaction = currentTransaction { transactionPanel(transaction) }
             else if exactOffering?.sourceKind == .coffeeSpot && !requestStatusReady {
                 VStack(alignment: .leading, spacing: 8) {
@@ -14424,6 +14460,7 @@ private struct NativeVenueDetailView: View {
     private var listedContent: some View {
         VStack(alignment: .leading, spacing: 20) {
             listedHeader
+            bestTimeSection
             statusMessageBanner
             listedFacts
             VStack(alignment: .leading, spacing: 6) {
@@ -18680,6 +18717,7 @@ private struct NativeMapExploreView: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text(pin.title).font(.system(size: 17, weight: .heavy)).foregroundColor(NativeTheme.textPrimary).lineLimit(1)
                 Text(pin.subtitle).font(.system(size: 12.5, weight: .semibold)).foregroundColor(NativeTheme.textSecondary).lineLimit(2)
+                NativeBestTimeSummaryLoader(slug: pin.venue?.slug, preloaded: pin.venue?.bestTimeToGo?.summary)
                 NativeOpenStatusLine(placeID: NativeOpenStatusLine.placeID(id: pin.id, googlePlaceID: pin.venue?.googlePlaceID))
             }
             if !isRouteCardShowing(for: pin) {
@@ -18894,6 +18932,7 @@ private struct NativeMapExploreView: View {
                 tierBadge
             }
             NativeOpenStatusLine(placeID: NativeOpenStatusLine.placeID(id: pin.id, googlePlaceID: pin.venue?.googlePlaceID))
+            NativeBestTimeSummaryLoader(slug: pin.venue?.slug, preloaded: pin.venue?.bestTimeToGo?.summary)
             VStack(alignment: .leading, spacing: 10) {
                 Text(Self.partnerCardServiceSectionLabel)
                     .font(.system(size: 10.5, weight: .black))

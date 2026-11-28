@@ -11,6 +11,8 @@
 		D52000112026091900000009 /* NativePlanDemand.swift in Sources */ = {isa = PBXBuildFile; fileRef = D52000122026091900000009 /* NativePlanDemand.swift */; };
 		D52000112026092100000011 /* NativePlanFeasibility.swift in Sources */ = {isa = PBXBuildFile; fileRef = D52000122026092100000011 /* NativePlanFeasibility.swift */; };
 		D52000112026110200000012 /* NativePlanTimeline.swift in Sources */ = {isa = PBXBuildFile; fileRef = D52000122026110200000012 /* NativePlanTimeline.swift */; };
+		B7E1B0022E0000000000B002 /* NativeBestTimeToGo.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7E1B0012E0000000000B001 /* NativeBestTimeToGo.swift */; };
+		B7E1B0042E0000000000B004 /* NativeBestTimeToGoTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7E1B0032E0000000000B003 /* NativeBestTimeToGoTests.swift */; };
 		D52000112026091000000002 /* NativeM2RouteTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D52000122026091000000002 /* NativeM2RouteTests.swift */; };
 		D5200011202609190000000A /* NativePlanDemandTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5200012202609190000000A /* NativePlanDemandTests.swift */; };
 		D52000112026091000000003 /* NativeM5DetailTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D52000122026091000000003 /* NativeM5DetailTests.swift */; };
@@ -121,6 +123,8 @@
 		D52000122026091900000009 /* NativePlanDemand.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativePlanDemand.swift; sourceTree = "<group>"; };
 		D52000122026092100000011 /* NativePlanFeasibility.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativePlanFeasibility.swift; sourceTree = "<group>"; };
 		D52000122026110200000012 /* NativePlanTimeline.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativePlanTimeline.swift; sourceTree = "<group>"; };
+		B7E1B0012E0000000000B001 /* NativeBestTimeToGo.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeBestTimeToGo.swift; sourceTree = "<group>"; };
+		B7E1B0032E0000000000B003 /* NativeBestTimeToGoTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeBestTimeToGoTests.swift; sourceTree = "<group>"; };
 		D52000122026091000000002 /* NativeM2RouteTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeM2RouteTests.swift; sourceTree = "<group>"; };
 		D5200012202609190000000A /* NativePlanDemandTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativePlanDemandTests.swift; sourceTree = "<group>"; };
 		D52000122026091000000003 /* NativeM5DetailTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeM5DetailTests.swift; sourceTree = "<group>"; };
@@ -242,6 +246,7 @@
 				A13F0F002D0000000000F000 /* NativePartyArrivalTests.swift */,
 				A13F15022D00000000001502 /* NativeDiscoverRemindersFeedbackTests.swift */,
 				A13F13082D00000000001308 /* BookableTemplatesTests.swift */,
+				B7E1B0032E0000000000B003 /* NativeBestTimeToGoTests.swift */,
 			);
 			name = AppTests;
 			path = AppTests;
@@ -304,6 +309,7 @@
 				D52000122026091900000009 /* NativePlanDemand.swift */,
 				D52000122026092100000011 /* NativePlanFeasibility.swift */,
 				D52000122026110200000012 /* NativePlanTimeline.swift */,
+				B7E1B0012E0000000000B001 /* NativeBestTimeToGo.swift */,
 				A13F13042D00000000001304 /* bookable-templates.json */,
 				A13F03042C0FF00100000055 /* BytspotNativeAppRoot.swift */,
 				A13F03002C0FF00100000051 /* NativeMigrationCore.swift */,
@@ -547,6 +553,7 @@
 				D52000112026091900000009 /* NativePlanDemand.swift in Sources */,
 				D52000112026092100000011 /* NativePlanFeasibility.swift in Sources */,
 				D52000112026110200000012 /* NativePlanTimeline.swift in Sources */,
+				B7E1B0022E0000000000B002 /* NativeBestTimeToGo.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -568,6 +575,7 @@
 				A13F0F012D0000000000F001 /* NativePartyArrivalTests.swift in Sources */,
 				A13F15032D00000000001503 /* NativeDiscoverRemindersFeedbackTests.swift in Sources */,
 				A13F13092D00000000001309 /* BookableTemplatesTests.swift in Sources */,
+				B7E1B0042E0000000000B004 /* NativeBestTimeToGoTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

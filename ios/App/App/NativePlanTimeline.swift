@@ -28,10 +28,12 @@ struct NativePlanItinerary: Decodable, Equatable {
         let waitMins: Int
         let hours: String
         let issues: [String]
+        /// A venue slug, when the itinerary names one. Absent on today's rows.
+        let venueSlug: String?
         var id: String { itemId }
 
         private enum CodingKeys: String, CodingKey {
-            case itemId, title, needKind, arriveAt, leaveAt, time, timeSource, lengthMins, length, travel, waitMins, hours, issues
+            case itemId, title, needKind, arriveAt, leaveAt, time, timeSource, lengthMins, length, travel, waitMins, hours, issues, venueSlug
         }
 
         init(from decoder: Decoder) throws {
@@ -50,6 +52,8 @@ struct NativePlanItinerary: Decodable, Equatable {
             waitMins = (try? container.decode(Int.self, forKey: .waitMins)) ?? 0
             hours = (try? container.decode(String.self, forKey: .hours)) ?? "unknown"
             issues = (try? container.decode([String].self, forKey: .issues)) ?? []
+            let rawSlug = (try? container.decodeIfPresent(String.self, forKey: .venueSlug)) ?? nil
+            venueSlug = rawSlug.flatMap { NativeBestTimeToGo.slug($0) }
         }
     }
 
@@ -262,6 +266,8 @@ enum NativePlanTimelineETA {
 struct NativePlanTimelineView: View {
     let itinerary: NativePlanItinerary
     let points: [String: CLLocationCoordinate2D]
+    /// Typical summaries keyed by stop id. Empty leaves the arrival clock as it was.
+    var bestTimeSummaries: [String: String] = [:]
     var estimator: NativePlanTimelineETA.Estimator = NativePlanTimelineETA.appleMaps
     @State private var legs: [String: NativePlanTimelineLeg] = [:]
 
@@ -320,6 +326,13 @@ struct NativePlanTimelineView: View {
                 Text(stop.title).font(.system(size: 13, weight: .bold)).foregroundColor(NativeTheme.textPrimary)
                 if let time = NativePlanTimelineDisplay.timeLabel(stop, timeZone: NativePlanTimeZone.zone(itinerary.timeZone) ?? .current) {
                     Text(time).font(.system(size: 12, weight: .semibold)).foregroundColor(NativeTheme.textPrimary)
+                    if let summary = bestTimeSummaries[stop.itemId], !summary.isEmpty {
+                        Text(summary)
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundColor(NativeTheme.textSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .accessibilityIdentifier("native-plan-best-time-\(stop.itemId)")
+                    }
                 }
                 Text(NativePlanTimelineDisplay.lengthLabel(stop)).font(.system(size: 11, weight: .semibold)).foregroundColor(NativeTheme.textSecondary)
                 if let source = NativePlanTimelineDisplay.timeSourceLabel(stop) {

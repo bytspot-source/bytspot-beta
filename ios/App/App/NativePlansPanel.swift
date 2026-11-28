@@ -46,6 +46,8 @@ struct NativePlan: Codable, Identifiable, Equatable {
         var guestBooking: GuestBooking? = nil
         /// The accepted Bytspot offer behind a booked item, for Cancel booking.
         var offerId: String? = nil
+        /// A venue slug, when the Plan item names one. Absent on today's rows.
+        var venueSlug: String? = nil
     }
     struct TableBooking: Codable, Equatable {
         let provider: String
@@ -2038,6 +2040,8 @@ struct NativePlanDetailSheet: View {
     @State private var feasibility: NativePlanFeasibility?
     /// The suggested timeline. Cleared on reload like the Quick check.
     @State private var itinerary: NativePlanItinerary?
+    /// Typical summaries for stops that already name a venue. Info only.
+    @State private var bestTimeSummaries: [String: String] = [:]
     /// Identifies the newest reload so an older one that finishes later is
     /// discarded instead of overwriting it.
     @State private var loadGeneration = UUID()
@@ -2495,7 +2499,7 @@ struct NativePlanDetailSheet: View {
 
         if let itinerary, itinerary.status != "empty" {
             sectionHeader("Timeline")
-            NativePlanTimelineView(itinerary: itinerary, points: NativePlanDisplay.timelinePoints(plan.items))
+            NativePlanTimelineView(itinerary: itinerary, points: NativePlanDisplay.timelinePoints(plan.items), bestTimeSummaries: bestTimeSummaries)
         }
 
         if !plan.openNeeds.isEmpty {
@@ -3009,6 +3013,7 @@ struct NativePlanDetailSheet: View {
         loadGeneration = token
         feasibility = nil
         itinerary = nil
+        bestTimeSummaries = [:]
         do {
             let fetched = try await api().get(planID)
             guard loadGeneration == token else { return }
@@ -3023,6 +3028,8 @@ struct NativePlanDetailSheet: View {
         await loadFeasibility(token)
         guard loadGeneration == token else { return }
         await loadItinerary(token)
+        guard loadGeneration == token else { return }
+        await loadBestTimeSummaries(token)
         guard loadGeneration == token else { return }
         await loadAsks()
     }
@@ -3052,6 +3059,23 @@ struct NativePlanDetailSheet: View {
         let fetched = try? await api().itinerary(planID)
         guard loadGeneration == token else { return }
         itinerary = fetched
+    }
+
+    /// The summary sits under an arrival time the timeline already shows.
+    /// Stops without a venue slug are skipped. Ranking and booking are untouched.
+    private func loadBestTimeSummaries(_ token: UUID) async {
+        guard let plan, let itinerary else { bestTimeSummaries = [:]; return }
+        let arrivals = NativeBestTimePlan.arrivalSlugs(stops: itinerary.stops, items: plan.items)
+        guard !arrivals.isEmpty else { bestTimeSummaries = [:]; return }
+        let api = NativeBestTimeAPI(client: BytspotAPIClient(tokenProvider: { [credential = sessionStore.canAttachBearerToken ? sessionStore.token : nil] in credential }))
+        var summaries: [String: String] = [:]
+        for arrival in arrivals.prefix(NativeBestTimePlan.maxLookups) {
+            if Task.isCancelled || loadGeneration != token { return }
+            guard let estimate = try? await api.estimate(slug: arrival.slug, driveMinutes: nil, originLat: nil, originLng: nil) else { continue }
+            summaries[arrival.itemId] = estimate.summary
+        }
+        guard loadGeneration == token else { return }
+        bestTimeSummaries = summaries
     }
 
     /// C3: Load Prime Path candidates after the Plan itself. A failure is

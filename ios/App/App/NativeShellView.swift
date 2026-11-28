@@ -1003,7 +1003,7 @@ struct BytspotNativeShellView: View {
     /// dropped by the launch/post-auth suppression window.
     static func destinationBypassesLaunchSuppression(_ destination: NativeContextualDestination) -> Bool {
         switch destination {
-        case .party, .patch, .plan, .sale, .vendorPatch: return true
+        case .party, .patch, .plan, .sale, .vendorPatch, .venue: return true
         case .profile, .accessWallet, .booking, .legal: return false
         }
     }
@@ -1402,6 +1402,12 @@ private struct NativeContextualDestinationView: View {
                     NativeVendorPatchView(code: code, requestAuthentication: requestVendorPatchAuthentication)
                         .environmentObject(sessionStore)
                         .navigationBarHidden(true)
+                } else if case .venue(let slug) = destination {
+                    NativeVenueLinkSheet(slug: slug, openAccess: openAccess)
+                        .environmentObject(sessionStore)
+                        .environmentObject(authCoordinator)
+                        .environmentObject(locationStore)
+                        .navigationBarHidden(true)
                 } else if case .booking(_, _, let ride) = destination, let ride {
                     NativeMobilityHandoffConfirmationCard(ride: ride, openAccess: openAccess)
                 } else if case .patch(let route) = destination {
@@ -1439,6 +1445,52 @@ private struct NativeContextualDestinationView: View {
         case .sale, .vendorPatch: return true
         default: return false
         }
+    }
+}
+
+/// Opens the venue a vibe-match push named. The slug is the id in
+/// `https://bytspot.app/venue/<slug>`. A place the server no longer has
+/// stays on this sheet so the member can go back to Discover.
+private struct NativeVenueLinkSheet: View {
+    let slug: String
+    let openAccess: () -> Void
+    @EnvironmentObject private var sessionStore: BytspotSessionStore
+    @Environment(\.dismiss) private var dismiss
+    @State private var venue: NativeVenueSummary?
+    @State private var unavailable = false
+
+    var body: some View {
+        Group {
+            if let venue {
+                NativeVenueDetailView(venue: venue, openHybrid: { _ in }, openNativeAccess: openAccess)
+                    .environmentObject(sessionStore)
+            } else if unavailable {
+                NativeScreenScroll {
+                    NativeHeroCard(title: "This spot isn't available", eyebrow: "DISCOVER", subtitle: "It may have been removed. Discover has other places.")
+                    Button(action: { dismiss() }) { NativeCTA(title: "Back to Discover", color: NativeTheme.cyan, foreground: NativeProfileStyle.onVibrant) }
+                        .buttonStyle(.plain)
+                }
+            } else {
+                NativeScreenScroll {
+                    NativeHeroCard(title: "Opening spot", eyebrow: "DISCOVER", subtitle: "Getting this place.")
+                    ProgressView().tint(NativeTheme.cyan).frame(maxWidth: .infinity).padding(.vertical, 30)
+                }
+            }
+        }
+        .accessibilityIdentifier("native-vibe-match-venue")
+        .task { await load() }
+    }
+
+    private func load() async {
+        guard venue == nil, !unavailable else { return }
+        let client = BytspotAPIClient(tokenProvider: { sessionStore.canAttachBearerToken ? sessionStore.token : nil })
+        guard let input = NativeVenueBySlug.input(slug: slug),
+              let payload = try? await client.trpcQueryPayload(path: NativeVenueBySlug.path, input: input),
+              let summary = NativeVenueBySlug.summary(from: payload) else {
+            unavailable = true
+            return
+        }
+        venue = summary
     }
 }
 
@@ -3823,7 +3875,10 @@ private enum NativeProfilePreferenceSourceContract {
     static let vibeDefaultAnchors = ["energyLevel=7", "socialSetting=6", "style=7", "noiseLevel=5", "crowdDensity=5", "maxDistance=5"]
     static let vibeProfileTokens = ["coffee", "food", "drinks", "nightlife"]
     static let parkingDefaultAnchors = ["covered=true", "outdoor=false", "garage=true", "street=false", "evCharging=true", "security=true", "accessible=false", "valetAvailable=true", "autoReserve=false", "extendAutomatically=true", "notifyOnExpiry=true", "nearbyAlerts=false", "maxHourlyRate=20", "maxDailyRate=50", "maxWalkingDistance=0.5", "prioritizeClosest=true"]
-    static let notificationChannels = ["push.reservations", "push.promotions", "push.reminders", "push.insider", "push.nearby", "email.reservations", "email.promotions", "email.newsletter", "email.receipts", "sms.reservations", "sms.reminders", "sms.emergencies"]
+    static let notificationSwitches = ["Bookings & Plans", "Reminders", "Vibe matches", "Emails from Bytspot", "Text alerts"]
+    /// Keys the five switches still write. Hidden push keys are forced off and
+    /// transactional email keys are forced on inside `NativeNotificationSettingsMapping`.
+    static let notificationChannels = ["push.reservations", "push.reminders", "push.vibe", "email.promotions", "email.newsletter", "sms.reservations", "sms.reminders", "sms.emergencies"]
     static let notificationRoutes = ["user.notifications.getPrefs", "user.notifications.updatePrefs"]
     static let userPreferenceRoutes = ["user.preferences.get", "user.preferences.update"]
     static let userPreferenceSyncScope = ["vibes", "parking.covered", "parking.evCharging", "parking.security", "avoid", "priceCeiling"]
@@ -3835,7 +3890,7 @@ private enum NativeProfileP3Contract {
     static let settingsPanels: [NativeProfilePanel] = [.notifications, .locationPrivacy, .generalSettings, .appearance]
     static let safetyLegalPanels: [NativeProfilePanel] = [.blockedPeople, .deleteAccount, .privacyPolicy, .termsOfService, .disclaimer, .contactBytspot]
     static let legalTitles = ["Privacy Policy", "Terms of Service", "Disclaimer"]
-    static let notificationKeys = ["bytspot_notify_push_reservations", "bytspot_notify_push_promotions", "bytspot_notify_push_reminders", "bytspot_notify_push_insider", "bytspot_notify_push_nearby", "bytspot_notify_email_reservations", "bytspot_notify_email_promotions", "bytspot_notify_email_newsletter", "bytspot_notify_email_receipts", "bytspot_notify_sms_reservations", "bytspot_notify_sms_reminders", "bytspot_notify_sms_emergencies"]
+    static let notificationKeys = ["bytspot_notify_push_reservations", "bytspot_notify_push_reminders", "bytspot_notify_push_vibe", "bytspot_notify_email_from_bytspot", "bytspot_notify_sms_alerts"]
     static let privacyKeys = ["bytspot_location_enhanced_indoor_accuracy", "bytspot_location_background", "bytspot_location_offers", "bytspot_venue_recommendations_enabled"]
 }
 
@@ -4259,26 +4314,30 @@ private struct NativeParkingPreferencesPanel: View {
 }
 
 enum NativeNotificationCopy {
-    /// The Reminders switch is the server's `reminders` category: Party and
-    /// Plan reminders, Plan changes, a busy next stop, and arrival reminders.
+    static let pushHeader = "Bookings, reminders, and vibe matches."
+    static let emailHeader = "Notes and offers from Bytspot. Off until you turn them on."
+    static let smsHeader = "One switch for every text."
+    static let bookingsTitle = "Bookings & Plans"
+    static let bookingsSubtitle = "Offers, bookings, refunds, and cancellations."
+    /// Plan changes, party and plan reminders, and a busy next stop already
+    /// use the server's `reminders` category.
     static let reminders = "Party and Plan reminders, Plan changes, and a heads-up when you arrive or your next stop gets busy."
+    static let vibeMatchesTitle = "Vibe matches"
+    static let vibeMatchesSubtitle = "A heads-up when a new spot or party fits your vibes. Max 1 a day."
+    static let emailsTitle = "Emails from Bytspot"
+    static let emailsSubtitle = "Product news and offers. Off until you turn this on."
+    static let textAlertsTitle = "Text alerts"
+    static let textAlertsSubtitle = "Reservation texts, time reminders, and emergency alerts."
 }
 
 private struct NativeNotificationSettingsPanel: View {
     let sessionStore: BytspotSessionStore
     var unsaved: NativeProfileUnsavedChanges? = nil
-    @AppStorage("bytspot_notify_push_reservations") private var pushReservations = true
-    @AppStorage("bytspot_notify_push_promotions") private var pushPromotions = true
-    @AppStorage("bytspot_notify_push_reminders") private var pushReminders = true
-    @AppStorage("bytspot_notify_push_insider") private var pushInsider = true
-    @AppStorage("bytspot_notify_push_nearby") private var pushNearby = false
-    @AppStorage("bytspot_notify_email_reservations") private var emailReservations = true
-    @AppStorage("bytspot_notify_email_promotions") private var emailPromotions = false
-    @AppStorage("bytspot_notify_email_newsletter") private var emailNewsletter = true
-    @AppStorage("bytspot_notify_email_receipts") private var emailReceipts = true
-    @AppStorage("bytspot_notify_sms_reservations") private var smsReservations = true
-    @AppStorage("bytspot_notify_sms_reminders") private var smsReminders = true
-    @AppStorage("bytspot_notify_sms_emergencies") private var smsEmergencies = true
+    @AppStorage("bytspot_notify_push_reservations") private var bookings = true
+    @AppStorage("bytspot_notify_push_reminders") private var reminders = true
+    @AppStorage("bytspot_notify_push_vibe") private var vibeMatches = false
+    @AppStorage("bytspot_notify_email_from_bytspot") private var emailsFromBytspot = false
+    @AppStorage("bytspot_notify_sms_alerts") private var textAlerts = true
     @State private var isLoading = false
     @State private var isSaving = false
     @State private var statusMessage = ""
@@ -4288,7 +4347,7 @@ private struct NativeNotificationSettingsPanel: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             NativeProfilePanelStat(value: enabledCount, label: "Enabled", color: NativeTheme.cyan)
-            NativeWalletLine(title: "Push Notifications", subtitle: "Push alerts can include reservations, reminders, deals, profile updates, and nearby spots.", icon: "bell.fill")
+            NativeWalletLine(title: "Push Notifications", subtitle: NativeNotificationCopy.pushHeader, icon: "bell.fill")
             NativeWalletLine(title: pushService.systemAlertStatus.title, subtitle: pushService.systemAlertStatus.subtitle, icon: "bell.badge.fill")
             if pushService.systemAlertStatus == .denied {
                 Button(action: requestSystemAlerts) {
@@ -4304,20 +4363,16 @@ private struct NativeNotificationSettingsPanel: View {
                 .buttonStyle(.plain)
                 .disabled(pushService.isRequestingAuthorization)
             }
-            NativePreferenceToggleRow(title: "Reservation Updates", subtitle: "Confirmations, changes, and cancellations.", icon: "calendar.badge.checkmark", color: NativeTheme.purple, isOn: $pushReservations)
-            NativePreferenceToggleRow(title: "Promotions & Deals", subtitle: "Special offers and discounts.", icon: "tag.fill", color: NativeTheme.pink, isOn: $pushPromotions)
-            NativePreferenceToggleRow(title: "Reminders", subtitle: NativeNotificationCopy.reminders, icon: "clock.badge.exclamationmark.fill", color: NativeTheme.orange, isOn: $pushReminders)
-            NativePreferenceToggleRow(title: "Profile Updates", subtitle: "New posts and venue information.", icon: "newspaper.fill", color: NativeTheme.cyan, isOn: $pushInsider)
-            NativePreferenceToggleRow(title: "Nearby Spots", subtitle: "Available parking near your location.", icon: "mappin.and.ellipse", color: NativeTheme.emerald, isOn: $pushNearby)
-            NativeWalletLine(title: "Email Notifications", subtitle: "Email can include confirmations, promos, newsletters, and receipts.", icon: "envelope.fill")
-            NativePreferenceToggleRow(title: "Reservation Confirmations", subtitle: "Booking details and receipts.", icon: "mail.stack.fill", color: NativeTheme.cyan, isOn: $emailReservations)
-            NativePreferenceToggleRow(title: "Promotional Emails", subtitle: "Marketing and promotional content.", icon: "megaphone.fill", color: NativeTheme.pink, isOn: $emailPromotions)
-            NativePreferenceToggleRow(title: "Newsletter", subtitle: "Monthly tips and feature updates.", icon: "doc.text.fill", color: NativeTheme.purple, isOn: $emailNewsletter)
-            NativePreferenceToggleRow(title: "Receipts", subtitle: "Payment receipts and invoices.", icon: "receipt.fill", color: NativeTheme.emerald, isOn: $emailReceipts)
-            NativeWalletLine(title: "SMS Notifications", subtitle: "Reservation alerts, 30-minute reminders, and emergency alerts.", icon: "message.fill")
-            NativePreferenceToggleRow(title: "Reservation Alerts", subtitle: "Booking confirmations via SMS.", icon: "message.badge.fill", color: NativeTheme.cyan, isOn: $smsReservations)
-            NativePreferenceToggleRow(title: "Time Reminders", subtitle: "30-min expiration warnings.", icon: "timer", color: NativeTheme.orange, isOn: $smsReminders)
-            NativePreferenceToggleRow(title: "Emergency Alerts", subtitle: "Critical notifications only.", icon: "exclamationmark.triangle.fill", color: NativeProfileStyle.danger, isOn: $smsEmergencies)
+            NativePreferenceToggleRow(title: NativeNotificationCopy.bookingsTitle, subtitle: NativeNotificationCopy.bookingsSubtitle, icon: "calendar.badge.checkmark", color: NativeTheme.purple, isOn: $bookings)
+            NativePreferenceToggleRow(title: "Reminders", subtitle: NativeNotificationCopy.reminders, icon: "clock.badge.exclamationmark.fill", color: NativeTheme.orange, isOn: $reminders)
+            NativePreferenceToggleRow(title: NativeNotificationCopy.vibeMatchesTitle, subtitle: NativeNotificationCopy.vibeMatchesSubtitle, icon: "sparkles", color: NativeTheme.purple, isOn: $vibeMatches)
+                .accessibilityIdentifier("native-notifications-vibe-matches")
+            NativeWalletLine(title: "Email Notifications", subtitle: NativeNotificationCopy.emailHeader, icon: "envelope.fill")
+            NativePreferenceToggleRow(title: NativeNotificationCopy.emailsTitle, subtitle: NativeNotificationCopy.emailsSubtitle, icon: "envelope.open.fill", color: NativeTheme.pink, isOn: $emailsFromBytspot)
+                .accessibilityIdentifier("native-notifications-emails")
+            NativeWalletLine(title: "SMS Notifications", subtitle: NativeNotificationCopy.smsHeader, icon: "message.fill")
+            NativePreferenceToggleRow(title: NativeNotificationCopy.textAlertsTitle, subtitle: NativeNotificationCopy.textAlertsSubtitle, icon: "message.badge.fill", color: NativeTheme.cyan, isOn: $textAlerts)
+                .accessibilityIdentifier("native-notifications-text-alerts")
             Button(action: { Task { await saveNotificationPreferences() } }) { NativeCTA(title: isSaving ? "Saving Notifications…" : sessionStore.isAuthenticated ? "Save Notification Preferences" : "Save Local Notifications", color: NativeTheme.cyan, foreground: NativeProfileStyle.onVibrant) }
                 .buttonStyle(.plain)
                 .disabled(isSaving)
@@ -4336,12 +4391,12 @@ private struct NativeNotificationSettingsPanel: View {
     private func reportUnsaved() {
         unsaved?.track(hasUnsavedChanges, save: { await saveNotificationPreferences() }, discard: {
             guard let savedPreferences else { return }
-            apply(savedPreferences)
+            apply(NativeNotificationSettingsMapping.switches(from: savedPreferences))
         })
     }
 
     private var enabledCount: String {
-        "\([pushReservations, pushPromotions, pushReminders, pushInsider, pushNearby, emailReservations, emailPromotions, emailNewsletter, emailReceipts, smsReservations, smsReminders, smsEmergencies].filter { $0 }.count)/12"
+        "\([bookings, reminders, vibeMatches, emailsFromBytspot, textAlerts].filter { $0 }.count)/5"
     }
 
     private var api: NativeProfileDataAPI { NativeProfileDataAPI(client: BytspotAPIClient(tokenProvider: { sessionStore.canAttachBearerToken ? sessionStore.token : nil })) }
@@ -4350,12 +4405,11 @@ private struct NativeNotificationSettingsPanel: View {
         if sessionStore.isAuthenticated { return "Your notification choices can sync across signed-in devices." }
         return "Guest notification choices stay on this iPhone until sign-in."
     }
+    private var visibleSwitches: NativeNotificationSettingsMapping.Switches {
+        .init(bookings: bookings, reminders: reminders, vibeMatches: vibeMatches, emailsFromBytspot: emailsFromBytspot, textAlerts: textAlerts)
+    }
     private var currentPreferences: NativeNotificationPreferences {
-        NativeNotificationPreferences(
-            push: NativeNotificationPreferences.Push(reservations: pushReservations, promotions: pushPromotions, reminders: pushReminders, insider: pushInsider, nearby: pushNearby),
-            email: NativeNotificationPreferences.Email(reservations: emailReservations, promotions: emailPromotions, newsletter: emailNewsletter, receipts: emailReceipts),
-            sms: NativeNotificationPreferences.SMS(reservations: smsReservations, reminders: smsReminders, emergencies: smsEmergencies)
-        )
+        NativeNotificationSettingsMapping.preferences(from: visibleSwitches)
     }
 
     private func requestSystemAlerts() {
@@ -4372,8 +4426,9 @@ private struct NativeNotificationSettingsPanel: View {
         defer { isLoading = false }
         do {
             let loaded = try await api.loadNotificationPreferences()
-            apply(loaded)
-            savedPreferences = loaded
+            let switches = NativeNotificationSettingsMapping.switches(from: loaded)
+            apply(switches)
+            savedPreferences = NativeNotificationSettingsMapping.preferences(from: switches)
             statusMessage = "Notification preferences loaded"
         } catch { statusMessage = "Notification settings unavailable" }
     }
@@ -4396,10 +4451,12 @@ private struct NativeNotificationSettingsPanel: View {
         }
     }
 
-    private func apply(_ preferences: NativeNotificationPreferences) {
-        pushReservations = preferences.push.reservations; pushPromotions = preferences.push.promotions; pushReminders = preferences.push.reminders; pushInsider = preferences.push.insider; pushNearby = preferences.push.nearby
-        emailReservations = preferences.email.reservations; emailPromotions = preferences.email.promotions; emailNewsletter = preferences.email.newsletter; emailReceipts = preferences.email.receipts
-        smsReservations = preferences.sms.reservations; smsReminders = preferences.sms.reminders; smsEmergencies = preferences.sms.emergencies
+    private func apply(_ switches: NativeNotificationSettingsMapping.Switches) {
+        bookings = switches.bookings
+        reminders = switches.reminders
+        vibeMatches = switches.vibeMatches
+        emailsFromBytspot = switches.emailsFromBytspot
+        textAlerts = switches.textAlerts
     }
 }
 
@@ -24293,12 +24350,13 @@ enum NativeAccountParitySelfTests {
         precondition(NativeProfilePreferenceSourceContract.vibeAtmosphereLabels == ["Relaxed→Energetic", "Intimate→Social", "Classic→Trendy", "Quiet→Loud", "Spacious→Crowded"], "NativeAccountParitySelfTests: Vibe atmosphere labels drifted from React.")
         precondition(NativeProfilePreferenceSourceContract.vibeProfileTokens == ["coffee", "food", "drinks", "nightlife"], "NativeAccountParitySelfTests: Vibe profile tokens drifted from React saveUserPreferences contract.")
         precondition(NativeProfilePreferenceSourceContract.parkingDefaultAnchors.contains("covered=true") && NativeProfilePreferenceSourceContract.parkingDefaultAnchors.contains("maxWalkingDistance=0.5"), "NativeAccountParitySelfTests: Parking preference defaults drifted from React.")
-        precondition(NativeProfilePreferenceSourceContract.notificationChannels == ["push.reservations", "push.promotions", "push.reminders", "push.insider", "push.nearby", "email.reservations", "email.promotions", "email.newsletter", "email.receipts", "sms.reservations", "sms.reminders", "sms.emergencies"], "NativeAccountParitySelfTests: notification channels drifted from React.")
+        precondition(NativeProfilePreferenceSourceContract.notificationSwitches == ["Bookings & Plans", "Reminders", "Vibe matches", "Emails from Bytspot", "Text alerts"], "NativeAccountParitySelfTests: notification settings must stay five switches.")
+        precondition(NativeProfilePreferenceSourceContract.notificationChannels == ["push.reservations", "push.reminders", "push.vibe", "email.promotions", "email.newsletter", "sms.reservations", "sms.reminders", "sms.emergencies"], "NativeAccountParitySelfTests: notification channels drifted.")
         precondition(NativeProfilePreferenceSourceContract.notificationRoutes == ["user.notifications.getPrefs", "user.notifications.updatePrefs"], "NativeAccountParitySelfTests: notification preference routes drifted.")
         precondition(NativeProfilePreferenceSourceContract.userPreferenceRoutes == ["user.preferences.get", "user.preferences.update"], "NativeAccountParitySelfTests: user preference routes drifted.")
         precondition(NativeProfilePreferenceSourceContract.userPreferenceSyncScope == ["vibes", "parking.covered", "parking.evCharging", "parking.security", "avoid", "priceCeiling"], "NativeAccountParitySelfTests: Vibe/Parking API sync scope drifted.")
         precondition(NativeProfilePreferenceSourceContract.locationControls == ["Primary Location Permission", "Enhanced Indoor Accuracy", "Background Location", "Location for Offers & Promotions", "Venue Recommendations"], "NativeAccountParitySelfTests: Location Settings controls drifted from React.")
-        precondition(NativeProfileP3Contract.notificationKeys == ["bytspot_notify_push_reservations", "bytspot_notify_push_promotions", "bytspot_notify_push_reminders", "bytspot_notify_push_insider", "bytspot_notify_push_nearby", "bytspot_notify_email_reservations", "bytspot_notify_email_promotions", "bytspot_notify_email_newsletter", "bytspot_notify_email_receipts", "bytspot_notify_sms_reservations", "bytspot_notify_sms_reminders", "bytspot_notify_sms_emergencies"], "NativeAccountParitySelfTests: notification storage keys drifted.")
+        precondition(NativeProfileP3Contract.notificationKeys == ["bytspot_notify_push_reservations", "bytspot_notify_push_reminders", "bytspot_notify_push_vibe", "bytspot_notify_email_from_bytspot", "bytspot_notify_sms_alerts"], "NativeAccountParitySelfTests: notification storage keys drifted.")
         precondition(NativeProfileP3Contract.privacyKeys == ["bytspot_location_enhanced_indoor_accuracy", "bytspot_location_background", "bytspot_location_offers", "bytspot_venue_recommendations_enabled"], "NativeAccountParitySelfTests: privacy storage keys drifted.")
         precondition(NativeProfileWireframeGuard.networkSegments == ["People", "Social Circles", "Invitations", "People You Met", "Hosting"], "NativeAccountParitySelfTests: Network segment copy drifted.")
 

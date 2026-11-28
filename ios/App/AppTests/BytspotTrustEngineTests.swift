@@ -4131,7 +4131,74 @@ final class NativeProfileDataAPITests: XCTestCase {
         let record = try decode(NativeNotificationPreferences.self, from: ["result": ["data": ["json": prefs]]])
         XCTAssertEqual(record, .webDefaults)
         XCTAssertFalse(record.push.nearby)
+        XCTAssertFalse(record.push.vibe)
+        XCTAssertTrue(record.push.reservations)
+        XCTAssertTrue(record.push.promotions)
+        XCTAssertTrue(record.push.reminders)
+        XCTAssertTrue(record.push.insider)
         XCTAssertFalse(record.email.promotions)
+    }
+
+    func testVibeMatchPreferenceStaysOffUnlessTheMemberTurnsItOn() throws {
+        let legacy: [String: Any] = [
+            "push": ["reservations": true, "promotions": true, "reminders": true, "insider": true, "nearby": false, "party": true] as [String: Any],
+            "email": ["reservations": true, "promotions": false, "newsletter": true, "receipts": true] as [String: Any],
+            "sms": ["reservations": true, "reminders": true, "emergencies": true] as [String: Any]
+        ]
+        let missing = try decode(NativeNotificationPreferences.self, from: ["result": ["data": ["json": legacy]]])
+        XCTAssertEqual(missing, .webDefaults, "A row saved before push.vibe existed stays off, and party is left to the server")
+        XCTAssertFalse(missing.push.vibe)
+
+        var nonBoolean = legacy
+        var push = nonBoolean["push"] as! [String: Any]
+        push["vibe"] = "yes"
+        nonBoolean["push"] = push
+        XCTAssertFalse(try decode(NativeNotificationPreferences.self, from: ["result": ["data": ["json": nonBoolean]]]).push.vibe)
+
+        push["vibe"] = true
+        nonBoolean["push"] = push
+        let optedIn = try decode(NativeNotificationPreferences.self, from: ["result": ["data": ["json": nonBoolean]]])
+        XCTAssertTrue(optedIn.push.vibe)
+        XCTAssertFalse(optedIn.push.nearby, "Turning vibe matches on does not change the other push defaults")
+
+        let saved = NativeProfileDataAPI.notificationInput(optedIn)
+        let savedPush = try XCTUnwrap(saved["push"] as? [String: Bool])
+        XCTAssertEqual(savedPush["vibe"], true)
+        XCTAssertNil(savedPush["party"], "An update omits party so a stored party choice is kept")
+        XCTAssertEqual(savedPush["reservations"], true)
+        XCTAssertEqual(savedPush["nearby"], false)
+    }
+
+    func testFiveNotificationSwitchesWriteTheKeptKeysAndForceTheRemovedOnes() {
+        let server = NativeNotificationPreferences.webDefaults
+        let shown = NativeNotificationSettingsMapping.switches(from: server)
+        XCTAssertEqual(shown, .init(bookings: true, reminders: true, vibeMatches: false, emailsFromBytspot: false, textAlerts: true))
+        let saved = NativeNotificationSettingsMapping.preferences(from: shown)
+        XCTAssertFalse(saved.push.promotions, "Promotions & Deals is removed and must not stay on")
+        XCTAssertFalse(saved.push.insider)
+        XCTAssertFalse(saved.push.nearby)
+        XCTAssertTrue(saved.email.reservations)
+        XCTAssertTrue(saved.email.receipts)
+        XCTAssertFalse(saved.email.promotions)
+        XCTAssertFalse(saved.email.newsletter)
+        XCTAssertEqual(saved.push.reservations, true)
+        XCTAssertEqual(saved.push.reminders, true)
+        XCTAssertFalse(saved.push.vibe)
+
+        var mixed = server
+        mixed.email.promotions = true
+        mixed.email.newsletter = false
+        mixed.sms.reminders = false
+        XCTAssertFalse(NativeNotificationSettingsMapping.switches(from: mixed).emailsFromBytspot)
+        XCTAssertFalse(NativeNotificationSettingsMapping.switches(from: mixed).textAlerts)
+        var emailsOn = server
+        emailsOn.email.promotions = true
+        emailsOn.email.newsletter = true
+        let both = NativeNotificationSettingsMapping.preferences(from: NativeNotificationSettingsMapping.switches(from: emailsOn))
+        XCTAssertTrue(both.email.promotions)
+        XCTAssertTrue(both.email.newsletter)
+        XCTAssertTrue(both.email.reservations)
+        XCTAssertTrue(both.email.receipts)
     }
 
     func testTRPCDecodeUnwrapsUserPreferenceEnvelope() throws {
@@ -4146,6 +4213,25 @@ final class NativeProfileDataAPITests: XCTestCase {
         let notificationInput = NativeProfileDataAPI.notificationInput(.webDefaults)
         XCTAssertEqual((notificationInput["push"] as? [String: Bool])?["reservations"], true)
         XCTAssertEqual((notificationInput["push"] as? [String: Bool])?["nearby"], false)
+        XCTAssertEqual((notificationInput["push"] as? [String: Bool])?["vibe"], false)
+        XCTAssertNil((notificationInput["push"] as? [String: Bool])?["party"])
+
+        let mapped = NativeProfileDataAPI.notificationInput(NativeNotificationSettingsMapping.preferences(from: .localDefaults))
+        let mappedPush = try XCTUnwrap(mapped["push"] as? [String: Bool])
+        XCTAssertEqual(mappedPush["reservations"], true)
+        XCTAssertEqual(mappedPush["reminders"], true)
+        XCTAssertEqual(mappedPush["vibe"], false)
+        XCTAssertEqual(mappedPush["promotions"], false)
+        XCTAssertEqual(mappedPush["insider"], false)
+        XCTAssertEqual(mappedPush["nearby"], false)
+        XCTAssertNil(mappedPush["party"])
+        let mappedEmail = try XCTUnwrap(mapped["email"] as? [String: Bool])
+        XCTAssertEqual(mappedEmail["reservations"], true)
+        XCTAssertEqual(mappedEmail["receipts"], true)
+        XCTAssertEqual(mappedEmail["promotions"], false)
+        XCTAssertEqual(mappedEmail["newsletter"], false)
+        let mappedSMS = try XCTUnwrap(mapped["sms"] as? [String: Bool])
+        XCTAssertEqual(mappedSMS, ["reservations": true, "reminders": true, "emergencies": true])
         XCTAssertEqual((notificationInput["email"] as? [String: Bool])?["promotions"], false)
 
         let parking = NativeUserPreferencesRecord.Parking(covered: true, evCharging: true, security: "premium")
@@ -9478,6 +9564,15 @@ final class NativeLaunchRoutingTests: XCTestCase {
         NativeLaunchRouting.publish(userActivities: [activity("https://bytspot.app/p/GREEN-1")])
         let drained = NativeIncomingURLCenter.drain()
         XCTAssertEqual(drained.count, 1)
+        XCTAssertEqual(drained.first?.1, .universalLink)
+    }
+
+    func testVibeMatchWithNoPlaceOpensDiscoverAndDoesNotRunAnAction() {
+        NativeLaunchRouting.publish(notificationPayload: ["type": "vibe.match"], notificationAction: NativePushActions.directions)
+        XCTAssertTrue(NativeIncomingURLCenter.drain().isEmpty)
+        NativeLaunchRouting.publish(notificationPayload: ["type": "vibe.match", "url": "https://bytspot.app/party/p_9"])
+        let drained = NativeIncomingURLCenter.drain()
+        XCTAssertEqual(drained.first?.0.absoluteString, "https://bytspot.app/party/p_9")
         XCTAssertEqual(drained.first?.1, .universalLink)
     }
 

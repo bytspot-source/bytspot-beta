@@ -160,7 +160,9 @@ extension AppDelegate {
     }
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification, withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
-        completionHandler([.banner, .list, .sound])
+        // Every push, including a passive vibe match, is shown the same way.
+        // The tap is what opens a place. Nothing here navigates or runs an action.
+        completionHandler(NativePushActions.foregroundPresentation)
     }
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse, withCompletionHandler completionHandler: @escaping () -> Void) {
@@ -182,6 +184,8 @@ enum NativePushActions {
     static let directions = "directions"
     static let pass = "pass"
     static let settingsURL = URL(string: "bytspot://profile/notifications")!
+    /// Banner, list, and sound. A vibe match uses this too; it does not get its own actions.
+    static let foregroundPresentation: UNNotificationPresentationOptions = [.banner, .list, .sound]
 
     static var categories: Set<UNNotificationCategory> {
         [UNNotificationCategory(identifier: partyReminder, actions: [
@@ -193,6 +197,11 @@ enum NativePushActions {
     }
 
     static func routeURL(from payload: [AnyHashable: Any], actionIdentifier: String) -> URL? {
+        if NativeVibeMatchRoute.matches(payload) {
+            // A vibe match has no action buttons. Only the notification tap opens a place.
+            guard actionIdentifier == UNNotificationDefaultActionIdentifier else { return nil }
+            return NativeVibeMatchRoute.url(from: payload)
+        }
         if actionIdentifier != UNNotificationDefaultActionIdentifier,
            let actions = payload["actions"] as? [String: Any],
            let raw = actions[actionIdentifier] as? String,
@@ -200,6 +209,89 @@ enum NativePushActions {
             return url
         }
         return NativePushURLPolicy.routeURL(from: payload)
+    }
+}
+
+/// `vibe.match` is passive: the server asks iOS to leave it in the summary,
+/// and a tap is the only thing that navigates. A venue slug or party id in
+/// the payload opens that place. Anything else opens Discover.
+enum NativeVibeMatchRoute {
+    static let type = "vibe.match"
+    static let discoverURL = URL(string: "https://bytspot.app/discover")!
+
+    static func matches(_ payload: [AnyHashable: Any]) -> Bool {
+        text(payload, ["type"])?.lowercased() == type
+    }
+
+    static func url(from payload: [AnyHashable: Any]) -> URL {
+        if let linked = linkedURL(in: payload) {
+            if NativePartyPassRoute(url: linked) != nil { return linked }
+            if NativeVenueLinkRoute(url: linked) != nil { return linked }
+        }
+        if let party = text(payload, ["partyId", "partyID"]).flatMap(partyURL(id:)) { return party }
+        if let slug = text(payload, ["venueSlug", "slug", "venueId", "venueID"]).flatMap(NativeVenueLinkRoute.url(slug:)) { return slug }
+        let kind = text(payload, ["kind", "target"])?.lowercased()
+        if let id = text(payload, ["id"]) {
+            if kind == "party", let url = partyURL(id: id) { return url }
+            if kind == "venue", let url = NativeVenueLinkRoute.url(slug: id) { return url }
+        }
+        if let threaded = threadURL(in: payload) { return threaded }
+        return discoverURL
+    }
+
+    private static func linkedURL(in payload: [AnyHashable: Any]) -> URL? {
+        for key in ["deepLink", "url"] {
+            if let value = payload[key] as? String, let url = NativePushURLPolicy.allowedURL(value) { return url }
+        }
+        return nil
+    }
+
+    private static func threadURL(in payload: [AnyHashable: Any]) -> URL? {
+        let thread = text(payload, ["thread-id"]) ?? threadText(payload["aps"])
+        guard let thread else { return nil }
+        let parts = thread.split(separator: ":", maxSplits: 1, omittingEmptySubsequences: false).map(String.init)
+        guard parts.count == 2 else { return nil }
+        switch parts[0].lowercased() {
+        case "party": return partyURL(id: parts[1])
+        case "venue": return NativeVenueLinkRoute.url(slug: parts[1])
+        default: return nil
+        }
+    }
+
+    private static func partyURL(id: String) -> URL? {
+        let trimmed = id.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed.count <= 200, !trimmed.contains("/"),
+              let encoded = trimmed.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed),
+              let url = URL(string: "https://bytspot.app/party/\(encoded)"),
+              NativePartyPassRoute(url: url) != nil else { return nil }
+        return url
+    }
+
+    private static func text(_ payload: [AnyHashable: Any], _ keys: [String]) -> String? {
+        for key in keys {
+            guard let value = payload[key] as? String else { continue }
+            let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty { return trimmed }
+        }
+        return nil
+    }
+
+    private static func threadText(_ value: Any?) -> String? {
+        if let dict = value as? [String: String], let thread = dict["thread-id"]?.trimmingCharacters(in: .whitespacesAndNewlines), !thread.isEmpty {
+            return thread
+        }
+        if let dict = value as? [String: Any] { return text(dict, ["thread-id"]) }
+        if let dict = value as? [AnyHashable: Any] { return text(dict, ["thread-id"]) }
+        return nil
+    }
+
+    private static func text(_ payload: [String: Any], _ keys: [String]) -> String? {
+        for key in keys {
+            guard let value = payload[key] as? String else { continue }
+            let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty { return trimmed }
+        }
+        return nil
     }
 }
 

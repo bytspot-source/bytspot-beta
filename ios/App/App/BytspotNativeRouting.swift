@@ -11,6 +11,7 @@ enum NativeContextualDestination: Identifiable, Equatable {
     case legal(title: String, url: URL)
     case sale(saleID: String)
     case vendorPatch(code: String)
+    case venue(slug: String)
 
     var id: String {
         switch self {
@@ -23,6 +24,7 @@ enum NativeContextualDestination: Identifiable, Equatable {
         case .legal(let title, let url): return "legal-\(title)-\(url.absoluteString)"
         case .sale(let saleID): return "sale-\(saleID)"
         case .vendorPatch(let code): return "vendor-patch-\(code)"
+        case .venue(let slug): return "venue-\(slug)"
         }
     }
 
@@ -37,6 +39,7 @@ enum NativeContextualDestination: Identifiable, Equatable {
         case .legal(let title, _): return title
         case .sale: return "Private Sale"
         case .vendorPatch: return NativeVendorPatchRoute.title
+        case .venue: return "Spot"
         }
     }
 
@@ -51,6 +54,7 @@ enum NativeContextualDestination: Identifiable, Equatable {
         case .legal(_, let url): return url.absoluteString
         case .sale: return "Ask the seller for the meet point."
         case .vendorPatch: return NativeVendorPatchRoute.subtitle
+        case .venue: return "A place that fits a saved vibe."
         }
     }
 
@@ -59,7 +63,7 @@ enum NativeContextualDestination: Identifiable, Equatable {
         case .profile: return .profile
         case .accessWallet, .party, .patch, .booking: return .access
         case .plan, .legal, .sale: return .home
-        case .vendorPatch: return .discover
+        case .vendorPatch, .venue: return .discover
         }
     }
 
@@ -74,6 +78,7 @@ enum NativeContextualDestination: Identifiable, Equatable {
         case .legal: return "LEGAL"
         case .sale: return "PRIVATE SALE"
         case .vendorPatch: return NativeVendorPatchRoute.eyebrow
+        case .venue: return "DISCOVER"
         }
     }
 }
@@ -310,6 +315,37 @@ struct NativeVendorPatchRoute: Equatable {
     }
 }
 
+/// `/venue/<slug>` on the production host or the custom scheme. The slug is the
+/// id a vibe-match push carries for a place. A missing or blank slug is not a
+/// venue link.
+struct NativeVenueLinkRoute: Equatable {
+    let slug: String
+
+    init?(url: URL) {
+        guard let components = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return nil }
+        let scheme = url.scheme?.lowercased()
+        let host = components.host?.lowercased() ?? ""
+        let isCustomScheme = scheme == "bytspot"
+        let isUniversalLink = scheme == "https" && host == "bytspot.app"
+        guard isCustomScheme || isUniversalLink else { return nil }
+        var parts = components.path.split(separator: "/").map(String.init)
+        if isCustomScheme, !host.isEmpty { parts.insert(host, at: 0) }
+        guard parts.count == 2, parts[0].lowercased() == "venue" else { return nil }
+        let decoded = parts[1].removingPercentEncoding ?? parts[1]
+        guard let slug = NativeBestTimeToGo.slug(decoded) else { return nil }
+        self.slug = slug
+    }
+
+    static func url(slug: String) -> URL? {
+        guard let slug = NativeBestTimeToGo.slug(slug),
+              let encoded = slug.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed),
+              let url = URL(string: "https://bytspot.app/venue/\(encoded)"),
+              NativeVenueLinkRoute(url: url) != nil,
+              NativePushURLPolicy.allowedURL(url.absoluteString) != nil else { return nil }
+        return url
+    }
+}
+
 /// Identifies which surface produced a patch URL so the native coordinator can
 /// route through one funnel regardless of the entry path. Locked by
 /// `NativePatchRouteSelfTests.assertScanSourceContract`.
@@ -355,6 +391,11 @@ final class NativeNavigationCoordinator: ObservableObject {
 
         if path == "home" { requestedTab = .home; return true }
         if path == "map" || path.hasPrefix("map/") { requestedTab = .map; return true }
+        if let venue = NativeVenueLinkRoute(url: url) {
+            requestedTab = .discover
+            requestedDestination = .venue(slug: venue.slug)
+            return true
+        }
         if path == "discover" || path.hasPrefix("venue/") || path.hasPrefix("v/") || path.hasPrefix("discover/") { requestedTab = .discover; return true }
         if path == "concierge" || path.hasPrefix("concierge/") { requestedTab = .concierge; return true }
         if path == "profile/notifications" { requestedTab = .home; requestedProfilePanel = .notifications; return true }

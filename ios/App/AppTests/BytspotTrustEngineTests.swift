@@ -4169,6 +4169,38 @@ final class NativeProfileDataAPITests: XCTestCase {
         XCTAssertEqual(savedPush["nearby"], false)
     }
 
+    func testFiveNotificationSwitchesWriteTheKeptKeysAndForceTheRemovedOnes() {
+        let server = NativeNotificationPreferences.webDefaults
+        let shown = NativeNotificationSettingsMapping.switches(from: server)
+        XCTAssertEqual(shown, .init(bookings: true, reminders: true, vibeMatches: false, emailsFromBytspot: false, textAlerts: true))
+        let saved = NativeNotificationSettingsMapping.preferences(from: shown)
+        XCTAssertFalse(saved.push.promotions, "Promotions & Deals is removed and must not stay on")
+        XCTAssertFalse(saved.push.insider)
+        XCTAssertFalse(saved.push.nearby)
+        XCTAssertTrue(saved.email.reservations)
+        XCTAssertTrue(saved.email.receipts)
+        XCTAssertFalse(saved.email.promotions)
+        XCTAssertFalse(saved.email.newsletter)
+        XCTAssertEqual(saved.push.reservations, true)
+        XCTAssertEqual(saved.push.reminders, true)
+        XCTAssertFalse(saved.push.vibe)
+
+        var mixed = server
+        mixed.email.promotions = true
+        mixed.email.newsletter = false
+        mixed.sms.reminders = false
+        XCTAssertFalse(NativeNotificationSettingsMapping.switches(from: mixed).emailsFromBytspot)
+        XCTAssertFalse(NativeNotificationSettingsMapping.switches(from: mixed).textAlerts)
+        var emailsOn = server
+        emailsOn.email.promotions = true
+        emailsOn.email.newsletter = true
+        let both = NativeNotificationSettingsMapping.preferences(from: NativeNotificationSettingsMapping.switches(from: emailsOn))
+        XCTAssertTrue(both.email.promotions)
+        XCTAssertTrue(both.email.newsletter)
+        XCTAssertTrue(both.email.reservations)
+        XCTAssertTrue(both.email.receipts)
+    }
+
     func testTRPCDecodeUnwrapsUserPreferenceEnvelope() throws {
         let prefs: [String: Any] = ["vibes": ["drinks"], "parking": ["covered": true, "evCharging": true, "security": "premium"]]
         let record = try decode(NativeUserPreferencesRecord.self, from: ["result": ["data": ["json": prefs]]])
@@ -4183,6 +4215,23 @@ final class NativeProfileDataAPITests: XCTestCase {
         XCTAssertEqual((notificationInput["push"] as? [String: Bool])?["nearby"], false)
         XCTAssertEqual((notificationInput["push"] as? [String: Bool])?["vibe"], false)
         XCTAssertNil((notificationInput["push"] as? [String: Bool])?["party"])
+
+        let mapped = NativeProfileDataAPI.notificationInput(NativeNotificationSettingsMapping.preferences(from: .localDefaults))
+        let mappedPush = try XCTUnwrap(mapped["push"] as? [String: Bool])
+        XCTAssertEqual(mappedPush["reservations"], true)
+        XCTAssertEqual(mappedPush["reminders"], true)
+        XCTAssertEqual(mappedPush["vibe"], false)
+        XCTAssertEqual(mappedPush["promotions"], false)
+        XCTAssertEqual(mappedPush["insider"], false)
+        XCTAssertEqual(mappedPush["nearby"], false)
+        XCTAssertNil(mappedPush["party"])
+        let mappedEmail = try XCTUnwrap(mapped["email"] as? [String: Bool])
+        XCTAssertEqual(mappedEmail["reservations"], true)
+        XCTAssertEqual(mappedEmail["receipts"], true)
+        XCTAssertEqual(mappedEmail["promotions"], false)
+        XCTAssertEqual(mappedEmail["newsletter"], false)
+        let mappedSMS = try XCTUnwrap(mapped["sms"] as? [String: Bool])
+        XCTAssertEqual(mappedSMS, ["reservations": true, "reminders": true, "emergencies": true])
         XCTAssertEqual((notificationInput["email"] as? [String: Bool])?["promotions"], false)
 
         let parking = NativeUserPreferencesRecord.Parking(covered: true, evCharging: true, security: "premium")

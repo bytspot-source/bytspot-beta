@@ -2623,6 +2623,58 @@ struct NativeNotificationPreferences: Codable, Equatable {
     )
 }
 
+/// The five notification switches and the full preference body they save.
+///
+/// Hidden keys are forced here. The server still checks each key on its own,
+/// so a removed switch cannot be left at a default that would keep sending.
+enum NativeNotificationSettingsMapping {
+    struct Switches: Equatable {
+        var bookings: Bool
+        var reminders: Bool
+        var vibeMatches: Bool
+        var emailsFromBytspot: Bool
+        var textAlerts: Bool
+
+        static let localDefaults = Switches(bookings: true, reminders: true, vibeMatches: false, emailsFromBytspot: false, textAlerts: true)
+    }
+
+    /// A merged switch is on only when every key it writes is already on, so
+    /// a save does not turn a key the member had switched off back on.
+    static func switches(from preferences: NativeNotificationPreferences) -> Switches {
+        Switches(
+            bookings: preferences.push.reservations,
+            reminders: preferences.push.reminders,
+            vibeMatches: preferences.push.vibe,
+            emailsFromBytspot: preferences.email.promotions && preferences.email.newsletter,
+            textAlerts: preferences.sms.reservations && preferences.sms.reminders && preferences.sms.emergencies
+        )
+    }
+
+    static func preferences(from switches: Switches) -> NativeNotificationPreferences {
+        NativeNotificationPreferences(
+            push: .init(
+                reservations: switches.bookings,
+                promotions: false,
+                reminders: switches.reminders,
+                insider: false,
+                nearby: false,
+                vibe: switches.vibeMatches
+            ),
+            email: .init(
+                reservations: true,
+                promotions: switches.emailsFromBytspot,
+                newsletter: switches.emailsFromBytspot,
+                receipts: true
+            ),
+            sms: .init(
+                reservations: switches.textAlerts,
+                reminders: switches.textAlerts,
+                emergencies: switches.textAlerts
+            )
+        )
+    }
+}
+
 struct NativeUserPreferencesRecord: Codable, Equatable {
     struct Parking: Codable, Equatable { var covered: Bool?; var evCharging: Bool?; var security: String? }
     var interests: [String]?

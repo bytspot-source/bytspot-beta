@@ -714,7 +714,7 @@ struct BytspotNativeShellView: View {
         }
         let userID = sessionStore.authenticatedUserID
         let client = BytspotAPIClient(tokenProvider: { token })
-        let stillCurrent: @escaping () -> Bool = {
+        let stillCurrent = {
             self.sessionStore.canAttachBearerToken && self.sessionStore.authenticatedUserID == userID && !Task.isCancelled
         }
         // The widget does not need location permission. Arrival reminders still do.

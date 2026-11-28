@@ -1929,7 +1929,7 @@ struct NativePlansPanel: View {
             let snapshot = loaded
             let api = client
             let store = sessionStore
-            let stillSignedIn: @escaping () -> Bool = { [weak store] in
+            let stillSignedIn = { [weak store] in
                 store?.canAttachBearerToken == true && store?.authenticatedUserID == userID
             }
             Task { @MainActor in

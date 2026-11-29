@@ -2,7 +2,7 @@ require "shellwords"
 require "spaceship"
 
 APP_IDENTIFIER = "com.bytspot.app"
-DEFAULT_IOS_RELEASE_NOTES = "Concierge is now fully native: it suggests places near you, can read a dish from a food photo, adds your pick to a Plan, and offers arrival help you approve. Party invitations, the App Clip and Discover now show the host's cover, and parties appear under their category on Discover. Get reminders before a Party or Plan starts, see when friends add to your Plan, and rate a night out afterwards. With location off, the map opens on a city instead of a world view, and guests can sign in from Profile."
+DEFAULT_IOS_RELEASE_NOTES = "A fresh Home: a photo card for the moment opens a Plan or a Host idea in one tap, Start here shortcuts, and Fresh air shows things to see nearby. Search opens with the keyboard ready, goes straight to the place you name, and now takes voice: tap the microphone and speak. Places show whether they are open now, and directions open in Apple Maps at the exact spot. Request a booking, change or cancel it, and get a refund on paid tickets up to 24 hours before the start. Plans keep the destination's time zone, Concierge opens your saved plans, and a new widget and Live Activity follow your plan."
 
 def required_env!(name)
   value = ENV[name].to_s.strip

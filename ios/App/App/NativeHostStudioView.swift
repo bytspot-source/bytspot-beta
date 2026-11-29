@@ -169,6 +169,9 @@ struct NativeHostStudioView: View {
     let circles: [NativeSocialCircle]
     let membershipTier: BytspotTier
     var presentation: Presentation = .cover
+    /// A Host card on Home opens the Edition step on its category.
+    var handoff: NativeHostHandoff? = nil
+    var consumeHandoff: () -> Void = {}
 
     @State private var step: Step = Self.previewInitialStep
     @State private var expandedSections: Set<String> = []
@@ -275,6 +278,8 @@ struct NativeHostStudioView: View {
         .tint(NativeTheme.cyan)
         .transaction { if reduceMotion { $0.disablesAnimations = true } }
         .task { await prefillHostIdentity() }
+        .onAppear(perform: applyHandoff)
+        .onChange(of: handoff) { _ in applyHandoff() }
         .accessibilityIdentifier("native-host-studio")
         .onChange(of: sessionStore.token ?? "") { _ in
             guard isPublishing else { return }
@@ -904,6 +909,15 @@ struct NativeHostStudioView: View {
                 .accessibilityAddTraits(selected == title ? .isSelected : [])
             }
         }
+    }
+
+    /// A published party keeps its pass on screen; otherwise the card's category is chosen on Edition.
+    private func applyHandoff() {
+        guard let handoff else { return }
+        consumeHandoff()
+        guard publishPresentation.party == nil, !isPublishing else { return }
+        step = .spark
+        selectCategory(handoff.category)
     }
 
     private func selectCategory(_ category: NativeHostCategory) {

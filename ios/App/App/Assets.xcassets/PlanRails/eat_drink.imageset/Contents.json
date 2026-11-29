@@ -1,0 +1,12 @@
+{
+  "images" : [
+    {
+      "filename" : "eat_drink.jpg",
+      "idiom" : "universal"
+    }
+  ],
+  "info" : {
+    "author" : "xcode",
+    "version" : 1
+  }
+}

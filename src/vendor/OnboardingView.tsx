@@ -92,6 +92,8 @@ export function OnboardingView({
         </section>
       ) : null}
 
+      {copy?.checklist ? <WhatHappensNext /> : null}
+
       {copy?.checklist ? (
         <ul className="vendor-demand-list">
           {items.map((item) => (
@@ -112,6 +114,25 @@ export function OnboardingView({
         </ul>
       ) : null}
     </>
+  );
+}
+
+
+/**
+ * The part a vendor cannot see happening, said once so a wait does not read
+ * as a failure. Each line is something the console already enforces.
+ */
+export function WhatHappensNext() {
+  return (
+    <section className="vendor-card" aria-label="What happens next">
+      <h2 className="vendor-section-title">What happens next</h2>
+      <ol className="vendor-demand-list">
+        <li>Finish the items below. Your offerings remain drafts until the business is approved, so you can build them now.</li>
+        <li>Upload your menu under Menu on each place, then add dishes using only names printed on it. Bytspot reviews the menu before guests see it, and each dish shows whether it is pending, approved or rejected.</li>
+        <li>Payout setup opens our payment provider&apos;s own form. If it does not open, your details are still saved. The wait is on our side, and we email you when it works.</li>
+        <li>When everything is in, this screen changes to &quot;Waiting for Bytspot to approve&quot;. We email you the moment you are approved, and a menu review lasts 30 days.</li>
+      </ol>
+    </section>
   );
 }
 

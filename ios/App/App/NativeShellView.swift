@@ -23095,8 +23095,8 @@ private struct NativeRaisedPillStyle: ButtonStyle {
     }
 }
 
-/// Pressed, the pill drops onto its lip, shrinks a little and fills with its
-/// colour, so the press reads around the finger as well as under it.
+/// Pressed, the pill drops onto its lip and shrinks a little. The colour only
+/// deepens slightly, so the press is felt more than seen in daylight.
 private struct NativeRaisedPill<Label: View>: View {
     let label: Label; let color: Color; let pressed: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -23107,12 +23107,12 @@ private struct NativeRaisedPill<Label: View>: View {
         label
             .padding(.leading, 7).padding(.trailing, 12)
             .frame(maxWidth: .infinity, minHeight: 50, alignment: .leading)
-            .background(Capsule().fill(LinearGradient(colors: [NativePolish.elevatedSurface, color.opacity(pressed ? 0.34 : 0.10)], startPoint: .topLeading, endPoint: .bottomTrailing)))
-            .overlay(Capsule().stroke(pressed ? AnyShapeStyle(color.opacity(0.85)) : AnyShapeStyle(LinearGradient(colors: [Color.white.opacity(0.22), color.opacity(0.18)], startPoint: .top, endPoint: .bottom)), lineWidth: pressed ? 1.5 : 1))
+            .background(Capsule().fill(LinearGradient(colors: [NativePolish.elevatedSurface, color.opacity(pressed ? 0.16 : 0.10)], startPoint: .topLeading, endPoint: .bottomTrailing)))
+            .overlay(Capsule().stroke(LinearGradient(colors: [Color.white.opacity(pressed ? 0.12 : 0.22), color.opacity(pressed ? 0.30 : 0.18)], startPoint: .top, endPoint: .bottom), lineWidth: 1))
             .scaleEffect(sunk ? 0.97 : 1)
             .offset(y: sunk ? Self.depth : 0)
             .background(Capsule().fill(color.opacity(0.22)).overlay(Capsule().fill(Color.black.opacity(0.45))).offset(y: Self.depth))
-            .shadow(color: pressed ? color.opacity(0.45) : NativeTheme.softShadow, radius: pressed ? 10 : 12, x: 0, y: sunk ? 2 : 8)
+            .shadow(color: NativeTheme.softShadow.opacity(pressed ? 0.4 : 1), radius: pressed ? 4 : 12, x: 0, y: sunk ? 2 : 8)
             .contentShape(Capsule())
             .animation(reduceMotion ? nil : .spring(response: 0.22, dampingFraction: 0.68), value: pressed)
     }

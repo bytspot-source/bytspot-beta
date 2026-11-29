@@ -7678,6 +7678,8 @@ private struct NativeHomeDashboardView: View {
     @State private var homePartyInvitation: NativeNearbyParty?
     @State private var showFreshAirSheet = false
     @State private var freshAirChoice: NativeVenueSummary?
+    @State private var homePickPhoto: UIImage?
+    @State private var homePickPhotoURL: URL?
     @State private var musicListings: [NativeMusicListing] = []
     @State private var musicWindow: NativeMusicWindow = .tonight
     @AppStorage(NativeHomeTimedCards.hiddenKey) private var hiddenTimedCards = ""
@@ -7804,16 +7806,74 @@ private struct NativeHomeDashboardView: View {
         shouldShowLocalEmptyState && typicalHomePlan == nil && !hasServerRecommendations
     }
 
-    /// Mirrors the branches of `tonightPickCard`. A real pick takes the top
-    /// spot whenever there is one; the stock photo card fills it otherwise.
-    private var showsHomePick: Bool {
-        if regionalSnapshot.trustworthyNearbyPartyCards.isEmpty, usesServerRecommendations, !launchRecommendationPicks.isEmpty { return true }
-        if hasTrustedLocalRecommendations, personalizedAIPick != nil { return true }
-        return typicalHomePlan != nil
+    private enum HomePick {
+        case server(NativeVenueSummary)
+        case local(NativeDiscoverSummary, NativeVenueSummary)
+        case typical(NativeCollapsePlan, NativeVenueSummary)
+
+        var venue: NativeVenueSummary {
+            switch self {
+            case .server(let venue), .local(_, let venue), .typical(_, let venue): return venue
+            }
+        }
+    }
+
+    /// The real pick, by the same branches as `tonightPickCard`.
+    private var homePick: HomePick? {
+        if regionalSnapshot.trustworthyNearbyPartyCards.isEmpty, usesServerRecommendations, let lead = launchRecommendationPicks.first { return .server(lead.venue) }
+        if hasTrustedLocalRecommendations, let card = personalizedAIPick { return .local(card, venueForAIPick(card)) }
+        if let plan = typicalHomePlan { return .typical(plan, NativeAtlantaCorridor.heroVenue(for: plan)) }
+        return nil
+    }
+
+    /// A real pick leads Home only with a sharp photo of its own. Otherwise
+    /// the stock photo card leads and the pick follows as one line.
+    private var homePickLeads: Bool {
+        guard let url = homePick?.venue.imageUrl else { return false }
+        return homePickPhoto != nil && homePickPhotoURL == url
     }
 
     private var featuredService: NativeHomeFeaturedService? {
-        showsHomePick ? nil : NativeHomeFeaturedService.current(now: headerNow)
+        homePickLeads ? nil : NativeHomeFeaturedService.current(now: headerNow)
+    }
+
+    @ViewBuilder private var compactPickRow: some View {
+        if let pick = homePick {
+            let line = homePickLine(pick)
+            NativeHomeCompactPickRow(eyebrow: line.eyebrow, title: pick.venue.name, reason: line.reason, emoji: categoryEmoji(pick.venue.discoverType)) { openHomePickDetails(pick) }
+                .accessibilityIdentifier("native-home-pick-line")
+        }
+    }
+
+    private func homePickLine(_ pick: HomePick) -> (eyebrow: String, reason: String) {
+        switch pick {
+        case .server:
+            return (Self.aiPickEyebrow, serverRecommendations?.forYou.first.map(NativeHomeRegionPresentation.serverPickReason) ?? NativeHomeRegionPresentation.serverRecommendationsWhy)
+        case .local:
+            return (Self.aiPickEyebrow, personalizedAIReason)
+        case .typical(let plan, _):
+            return ("Typical Plan", plan.because)
+        }
+    }
+
+    private func openHomePickDetails(_ pick: HomePick) {
+        switch pick {
+        case .server(let venue), .typical(_, let venue): aiPickDetailVenue = venue
+        case .local(let card, let venue): openAIPickDetails(card: card, venue: venue)
+        }
+    }
+
+    private func loadHomePickPhoto() async {
+        guard let url = homePick?.venue.imageUrl else {
+            homePickPhoto = nil
+            homePickPhotoURL = nil
+            return
+        }
+        if url == homePickPhotoURL, homePickPhoto != nil { return }
+        let image = await NativeHomePickPhoto.load(url)
+        guard !Task.isCancelled else { return }
+        homePickPhoto = image
+        homePickPhotoURL = image == nil ? nil : url
     }
 
     private var outdoorPlaces: [NativeRecommendedPlace] {
@@ -7858,10 +7918,11 @@ private struct NativeHomeDashboardView: View {
                 NativeFeedbackHomeCard(item: item) { openFeedback(item.target) }
             }
             if showsVibeCard { homeVibeCard }
-            if showsHomePick {
+            if homePickLeads {
                 tonightPickCard.countsHomeTaps(.todaysPick)
             } else {
                 featuredServiceCard.countsHomeTaps(.featuredService)
+                compactPickRow.countsHomeTaps(.todaysPick)
             }
             quickActionsSection.countsHomeTaps(.startHere)
             nearYouNowSection.countsHomeTaps(.nearYouNow)
@@ -7891,6 +7952,7 @@ private struct NativeHomeDashboardView: View {
         .task { await refreshPresence() }
         .task(id: recommendationRequestKey) { await refreshRecommendations() }
         .task(id: musicRequestKey) { await refreshMusic() }
+        .task(id: homePick?.venue.imageUrl) { await loadHomePickPhoto() }
         .onChange(of: locationStore.lastLocation?.timestamp) { _ in Task { await refreshLiveWeather() } }
         .onReceive(Timer.publish(every: 30, on: .main, in: .common).autoconnect()) { if isTabActive { headerNow = $0 } }
         .sheet(isPresented: $showGuestSavePrompt) { NativeGuestSavePromptSheet(title: guestHomePromptTitle, subtitle: guestHomePromptSubtitle, ctaTitle: guestHomePromptCTA, onSignIn: continueHomeGuestPromptSignIn) }
@@ -8613,7 +8675,8 @@ private struct NativeHomeDashboardView: View {
                     primaryCTAIcon: Self.primaryCTAIcon(forTitle: "Route"),
                     secondaryCTATitle: Self.aiPickSecondaryCTA,
                     primaryAction: { routeToServerPick(lead.venue) },
-                    secondaryAction: { aiPickDetailVenue = lead.venue }
+                    secondaryAction: { aiPickDetailVenue = lead.venue },
+                    photo: homePickPhoto
                 )
                 ForEach(Array(launchRecommendationPicks.dropFirst().prefix(2))) { pick in
                     Button {
@@ -8665,7 +8728,8 @@ private struct NativeHomeDashboardView: View {
                 primaryCTAIcon: Self.primaryCTAIcon(forTitle: Self.honestPrimaryCTATitle(for: card)),
                 secondaryCTATitle: Self.aiPickSecondaryCTA,
                 primaryAction: { triggerPrimaryAIPick(card: card, venue: venue) },
-                secondaryAction: { openAIPickDetails(card: card, venue: venue) }
+                secondaryAction: { openAIPickDetails(card: card, venue: venue) },
+                photo: homePickPhoto
             )
             .accessibilityIdentifier("native-home-ai-pick")
         } else if let plan = typicalHomePlan {
@@ -8683,7 +8747,8 @@ private struct NativeHomeDashboardView: View {
                 primaryCTAIcon: NativeAtlantaCorridor.primaryCTAIcon(for: plan),
                 secondaryCTATitle: Self.aiPickSecondaryCTA,
                 primaryAction: { triggerTypicalPlan(plan, venue: venue) },
-                secondaryAction: { aiPickDetailVenue = venue }
+                secondaryAction: { aiPickDetailVenue = venue },
+                photo: homePickPhoto
             )
             .accessibilityIdentifier("native-home-typical-plan")
         }
@@ -9489,12 +9554,21 @@ private struct NativeHomeHeroCard: View {
     let secondaryCTATitle: String
     let primaryAction: () -> Void
     let secondaryAction: () -> Void
+    var photo: UIImage? = nil
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
+            if let photo {
+                Color.clear
+                    .frame(height: 200)
+                    .overlay(Image(uiImage: photo).resizable().scaledToFill().accessibilityHidden(true))
+                    .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+            }
             HStack(alignment: .center, spacing: 12) {
-                Text(categoryEmoji).font(.system(size: 26)).frame(width: 50, height: 50).background(eyebrowColor.opacity(0.14)).clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                if photo == nil {
+                    Text(categoryEmoji).font(.system(size: 26)).frame(width: 50, height: 50).background(eyebrowColor.opacity(0.14)).clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                }
                 VStack(alignment: .leading, spacing: 5) {
                     aiBadge
                     Text(venue.name).font(.system(size: 23, weight: .black)).foregroundColor(NativeTheme.textPrimary).lineLimit(2)
@@ -23028,6 +23102,37 @@ private struct NativeRaisedPill<Label: View>: View {
     }
 }
 
+/// A real pick without a sharp photo of its own, kept as one line under the photo card.
+private struct NativeHomeCompactPickRow: View {
+    let eyebrow: String; let title: String; let reason: String; let emoji: String; let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                Text(emoji).font(.system(size: 20)).frame(width: 44, height: 44)
+                    .background(NativeTheme.purple.opacity(0.14))
+                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(eyebrow.uppercased()).font(.system(size: 10, weight: .black)).tracking(0.8).foregroundColor(NativeTheme.purple)
+                    Text(title).font(.system(size: 15, weight: .black)).foregroundColor(NativeTheme.textPrimary).lineLimit(1)
+                    Text(reason).font(.system(size: 12, weight: .bold)).foregroundColor(NativeTheme.textTertiary).lineLimit(1)
+                }
+                Spacer(minLength: 8)
+                Text("Details").font(.system(size: 12, weight: .black)).foregroundColor(NativeTheme.textPrimary)
+                    .padding(.horizontal, 12).frame(minHeight: 32)
+                    .background(NativeTheme.selectedControlSurface)
+                    .clipShape(Capsule())
+            }
+            .padding(12)
+            .nativePanel()
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(eyebrow): \(title). \(reason)")
+        .accessibilityHint("Opens details")
+    }
+}
+
 /// Photo cards give a little under the finger. Reduce Motion keeps the darkening only.
 private struct NativeHomePhotoPressStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
@@ -24869,7 +24974,23 @@ enum NativeHomeTimedCards {
 }
 
 /// A small ✕ that hides a Home card until tomorrow.
-/// The photo card at the top of Home when there is no real pick. The photo is
+/// A real pick's own photo, used at the top of Home only when it is sharp at full width.
+enum NativeHomePickPhoto {
+    static let minimumPixelWidth: CGFloat = 800
+
+    static func isSharp(_ image: UIImage) -> Bool {
+        image.size.width * image.scale >= minimumPixelWidth
+    }
+
+    static func load(_ url: URL) async -> UIImage? {
+        guard let result = try? await URLSession.shared.data(from: url),
+              (result.1 as? HTTPURLResponse).map({ (200..<300).contains($0.statusCode) }) ?? true,
+              let image = UIImage(data: result.0), isSharp(image) else { return nil }
+        return image
+    }
+}
+
+/// The photo card at the top of Home when there is no real pick with a sharp photo. The photo is
 /// stock and stands for the kind of outing, never for a particular place.
 /// Photos are under the Unsplash licence (unsplash.com/license), by
 /// images.unsplash.com id: morning-coffee 1495474472287-4d71bcdd2085,

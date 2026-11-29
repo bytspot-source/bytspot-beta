@@ -7056,6 +7056,15 @@ final class NativeAuthLaunchInputTests: XCTestCase {
             NativeRecommendedPlace(id: id, isBytspotVenue: false, googlePlaceID: nil, name: id, address: "Atlanta", latitude: 33.785, longitude: -84.373, category: category, rating: nil, isOpen: nil, photoURL: nil, crowd: nil, reasons: [])
         }
         XCTAssertEqual(NativeHomePace.outdoorPlaces([place("park", "park"), place("museum", "museum"), place("garden", "botanical_garden")]).map(\.id), ["park", "garden"])
+
+        func photo(width: CGFloat) -> UIImage {
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = 1
+            return UIGraphicsImageRenderer(size: CGSize(width: width, height: 10), format: format).image { _ in }
+        }
+        XCTAssertTrue(NativeHomePickPhoto.isSharp(photo(width: 1200)))
+        XCTAssertTrue(NativeHomePickPhoto.isSharp(photo(width: 800)))
+        XCTAssertFalse(NativeHomePickPhoto.isSharp(photo(width: 400)))
     }
 
     @MainActor

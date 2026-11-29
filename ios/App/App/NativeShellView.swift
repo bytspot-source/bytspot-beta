@@ -10,6 +10,7 @@ import AVKit
 import AVFoundation
 import Contacts
 import Combine
+import Speech
 
 enum BytspotNativeTab: String, CaseIterable, Identifiable {
     case home, plan, host, discover, map, concierge, profile
@@ -8299,15 +8300,14 @@ private struct NativeHomeDashboardView: View {
                     }
                     Spacer(minLength: 0)
                 }
-                Image(systemName: "mic.fill")
-                    .font(.system(size: 14, weight: .black))
-                    .foregroundColor(.white)
-                    .frame(width: 34, height: 34)
-                    .background(NativeTheme.purple)
-                    .clipShape(Circle())
             }
         }
         .buttonStyle(.plain)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Search")
+        .accessibilityValue(searchText)
+        .accessibilityHint("Opens search for places, food and parking.")
+        .accessibilityAddTraits(.isButton)
         .padding(.horizontal, 16)
         .frame(minHeight: 56)
         .background(NativePolish.glassSurface)
@@ -9315,6 +9315,7 @@ private struct NativeHomeSearchSheet: View {
     var contextTitle = "Home Search"
     var contextSubtitle: String? = nil
     @FocusState private var fieldFocused: Bool
+    @StateObject private var voice = NativeVoiceSearch()
 
     private var suggestions: [NativeSearchSuggestion] {
         NativeSearchRouter.suggestions(query: query, snapshot: snapshot, location: location, limit: 8)
@@ -9342,18 +9343,26 @@ private struct NativeHomeSearchSheet: View {
                     .autocorrectionDisabled()
                     .onSubmit(onSubmit)
                     .accessibilityIdentifier("native-search-field")
-                if !query.isEmpty {
+                if !query.isEmpty && !voice.isListening {
                     Button(action: { query = "" }) {
                         Image(systemName: "xmark.circle.fill").foregroundColor(NativeTheme.textTertiary)
                     }
                     .buttonStyle(.plain)
+                    .accessibilityLabel("Clear search")
                 }
+                voiceButton
             }
             .padding(.horizontal, 14)
             .frame(minHeight: 52)
             .background(NativeTheme.selectedControlSurface)
             .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(NativePolish.softBorder, lineWidth: 1))
             .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+
+            if let note = voice.note {
+                Text(note).font(.system(size: 12.5, weight: .bold))
+                    .foregroundColor(voice.isListening ? NativeTheme.cyan : NativeTheme.textSecondary)
+                    .accessibilityIdentifier("native-search-voice-note")
+            }
 
             quickChips
 
@@ -9372,8 +9381,35 @@ private struct NativeHomeSearchSheet: View {
         .padding(20)
         .background(NativeDeepSpaceGround())
         // The keyboard comes up with the sheet, so typing starts straight away.
-        .onAppear { DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { fieldFocused = true } }
+        .onAppear { DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { if !voice.isListening { fieldFocused = true } } }
+        .onDisappear { voice.stop() }
+        .onReceive(voice.$transcript) { words in if voice.isListening, !words.isEmpty { query = words } }
         .accessibilityIdentifier(contextTitle == "Home Search" ? "native-home-search-sheet" : "native-map-search-sheet")
+    }
+
+    private var voiceButton: some View {
+        Button {
+            if voice.isListening {
+                voice.stop()
+            } else {
+                fieldFocused = false
+                nativeImpactLight()
+                voice.start()
+            }
+        } label: {
+            Image(systemName: voice.isListening ? "stop.fill" : "mic.fill")
+                .font(.system(size: 14, weight: .black))
+                .foregroundColor(.white)
+                .frame(width: 34, height: 34)
+                .background(voice.isListening ? NativeTheme.orange : NativeTheme.purple)
+                .clipShape(Circle())
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(voice.isListening ? "Stop listening" : "Voice search")
+        .accessibilityHint(voice.isListening ? "" : "Speak a place, food or parking.")
+        .accessibilityIdentifier("native-search-voice")
     }
 
     private var quickChips: some View {
@@ -9393,6 +9429,122 @@ private struct NativeHomeSearchSheet: View {
                     .buttonStyle(.plain)
                 }
             }
+        }
+    }
+}
+
+/// Voice search: words appear in the box as they are spoken. On-device
+/// recognition is used where the phone supports it. Listening stops on a
+/// tap, after a pause in speech, or after 30 seconds.
+@MainActor
+final class NativeVoiceSearch: ObservableObject {
+    @Published private(set) var transcript = ""
+    @Published private(set) var isListening = false
+    @Published private(set) var note: String?
+
+    static let pauseSeconds: TimeInterval = 1.6
+    static let maxSeconds: TimeInterval = 30
+
+    private let recognizer = SFSpeechRecognizer(locale: Locale.current) ?? SFSpeechRecognizer(locale: Locale(identifier: "en-US"))
+    private let engine = AVAudioEngine()
+    private var request: SFSpeechAudioBufferRecognitionRequest?
+    private var task: SFSpeechRecognitionTask?
+    private var pauseTimer: Timer?
+    private var limitTimer: Timer?
+
+    func start() {
+        guard !isListening else { return }
+        note = nil
+        SFSpeechRecognizer.requestAuthorization { status in
+            Task { @MainActor in
+                guard status == .authorized else { return self.refuse("Voice search is off. Turn on Speech Recognition for Bytspot in Settings, or type instead.") }
+                Self.requestMicrophone { granted in
+                    Task { @MainActor in
+                        guard granted else { return self.refuse("Voice search needs the microphone. Turn it on for Bytspot in Settings, or type instead.") }
+                        self.begin()
+                    }
+                }
+            }
+        }
+    }
+
+    func stop() {
+        pauseTimer?.invalidate(); pauseTimer = nil
+        limitTimer?.invalidate(); limitTimer = nil
+        if engine.isRunning {
+            engine.stop()
+            engine.inputNode.removeTap(onBus: 0)
+        }
+        request?.endAudio()
+        request = nil
+        task?.finish()
+        task = nil
+        if isListening {
+            isListening = false
+            note = nil
+            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        }
+    }
+
+    private func begin() {
+        guard let recognizer, recognizer.isAvailable else { return refuse("Voice search isn't available right now. Type instead.") }
+        let session = AVAudioSession.sharedInstance()
+        do {
+            try session.setCategory(.record, mode: .measurement, options: .duckOthers)
+            try session.setActive(true, options: .notifyOthersOnDeactivation)
+        } catch {
+            return refuse("Voice search couldn't use the microphone. Type instead.")
+        }
+        let request = SFSpeechAudioBufferRecognitionRequest()
+        request.shouldReportPartialResults = true
+        if recognizer.supportsOnDeviceRecognition { request.requiresOnDeviceRecognition = true }
+        self.request = request
+        let input = engine.inputNode
+        input.installTap(onBus: 0, bufferSize: 1024, format: input.outputFormat(forBus: 0)) { buffer, _ in
+            request.append(buffer)
+        }
+        engine.prepare()
+        do { try engine.start() } catch {
+            input.removeTap(onBus: 0)
+            return refuse("Voice search couldn't use the microphone. Type instead.")
+        }
+        transcript = ""
+        isListening = true
+        note = "Listening… say a place, food or parking."
+        UIAccessibility.post(notification: .announcement, argument: "Listening")
+        task = recognizer.recognitionTask(with: request) { result, error in
+            Task { @MainActor in
+                if let result {
+                    self.transcript = result.bestTranscription.formattedString
+                    self.waitForPause()
+                    if result.isFinal { self.stop() }
+                } else if error != nil {
+                    self.stop()
+                }
+            }
+        }
+        limitTimer = Timer.scheduledTimer(withTimeInterval: Self.maxSeconds, repeats: false) { _ in
+            Task { @MainActor in self.stop() }
+        }
+    }
+
+    private func waitForPause() {
+        pauseTimer?.invalidate()
+        pauseTimer = Timer.scheduledTimer(withTimeInterval: Self.pauseSeconds, repeats: false) { _ in
+            Task { @MainActor in self.stop() }
+        }
+    }
+
+    private func refuse(_ message: String) {
+        stop()
+        note = message
+    }
+
+    private static func requestMicrophone(_ done: @escaping (Bool) -> Void) {
+        if #available(iOS 17.0, *) {
+            AVAudioApplication.requestRecordPermission(completionHandler: done)
+        } else {
+            AVAudioSession.sharedInstance().requestRecordPermission(done)
         }
     }
 }

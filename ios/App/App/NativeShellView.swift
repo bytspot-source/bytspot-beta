@@ -23048,8 +23048,21 @@ private struct NativeSectionHeader: View {
 /// VoiceOver as the hint rather than printed under the title.
 private struct NativeQuickAction: View {
     let title: String; let subtitle: String; let icon: String; let color: Color; let action: () -> Void
+    /// A quick tap inside a scroll view can end before the button reports a
+    /// press, so the pill holds pressed briefly before the next screen opens.
+    @State private var held = false
+    static let holdSeconds = 0.14
+
     var body: some View {
-        Button(action: action) {
+        Button {
+            guard !held else { return }
+            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+            held = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + Self.holdSeconds) {
+                action()
+                held = false
+            }
+        } label: {
             HStack(spacing: 10) {
                 Image(systemName: icon)
                     .font(.system(size: 15, weight: .black))
@@ -23066,7 +23079,7 @@ private struct NativeQuickAction: View {
                 Spacer(minLength: 0)
             }
         }
-        .buttonStyle(NativeRaisedPillStyle(color: color))
+        .buttonStyle(NativeRaisedPillStyle(color: color, held: held))
         .accessibilityLabel(title)
         .accessibilityHint(subtitle)
     }
@@ -23076,29 +23089,32 @@ private struct NativeQuickAction: View {
 /// Reduce Motion keeps the darkening and drops the travel.
 private struct NativeRaisedPillStyle: ButtonStyle {
     let color: Color
+    var held = false
     func makeBody(configuration: Configuration) -> some View {
-        NativeRaisedPill(label: configuration.label, color: color, pressed: configuration.isPressed)
+        NativeRaisedPill(label: configuration.label, color: color, pressed: configuration.isPressed || held)
     }
 }
 
+/// Pressed, the pill drops onto its lip, shrinks a little and fills with its
+/// colour, so the press reads around the finger as well as under it.
 private struct NativeRaisedPill<Label: View>: View {
     let label: Label; let color: Color; let pressed: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    static var depth: CGFloat { 3 }
+    static var depth: CGFloat { 5 }
 
     var body: some View {
         let sunk = pressed && !reduceMotion
         label
             .padding(.leading, 7).padding(.trailing, 12)
             .frame(maxWidth: .infinity, minHeight: 50, alignment: .leading)
-            .background(Capsule().fill(LinearGradient(colors: [NativePolish.elevatedSurface, color.opacity(0.10)], startPoint: .topLeading, endPoint: .bottomTrailing)))
-            .overlay(Capsule().stroke(LinearGradient(colors: [Color.white.opacity(0.22), color.opacity(0.18)], startPoint: .top, endPoint: .bottom), lineWidth: 1))
-            .brightness(pressed ? -0.05 : 0)
+            .background(Capsule().fill(LinearGradient(colors: [NativePolish.elevatedSurface, color.opacity(pressed ? 0.34 : 0.10)], startPoint: .topLeading, endPoint: .bottomTrailing)))
+            .overlay(Capsule().stroke(pressed ? AnyShapeStyle(color.opacity(0.85)) : AnyShapeStyle(LinearGradient(colors: [Color.white.opacity(0.22), color.opacity(0.18)], startPoint: .top, endPoint: .bottom)), lineWidth: pressed ? 1.5 : 1))
+            .scaleEffect(sunk ? 0.97 : 1)
             .offset(y: sunk ? Self.depth : 0)
             .background(Capsule().fill(color.opacity(0.22)).overlay(Capsule().fill(Color.black.opacity(0.45))).offset(y: Self.depth))
-            .shadow(color: NativeTheme.softShadow.opacity(sunk ? 0.35 : 1), radius: sunk ? 4 : 12, x: 0, y: sunk ? 2 : 8)
+            .shadow(color: pressed ? color.opacity(0.45) : NativeTheme.softShadow, radius: pressed ? 10 : 12, x: 0, y: sunk ? 2 : 8)
             .contentShape(Capsule())
-            .animation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.72), value: pressed)
+            .animation(reduceMotion ? nil : .spring(response: 0.22, dampingFraction: 0.68), value: pressed)
     }
 }
 

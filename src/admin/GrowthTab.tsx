@@ -29,8 +29,9 @@ const ROWS: { key: Exclude<keyof Week, 'homeTaps'>; label: string; hint: string 
 ];
 
 const HOME_BLOCKS: { key: string; label: string }[] = [
-  { key: 'todays_pick', label: "Today's Pick" }, { key: 'start_here', label: 'Start here' }, { key: 'near_you_now', label: 'Near you now' },
-  { key: 'weather', label: 'Weather' }, { key: 'music', label: 'Music' }, { key: 'explore', label: 'Things to see nearby' },
+  { key: 'todays_pick', label: "Today's Pick" }, { key: 'featured_service', label: 'Photo card' }, { key: 'start_here', label: 'Start here' },
+  { key: 'near_you_now', label: 'Near you now' }, { key: 'weather', label: 'Weather' }, { key: 'music', label: 'Music' },
+  { key: 'explore', label: 'Things to see nearby' }, { key: 'pick_your_pace', label: 'Pick your pace' },
   { key: 'tonight_events', label: "Tonight's events" }, { key: 'local_services', label: 'Local services' },
 ];
 

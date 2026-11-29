@@ -7368,7 +7368,7 @@ enum NativeHomeCopyContract {
     }
 
     static let boutiqueStayQuickActionSubtitle = "Find a stay"
-    static let visibleSurfaceLabels = ["Today's Pick", "Start here", "Near you now", "Local services", "What's Happening Tonight"]
+    static let visibleSurfaceLabels = ["Today's Pick", "Start here", "Near you now", "Pick your pace", "Local services", "What's Happening Tonight"]
 
     static func containsUnprovenAvailabilityClaim(_ values: [String]) -> Bool {
         let prohibitedClaims = ["available tonight", "open spots"]
@@ -7676,6 +7676,10 @@ private struct NativeHomeDashboardView: View {
     @State private var aiPickDetailVenue: NativeVenueSummary?
     @State private var serverRecommendations: NativeRecommendations?
     @State private var homePartyInvitation: NativeNearbyParty?
+    @State private var showFreshAirSheet = false
+    @State private var freshAirChoice: NativeVenueSummary?
+    @State private var homePickPhoto: UIImage?
+    @State private var homePickPhotoURL: URL?
     @State private var musicListings: [NativeMusicListing] = []
     @State private var musicWindow: NativeMusicWindow = .tonight
     @AppStorage(NativeHomeTimedCards.hiddenKey) private var hiddenTimedCards = ""
@@ -7802,6 +7806,110 @@ private struct NativeHomeDashboardView: View {
         shouldShowLocalEmptyState && typicalHomePlan == nil && !hasServerRecommendations
     }
 
+    private enum HomePick {
+        case server(NativeVenueSummary)
+        case local(NativeDiscoverSummary, NativeVenueSummary)
+        case typical(NativeCollapsePlan, NativeVenueSummary)
+
+        var venue: NativeVenueSummary {
+            switch self {
+            case .server(let venue), .local(_, let venue), .typical(_, let venue): return venue
+            }
+        }
+    }
+
+    /// The real pick, by the same branches as `tonightPickCard`.
+    private var homePick: HomePick? {
+        if regionalSnapshot.trustworthyNearbyPartyCards.isEmpty, usesServerRecommendations, let lead = launchRecommendationPicks.first { return .server(lead.venue) }
+        if hasTrustedLocalRecommendations, let card = personalizedAIPick { return .local(card, venueForAIPick(card)) }
+        if let plan = typicalHomePlan { return .typical(plan, NativeAtlantaCorridor.heroVenue(for: plan)) }
+        return nil
+    }
+
+    /// A real pick leads Home only with a sharp photo of its own. Otherwise
+    /// the stock photo card leads and the pick follows as one line.
+    private var homePickLeads: Bool {
+        guard let url = homePick?.venue.imageUrl else { return false }
+        return homePickPhoto != nil && homePickPhotoURL == url
+    }
+
+    private var featuredService: NativeHomeFeaturedService? {
+        homePickLeads ? nil : NativeHomeFeaturedService.current(now: headerNow)
+    }
+
+    @ViewBuilder private var compactPickRow: some View {
+        if let pick = homePick {
+            let line = homePickLine(pick)
+            NativeHomeCompactPickRow(eyebrow: line.eyebrow, title: pick.venue.name, reason: line.reason, emoji: categoryEmoji(pick.venue.discoverType)) { openHomePickDetails(pick) }
+                .accessibilityIdentifier("native-home-pick-line")
+        }
+    }
+
+    private func homePickLine(_ pick: HomePick) -> (eyebrow: String, reason: String) {
+        switch pick {
+        case .server:
+            return (Self.aiPickEyebrow, serverRecommendations?.forYou.first.map(NativeHomeRegionPresentation.serverPickReason) ?? NativeHomeRegionPresentation.serverRecommendationsWhy)
+        case .local:
+            return (Self.aiPickEyebrow, personalizedAIReason)
+        case .typical(let plan, _):
+            return ("Typical Plan", plan.because)
+        }
+    }
+
+    private func openHomePickDetails(_ pick: HomePick) {
+        switch pick {
+        case .server(let venue), .typical(_, let venue): aiPickDetailVenue = venue
+        case .local(let card, let venue): openAIPickDetails(card: card, venue: venue)
+        }
+    }
+
+    private func loadHomePickPhoto() async {
+        guard let url = homePick?.venue.imageUrl else {
+            homePickPhoto = nil
+            homePickPhotoURL = nil
+            return
+        }
+        if url == homePickPhotoURL, homePickPhoto != nil { return }
+        let image = await NativeHomePickPhoto.load(url)
+        guard !Task.isCancelled else { return }
+        homePickPhoto = image
+        homePickPhotoURL = image == nil ? nil : url
+    }
+
+    private var outdoorPlaces: [NativeRecommendedPlace] {
+        NativeHomePace.outdoorPlaces(serverRecommendations?.explore ?? [])
+    }
+
+    @ViewBuilder private var featuredServiceCard: some View {
+        if let service = featuredService {
+            NativeHomeFeaturedServiceCard(service: service) { perform(.discoverFilter(service.discoverFilter)) }
+                .accessibilityIdentifier("native-home-featured-\(service.rawValue)")
+        }
+    }
+
+    @ViewBuilder private var paceSection: some View {
+        let paces = NativeHomePace.visible(now: headerNow, featured: featuredService, hasOutdoorPlaces: !outdoorPlaces.isEmpty)
+        if !paces.isEmpty {
+            NativeHomePaceRow(paces: paces, choose: choosePace)
+                .accessibilityIdentifier("native-home-pick-your-pace")
+        }
+    }
+
+    private func choosePace(_ pace: NativeHomePace) {
+        switch pace {
+        case .slowCoffee: perform(.discoverFilter("coffee"))
+        case .freshAir: showFreshAirSheet = true
+        case .afterHours: perform(.discoverFilter("nightlife"))
+        }
+    }
+
+    /// The sheet closes first, then the Map opens on the chosen place's pin.
+    private func openFreshAirChoice() {
+        guard let venue = freshAirChoice else { return }
+        freshAirChoice = nil
+        openOnMap(venue)
+    }
+
     var body: some View {
         NativeScreenScroll {
             nativeHomeHeader
@@ -7810,16 +7918,20 @@ private struct NativeHomeDashboardView: View {
                 NativeFeedbackHomeCard(item: item) { openFeedback(item.target) }
             }
             if showsVibeCard { homeVibeCard }
-            if usesServerRecommendations || hasTrustedLocalRecommendations || typicalHomePlan != nil {
+            if homePickLeads {
                 tonightPickCard.countsHomeTaps(.todaysPick)
+            } else {
+                featuredServiceCard.countsHomeTaps(.featuredService)
+                compactPickRow.countsHomeTaps(.todaysPick)
             }
             quickActionsSection.countsHomeTaps(.startHere)
             nearYouNowSection.countsHomeTaps(.nearYouNow)
             if shouldShowHomeEmptyState { noLocalRecommendationsSection }
-            if showsFindFriendsCard { findFriendsCard }
             ForEach(timedCards, id: \.self) { kind in
                 timedCard(kind)
             }
+            paceSection.countsHomeTaps(.pickYourPace)
+            if showsFindFriendsCard { findFriendsCard }
             if NativeHomeTimedCards.showsTonightEvents(now: headerNow) {
                 tonightEventsSection.countsHomeTaps(.tonightEvents)
             }
@@ -7840,6 +7952,7 @@ private struct NativeHomeDashboardView: View {
         .task { await refreshPresence() }
         .task(id: recommendationRequestKey) { await refreshRecommendations() }
         .task(id: musicRequestKey) { await refreshMusic() }
+        .task(id: homePick?.venue.imageUrl) { await loadHomePickPhoto() }
         .onChange(of: locationStore.lastLocation?.timestamp) { _ in Task { await refreshLiveWeather() } }
         .onReceive(Timer.publish(every: 30, on: .main, in: .common).autoconnect()) { if isTabActive { headerNow = $0 } }
         .sheet(isPresented: $showGuestSavePrompt) { NativeGuestSavePromptSheet(title: guestHomePromptTitle, subtitle: guestHomePromptSubtitle, ctaTitle: guestHomePromptCTA, onSignIn: continueHomeGuestPromptSignIn) }
@@ -7863,6 +7976,12 @@ private struct NativeHomeDashboardView: View {
                     .presentationDragIndicator(.visible)
             } else {
                 detail
+            }
+        }
+        .sheet(isPresented: $showFreshAirSheet, onDismiss: openFreshAirChoice) {
+            NativeHomeFreshAirSheet(places: outdoorPlaces.map(recommendedVenue)) { venue in
+                freshAirChoice = venue
+                showFreshAirSheet = false
             }
         }
         .sheet(item: $homePartyInvitation) { party in
@@ -8556,7 +8675,8 @@ private struct NativeHomeDashboardView: View {
                     primaryCTAIcon: Self.primaryCTAIcon(forTitle: "Route"),
                     secondaryCTATitle: Self.aiPickSecondaryCTA,
                     primaryAction: { routeToServerPick(lead.venue) },
-                    secondaryAction: { aiPickDetailVenue = lead.venue }
+                    secondaryAction: { aiPickDetailVenue = lead.venue },
+                    photo: homePickPhoto
                 )
                 ForEach(Array(launchRecommendationPicks.dropFirst().prefix(2))) { pick in
                     Button {
@@ -8608,7 +8728,8 @@ private struct NativeHomeDashboardView: View {
                 primaryCTAIcon: Self.primaryCTAIcon(forTitle: Self.honestPrimaryCTATitle(for: card)),
                 secondaryCTATitle: Self.aiPickSecondaryCTA,
                 primaryAction: { triggerPrimaryAIPick(card: card, venue: venue) },
-                secondaryAction: { openAIPickDetails(card: card, venue: venue) }
+                secondaryAction: { openAIPickDetails(card: card, venue: venue) },
+                photo: homePickPhoto
             )
             .accessibilityIdentifier("native-home-ai-pick")
         } else if let plan = typicalHomePlan {
@@ -8626,7 +8747,8 @@ private struct NativeHomeDashboardView: View {
                 primaryCTAIcon: NativeAtlantaCorridor.primaryCTAIcon(for: plan),
                 secondaryCTATitle: Self.aiPickSecondaryCTA,
                 primaryAction: { triggerTypicalPlan(plan, venue: venue) },
-                secondaryAction: { aiPickDetailVenue = venue }
+                secondaryAction: { aiPickDetailVenue = venue },
+                photo: homePickPhoto
             )
             .accessibilityIdentifier("native-home-typical-plan")
         }
@@ -8951,7 +9073,7 @@ private struct NativeHomeDashboardView: View {
     private var quickActionsSection: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Start here").nativeTitle(24)
-            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 12) {
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 12) {
                 ForEach(Self.quickActionSpecs) { spec in
                     NativeQuickAction(title: spec.title, subtitle: spec.subtitle, icon: spec.icon, color: spec.color) {
                         // Parking opens the map on the lots around the guest, not a blank map.
@@ -9432,12 +9554,21 @@ private struct NativeHomeHeroCard: View {
     let secondaryCTATitle: String
     let primaryAction: () -> Void
     let secondaryAction: () -> Void
+    var photo: UIImage? = nil
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
+            if let photo {
+                Color.clear
+                    .frame(height: 200)
+                    .overlay(Image(uiImage: photo).resizable().scaledToFill().accessibilityHidden(true))
+                    .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+            }
             HStack(alignment: .center, spacing: 12) {
-                Text(categoryEmoji).font(.system(size: 26)).frame(width: 50, height: 50).background(eyebrowColor.opacity(0.14)).clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                if photo == nil {
+                    Text(categoryEmoji).font(.system(size: 26)).frame(width: 50, height: 50).background(eyebrowColor.opacity(0.14)).clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                }
                 VStack(alignment: .leading, spacing: 5) {
                     aiBadge
                     Text(venue.name).font(.system(size: 23, weight: .black)).foregroundColor(NativeTheme.textPrimary).lineLimit(2)
@@ -22913,24 +23044,263 @@ private struct NativeSectionHeader: View {
     var body: some View { VStack(alignment: .leading, spacing: 6) { Text(title).nativeTitle(30); Text(subtitle).nativeBody() } }
 }
 
+/// A raised pill: one coloured coin and one word. The subtitle is read by
+/// VoiceOver as the hint rather than printed under the title.
 private struct NativeQuickAction: View {
     let title: String; let subtitle: String; let icon: String; let color: Color; let action: () -> Void
+    /// A quick tap inside a scroll view can end before the button reports a
+    /// press, so the pill holds pressed briefly before the next screen opens.
+    @State private var held = false
+    static let holdSeconds = 0.14
+
+    var body: some View {
+        Button {
+            guard !held else { return }
+            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+            held = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + Self.holdSeconds) {
+                action()
+                held = false
+            }
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: icon)
+                    .font(.system(size: 15, weight: .black))
+                    .foregroundColor(.black)
+                    .frame(width: 36, height: 36)
+                    .background(Circle().fill(LinearGradient(colors: [color, color.opacity(0.72)], startPoint: .topLeading, endPoint: .bottomTrailing)))
+                    .overlay(Circle().stroke(Color.white.opacity(0.28), lineWidth: 1))
+                    .accessibilityHidden(true)
+                Text(title)
+                    .font(.system(size: 16, weight: .black))
+                    .foregroundColor(NativeTheme.textPrimary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                Spacer(minLength: 0)
+            }
+        }
+        .buttonStyle(NativeRaisedPillStyle(color: color, held: held))
+        .accessibilityLabel(title)
+        .accessibilityHint(subtitle)
+    }
+}
+
+/// At rest the pill sits on a lip; under the finger it sinks onto it.
+/// Reduce Motion keeps the darkening and drops the travel.
+private struct NativeRaisedPillStyle: ButtonStyle {
+    let color: Color
+    var held = false
+    func makeBody(configuration: Configuration) -> some View {
+        NativeRaisedPill(label: configuration.label, color: color, pressed: configuration.isPressed || held)
+    }
+}
+
+/// Pressed, the pill drops onto its lip, shrinks a little and fills with its
+/// colour, so the press reads around the finger as well as under it.
+private struct NativeRaisedPill<Label: View>: View {
+    let label: Label; let color: Color; let pressed: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    static var depth: CGFloat { 5 }
+
+    var body: some View {
+        let sunk = pressed && !reduceMotion
+        label
+            .padding(.leading, 7).padding(.trailing, 12)
+            .frame(maxWidth: .infinity, minHeight: 50, alignment: .leading)
+            .background(Capsule().fill(LinearGradient(colors: [NativePolish.elevatedSurface, color.opacity(pressed ? 0.34 : 0.10)], startPoint: .topLeading, endPoint: .bottomTrailing)))
+            .overlay(Capsule().stroke(pressed ? AnyShapeStyle(color.opacity(0.85)) : AnyShapeStyle(LinearGradient(colors: [Color.white.opacity(0.22), color.opacity(0.18)], startPoint: .top, endPoint: .bottom)), lineWidth: pressed ? 1.5 : 1))
+            .scaleEffect(sunk ? 0.97 : 1)
+            .offset(y: sunk ? Self.depth : 0)
+            .background(Capsule().fill(color.opacity(0.22)).overlay(Capsule().fill(Color.black.opacity(0.45))).offset(y: Self.depth))
+            .shadow(color: pressed ? color.opacity(0.45) : NativeTheme.softShadow, radius: pressed ? 10 : 12, x: 0, y: sunk ? 2 : 8)
+            .contentShape(Capsule())
+            .animation(reduceMotion ? nil : .spring(response: 0.22, dampingFraction: 0.68), value: pressed)
+    }
+}
+
+/// A real pick without a sharp photo of its own, kept as one line under the photo card.
+private struct NativeHomeCompactPickRow: View {
+    let eyebrow: String; let title: String; let reason: String; let emoji: String; let action: () -> Void
+
     var body: some View {
         Button(action: action) {
-            VStack(alignment: .leading, spacing: 12) {
-                NativeIcon(symbol: icon, color: color)
-                Text(title).font(.system(size: 17, weight: .black)).foregroundColor(NativeTheme.textPrimary)
-                Text(subtitle).font(.system(size: 12, weight: .bold)).foregroundColor(NativeTheme.textSecondary).lineLimit(1)
+            HStack(spacing: 12) {
+                Text(emoji).font(.system(size: 20)).frame(width: 44, height: 44)
+                    .background(NativeTheme.purple.opacity(0.14))
+                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(eyebrow.uppercased()).font(.system(size: 10, weight: .black)).tracking(0.8).foregroundColor(NativeTheme.purple)
+                    Text(title).font(.system(size: 15, weight: .black)).foregroundColor(NativeTheme.textPrimary).lineLimit(1)
+                    Text(reason).font(.system(size: 12, weight: .bold)).foregroundColor(NativeTheme.textTertiary).lineLimit(1)
+                }
+                Spacer(minLength: 8)
+                Text("Details").font(.system(size: 12, weight: .black)).foregroundColor(NativeTheme.textPrimary)
+                    .padding(.horizontal, 12).frame(minHeight: 32)
+                    .background(NativeTheme.selectedControlSurface)
+                    .clipShape(Capsule())
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .frame(minHeight: 124, alignment: .topLeading)
-            .padding(18)
-            .background(LinearGradient(colors: [NativePolish.elevatedSurface, color.opacity(0.12)], startPoint: .topLeading, endPoint: .bottomTrailing))
-            .overlay(RoundedRectangle(cornerRadius: NativePolish.cardRadius, style: .continuous).stroke(color.opacity(0.26), lineWidth: 1))
-            .clipShape(RoundedRectangle(cornerRadius: NativePolish.cardRadius, style: .continuous))
-            .shadow(color: NativeTheme.softShadow, radius: 18, x: 0, y: 10)
+            .padding(12)
+            .nativePanel()
         }
         .buttonStyle(.plain)
+        .accessibilityLabel("\(eyebrow): \(title). \(reason)")
+        .accessibilityHint("Opens details")
+    }
+}
+
+/// Photo cards give a little under the finger. Reduce Motion keeps the darkening only.
+private struct NativeHomePhotoPressStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        NativeHomePhotoPress(label: configuration.label, pressed: configuration.isPressed)
+    }
+}
+
+private struct NativeHomePhotoPress<Label: View>: View {
+    let label: Label; let pressed: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        label
+            .scaleEffect(pressed && !reduceMotion ? 0.98 : 1)
+            .brightness(pressed ? -0.06 : 0)
+            .animation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.8), value: pressed)
+    }
+}
+
+private struct NativeHomeFeaturedServiceCard: View {
+    let service: NativeHomeFeaturedService
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Color.clear
+                .frame(height: 280)
+                .overlay(Image(service.imageName).resizable().scaledToFill().accessibilityHidden(true))
+                .overlay(LinearGradient(colors: [Color.black.opacity(0.10), Color.black.opacity(0.30), Color.black.opacity(0.86)], startPoint: .top, endPoint: .bottom))
+                .overlay(alignment: .topLeading) {
+                    Text(service.eyebrow)
+                        .font(.system(size: 10, weight: .black)).tracking(0.8)
+                        .foregroundColor(.white)
+                        .padding(.horizontal, 10).padding(.vertical, 6)
+                        .background(Color.black.opacity(0.62))
+                        .clipShape(Capsule())
+                        .padding(14)
+                }
+                .overlay(alignment: .bottomLeading) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(service.title)
+                            .font(.system(size: 34, weight: .regular, design: .serif))
+                            .foregroundColor(.white)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.75)
+                        Text(service.subtitle)
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundColor(.white.opacity(0.9))
+                            .lineLimit(2)
+                        HStack(spacing: 6) {
+                            Text(service.ctaTitle)
+                            Image(systemName: "arrow.right")
+                        }
+                        .font(.system(size: 14, weight: .black))
+                        .foregroundColor(Color(hex: 0x15232C))
+                        .padding(.horizontal, 16).frame(minHeight: 44)
+                        .background(Color(hex: 0xF9F4E9))
+                        .clipShape(Capsule())
+                        .padding(.top, 6)
+                    }
+                    .padding(18)
+                }
+                .clipShape(RoundedRectangle(cornerRadius: NativePolish.cardRadius, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: NativePolish.cardRadius, style: .continuous).stroke(NativePolish.softBorder, lineWidth: 1))
+                .shadow(color: NativeTheme.softShadow, radius: 18, x: 0, y: 10)
+                .contentShape(RoundedRectangle(cornerRadius: NativePolish.cardRadius, style: .continuous))
+        }
+        .buttonStyle(NativeHomePhotoPressStyle())
+        .accessibilityLabel("\(service.title) \(service.subtitle)")
+        .accessibilityHint(service.ctaTitle)
+    }
+}
+
+private struct NativeHomePaceRow: View {
+    let paces: [NativeHomePace]
+    let choose: (NativeHomePace) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Pick your pace").nativeTitle(24)
+                Text("What sounds good right now?").nativeBody(size: 13)
+            }
+            HStack(spacing: 10) {
+                ForEach(paces) { pace in
+                    Button { choose(pace) } label: {
+                        Color.clear
+                            .frame(height: 150)
+                            .overlay(Image(pace.imageName).resizable().scaledToFill().accessibilityHidden(true))
+                            .overlay(LinearGradient(colors: [.clear, Color.black.opacity(0.78)], startPoint: .center, endPoint: .bottom))
+                            .overlay(alignment: .bottomLeading) {
+                                Text(pace.title)
+                                    .font(.system(size: 15, weight: .black))
+                                    .foregroundColor(.white)
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.8)
+                                    .padding(12)
+                            }
+                            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(NativePolish.softBorder, lineWidth: 1))
+                            .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    }
+                    .buttonStyle(NativeHomePhotoPressStyle())
+                    .accessibilityLabel(pace.title)
+                    .accessibilityHint(pace.hint)
+                    .accessibilityIdentifier("native-home-pace-\(pace.rawValue)")
+                }
+            }
+        }
+    }
+}
+
+/// Fresh air lists the outdoor places from "Things to see nearby". A tap opens
+/// the Map on that place's pin, the same as Near you now.
+private struct NativeHomeFreshAirSheet: View {
+    let places: [NativeVenueSummary]
+    let choose: (NativeVenueSummary) -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationView {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("Outdoor places near you. Tap one to see it on the map.").nativeBody()
+                    ForEach(places) { venue in
+                        Button { choose(venue) } label: {
+                            HStack(spacing: 12) {
+                                NativeIcon(symbol: "leaf.fill", color: NativeTheme.emerald)
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(venue.name).font(.system(size: 15, weight: .black)).foregroundColor(NativeTheme.textPrimary).lineLimit(2)
+                                    Text(venue.address).font(.system(size: 12, weight: .bold)).foregroundColor(NativeTheme.textTertiary).lineLimit(1)
+                                }
+                                Spacer(minLength: 8)
+                                Text(venue.distance).font(.system(size: 11, weight: .black)).foregroundColor(NativeTheme.textSecondary)
+                                Image(systemName: "map").font(.system(size: 13, weight: .bold)).foregroundColor(NativeTheme.textTertiary)
+                            }
+                            .padding(14)
+                            .nativePanel()
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("native-home-fresh-air-\(venue.id)")
+                    }
+                }
+                .padding(16)
+            }
+            .background(NativeTheme.background.ignoresSafeArea())
+            .navigationTitle("Fresh air")
+            .toolbar { ToolbarItem(placement: .cancellationAction) {
+                Button("Done") { dismiss() }.frame(minWidth: 44, minHeight: 44)
+            } }
+        }
+        .navigationViewStyle(.stack)
     }
 }
 
@@ -24620,6 +24990,155 @@ enum NativeHomeTimedCards {
 }
 
 /// A small ✕ that hides a Home card until tomorrow.
+/// A real pick's own photo, used at the top of Home only when it is sharp at full width.
+enum NativeHomePickPhoto {
+    static let minimumPixelWidth: CGFloat = 800
+
+    static func isSharp(_ image: UIImage) -> Bool {
+        image.size.width * image.scale >= minimumPixelWidth
+    }
+
+    static func load(_ url: URL) async -> UIImage? {
+        guard let result = try? await URLSession.shared.data(from: url),
+              (result.1 as? HTTPURLResponse).map({ (200..<300).contains($0.statusCode) }) ?? true,
+              let image = UIImage(data: result.0), isSharp(image) else { return nil }
+        return image
+    }
+}
+
+/// The photo card at the top of Home when there is no real pick with a sharp photo. The photo is
+/// stock and stands for the kind of outing, never for a particular place.
+/// Photos are under the Unsplash licence (unsplash.com/license), by
+/// images.unsplash.com id: morning-coffee 1495474472287-4d71bcdd2085,
+/// lunch 1504674900247-0877df9cc836, coffee-break 1445116572660-236099ec97a0,
+/// dinner 1414235077428-338989a2e8c0, fresh-air 1441974231531-c6227db76b6e,
+/// after-hours 1470229722913-7c0e2dbbafd3.
+enum NativeHomeFeaturedService: String, CaseIterable {
+    case morningCoffee, lunch, coffeeBreak, dinner, afterHours
+
+    /// Local time: coffee until 11, lunch until 2:30, coffee until 5, dinner until 10, then late night until 5.
+    static func current(now: Date, calendar: Calendar = .current) -> NativeHomeFeaturedService {
+        let minute = NativeHomePace.minuteOfDay(now, calendar: calendar)
+        switch minute {
+        case 300..<660: return .morningCoffee
+        case 660..<870: return .lunch
+        case 870..<1020: return .coffeeBreak
+        case 1020..<1320: return .dinner
+        default: return .afterHours
+        }
+    }
+
+    var eyebrow: String {
+        switch self {
+        case .morningCoffee: return "THIS MORNING"
+        case .lunch: return "LUNCHTIME"
+        case .coffeeBreak: return "THIS AFTERNOON"
+        case .dinner: return "TONIGHT"
+        case .afterHours: return "LATE NIGHT"
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .morningCoffee: return "Start with coffee."
+        case .lunch: return "Grab lunch."
+        case .coffeeBreak: return "Take a coffee break."
+        case .dinner: return "Stay for dinner."
+        case .afterHours: return "After hours."
+        }
+    }
+
+    var subtitle: String {
+        switch self {
+        case .morningCoffee: return "Coffee spots near you for an easy start."
+        case .lunch: return "Somewhere good to eat nearby."
+        case .coffeeBreak: return "A café to pause between plans."
+        case .dinner: return "Make a meal the first stop of your evening."
+        case .afterHours: return "Bars and nightlife nearby."
+        }
+    }
+
+    var ctaTitle: String {
+        switch self {
+        case .morningCoffee, .coffeeBreak: return "Find coffee"
+        case .lunch: return "Find lunch"
+        case .dinner: return "Find dinner"
+        case .afterHours: return "See nightlife"
+        }
+    }
+
+    var discoverFilter: String {
+        switch self {
+        case .morningCoffee, .coffeeBreak: return "coffee"
+        case .lunch, .dinner: return "dining"
+        case .afterHours: return "nightlife"
+        }
+    }
+
+    var imageName: String {
+        switch self {
+        case .morningCoffee: return "HomeServices/morning-coffee"
+        case .lunch: return "HomeServices/lunch"
+        case .coffeeBreak: return "HomeServices/coffee-break"
+        case .dinner: return "HomeServices/dinner"
+        case .afterHours: return "HomeServices/after-hours"
+        }
+    }
+}
+
+/// "Pick your pace": a card shows only in its hours, only when the top card
+/// is not already offering it, and Fresh air only when there are outdoor places.
+enum NativeHomePace: String, CaseIterable, Identifiable {
+    case slowCoffee, freshAir, afterHours
+    var id: String { rawValue }
+
+    static let outdoorCategories: Set<String> = ["park", "city_park", "state_park", "national_park", "dog_park", "garden", "botanical_garden", "hiking_area", "beach", "plaza"]
+
+    var title: String {
+        switch self {
+        case .slowCoffee: return "Slow coffee"
+        case .freshAir: return "Fresh air"
+        case .afterHours: return "After hours"
+        }
+    }
+
+    var hint: String {
+        switch self {
+        case .slowCoffee: return "Opens coffee places in Discover."
+        case .freshAir: return "Shows outdoor places near you."
+        case .afterHours: return "Opens nightlife in Discover."
+        }
+    }
+
+    var imageName: String {
+        switch self {
+        case .slowCoffee: return "HomeServices/coffee-break"
+        case .freshAir: return "HomeServices/fresh-air"
+        case .afterHours: return "HomeServices/after-hours"
+        }
+    }
+
+    static func visible(now: Date, featured: NativeHomeFeaturedService?, hasOutdoorPlaces: Bool, calendar: Calendar = .current) -> [NativeHomePace] {
+        let minute = minuteOfDay(now, calendar: calendar)
+        return allCases.filter { pace in
+            switch pace {
+            case .slowCoffee: return (360..<1080).contains(minute) && featured != .morningCoffee && featured != .coffeeBreak
+            case .freshAir: return hasOutdoorPlaces && (420..<1140).contains(minute)
+            case .afterHours: return (1020..<1320).contains(minute) && featured != .afterHours
+            }
+        }
+    }
+
+    static func outdoorPlaces(_ places: [NativeRecommendedPlace]) -> [NativeRecommendedPlace] {
+        places.filter { outdoorCategories.contains($0.category.lowercased()) }
+    }
+
+    static func minuteOfDay(_ date: Date, calendar: Calendar) -> Int {
+        let parts = calendar.dateComponents([.hour, .minute], from: date)
+        return (parts.hour ?? 0) * 60 + (parts.minute ?? 0)
+    }
+}
+
 struct NativeHomeHideButton: View {
     let action: () -> Void
     var body: some View {
@@ -24634,7 +25153,7 @@ struct NativeHomeHideButton: View {
 
 /// Counts taps on Home blocks for the admin Growth tab. The block only; nothing about the guest.
 enum NativeHomeTapCounter {
-    enum Block: String { case todaysPick = "todays_pick", startHere = "start_here", nearYouNow = "near_you_now", weather, music, explore, tonightEvents = "tonight_events", localServices = "local_services" }
+    enum Block: String { case todaysPick = "todays_pick", featuredService = "featured_service", startHere = "start_here", nearYouNow = "near_you_now", weather, music, explore, pickYourPace = "pick_your_pace", tonightEvents = "tonight_events", localServices = "local_services" }
 
     static func note(_ block: Block) {
         Task.detached(priority: .utility) {

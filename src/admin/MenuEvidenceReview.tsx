@@ -23,7 +23,7 @@ export function menuApproveBlockers(dish: Pick<MenuQueueDish, 'mediaReviewStatus
   if (dish.mediaReviewStatus !== 'approved') out.push('approve the menu file in Vendor photos and videos');
   if (!dish.venueId) out.push('bind this location to its listed place below');
   else if (!dish.venueDiscoverable) out.push('show the bound place to guests (it is hidden)');
-  if (!checks.previewReady) out.push('open the source menu');
+  if (!checks.previewReady) out.push('wait for the menu to show above the checks');
   else if (!checks.inspected || !checks.namesChecked || !checks.samePlace) out.push('tick all three checks');
   return out;
 }
@@ -151,7 +151,6 @@ function MenuReviewRow({ dish, api, authorizedFetch, busy, run }: {
     <p>Source media: {dish.mediaReviewStatus}. {dish.mediaReviewStatus !== 'approved' && 'Approve the source separately before approving this dish.'}</p>
     {dish.reviewNote && <p>Review note: {dish.reviewNote}</p>}
     {dish.reviewedAt && <p>Last reviewed: {new Date(dish.reviewedAt).toLocaleString()} · Review expires: {new Date(Date.parse(dish.reviewedAt) + 30 * 86400000).toLocaleString()}</p>}
-    <MenuSourcePreview authorizedFetch={authorizedFetch} sourceUrl={dish.sourceUrl} mediaId={dish.mediaId} sourceVersion={dish.mediaUpdatedAt} onReadyChange={ready} />
     <p><strong>Current venue binding:</strong> {dish.venueId
       ? `${dish.venueName ?? 'Unnamed venue'} · ${dish.venueAddress ?? 'No address'} (${dish.venueId})${dish.venueDiscoverable ? '' : ' — not discoverable'}`
       : 'Needs admin venue binding'}</p>
@@ -183,7 +182,10 @@ function MenuReviewRow({ dish, api, authorizedFetch, busy, run }: {
     }}>
       <fieldset disabled={busy}>
         <legend>Review evidence</legend>
-        {!previewReady && <p className="admin-warn" role="note">Tap “Inspect source menu” above and wait for the menu to load. These boxes unlock once you can see it.</p>}
+        <p className="admin-small">The vendor's menu file. Compare the dish name and aliases with it.</p>
+        <MenuSourcePreview authorizedFetch={authorizedFetch} sourceUrl={dish.sourceUrl} mediaId={dish.mediaId} sourceVersion={dish.mediaUpdatedAt}
+          onReadyChange={ready} autoLoad buttonClassName="admin-button" />
+        {!previewReady && <p className="admin-warn" role="note">The boxes below unlock once the menu shows here. If it does not, tap Retry menu preview.</p>}
         <label className="admin-check"><input type="checkbox" checked={inspected} disabled={!previewReady} onChange={(e) => setInspected(e.target.checked)} />I opened and inspected the source menu.</label>
         <label className="admin-check"><input type="checkbox" checked={namesChecked} disabled={!previewReady} onChange={(e) => setNamesChecked(e.target.checked)} />I checked this dish name and every alias against the menu.</label>
         <label className="admin-check"><input type="checkbox" checked={samePlace} disabled={!previewReady} onChange={(e) => setSamePlace(e.target.checked)} />The menu, vendor location and bound venue are the actual same physical place.</label>

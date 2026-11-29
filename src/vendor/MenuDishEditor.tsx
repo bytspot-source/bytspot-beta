@@ -10,12 +10,15 @@ import {
 interface MenuSourcePreviewProps {
   authorizedFetch: AuthorizedFetch; sourceUrl: string; mediaId: string; sourceVersion?: string;
   onReadyChange?: (ready: boolean) => void;
+  /** Load at once instead of waiting for a tap. */
+  autoLoad?: boolean;
+  buttonClassName?: string;
 }
 export function MenuSourcePreview(props: MenuSourcePreviewProps) {
   return <ScopedMenuSourcePreview key={JSON.stringify([props.sourceUrl, props.mediaId, props.sourceVersion])} {...props} />;
 }
-function ScopedMenuSourcePreview({ authorizedFetch, sourceUrl, mediaId, onReadyChange }: MenuSourcePreviewProps) {
-  const [attempt, setAttempt] = useState(0);
+function ScopedMenuSourcePreview({ authorizedFetch, sourceUrl, mediaId, onReadyChange, autoLoad, buttonClassName }: MenuSourcePreviewProps) {
+  const [attempt, setAttempt] = useState(autoLoad ? 1 : 0);
   const [preview, setPreview] = useState<{ url: string; pdf: boolean } | null>(null);
   const [error, setError] = useState(false);
   useEffect(() => {
@@ -33,7 +36,7 @@ function ScopedMenuSourcePreview({ authorizedFetch, sourceUrl, mediaId, onReadyC
     return () => { controller.abort(); if (objectUrl) URL.revokeObjectURL(objectUrl); };
   }, [attempt, authorizedFetch, sourceUrl, mediaId, onReadyChange]);
   return <div>
-    <button type="button" onClick={() => {
+    <button type="button" className={buttonClassName} onClick={() => {
       onReadyChange?.(false); setPreview(null); setError(false); setAttempt((v) => v + 1);
     }} disabled={attempt > 0 && !preview && !error}>
       {error ? 'Retry menu preview' : preview ? 'Reload menu preview' : attempt ? 'Loading menu…' : 'Inspect source menu'}

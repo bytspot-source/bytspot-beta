@@ -22,6 +22,13 @@ CHECKS = [
         "entitlements": Path("ios/App/Clip/Clip.entitlements"),
         "app_clip": True,
     },
+    {
+        "label": "Widget",
+        "env": "WIDGET_PROVISIONING_PROFILE_PATH",
+        "bundle_id": "com.bytspot.app.widget",
+        "entitlements": Path("ios/App/Widget/Widget.entitlements"),
+        "app_clip": False,
+    },
 ]
 
 

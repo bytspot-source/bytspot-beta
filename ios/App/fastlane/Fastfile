@@ -39,6 +39,7 @@ platform :ios do
     apple_team_id = required_env!("APPLE_TEAM_ID")
     app_profile_uuid = required_env!("PROVISIONING_PROFILE_UUID")
     clip_profile_uuid = required_env!("APP_CLIP_PROVISIONING_PROFILE_UUID")
+    widget_profile_uuid = required_env!("WIDGET_PROVISIONING_PROFILE_UUID")
 
     # Authenticate with App Store Connect API (no 2FA issues in CI)
     api_key = app_store_connect_api_key(
@@ -108,6 +109,17 @@ platform :ios do
       code_sign_identity:    "Apple Distribution"
     )
 
+    update_code_signing_settings(
+      use_automatic_signing: false,
+      path:                  "App.xcodeproj",
+      team_id:               apple_team_id,
+      targets:               ["Widget"],
+      build_configurations:  ["Release"],
+      bundle_identifier:     "com.bytspot.app.widget",
+      profile_uuid:          widget_profile_uuid,
+      code_sign_identity:    "Apple Distribution"
+    )
+
     google_client_id = ENV["GOOGLE_CLIENT_ID"].to_s.strip
     xcargs = []
     if google_client_id.empty?
@@ -133,8 +145,9 @@ platform :ios do
         signingStyle:          "manual",
         teamID:                apple_team_id,
         provisioningProfiles:  {
-          "com.bytspot.app"      => app_profile_uuid,
-          "com.bytspot.app.Clip" => clip_profile_uuid
+          "com.bytspot.app"        => app_profile_uuid,
+          "com.bytspot.app.Clip"   => clip_profile_uuid,
+          "com.bytspot.app.widget" => widget_profile_uuid
         }
       },
       skip_profile_detection: true,

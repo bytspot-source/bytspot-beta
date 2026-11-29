@@ -691,6 +691,7 @@ struct BytspotNativeShellView: View {
             .task(id: "\(sessionStore.authenticatedUserID ?? ""):\(locationStore.authorizationState == .allowed):\(arrivalRefresh)") { await refreshArrivalNotifications() }
             .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in arrivalRefresh += 1 }
             .onReceive(NotificationCenter.default.publisher(for: .nativePlanDidChange)) { _ in arrivalRefresh += 1 }
+            .onReceive(NotificationCenter.default.publisher(for: .nativePlanDidJoin)) { _ in arrivalRefresh += 1 }
             .sheet(isPresented: $showDisplayNamePrompt) {
                 NativeDisplayNamePrompt(sessionStore: sessionStore) { showDisplayNamePrompt = false }
                     .preferredColorScheme(.dark)
@@ -706,19 +707,49 @@ struct BytspotNativeShellView: View {
     /// Arrival reminders follow the member's own Reminders switch and need the
     /// location permission they already gave; nothing new is asked for.
     private func refreshArrivalNotifications() async {
-        guard sessionStore.canAttachBearerToken, let token = sessionStore.token,
-              locationStore.authorizationState == .allowed else {
+        guard sessionStore.canAttachBearerToken, let token = sessionStore.token else {
+            await BytspotPlanSurfaceSync.clear()
             await NativeArrivalNotifications.replace(with: [])
             return
         }
+        let userID = sessionStore.authenticatedUserID
         let client = BytspotAPIClient(tokenProvider: { token })
-        guard let preferences = try? await NativeProfileDataAPI(client: client).loadNotificationPreferences() else { return }
-        guard preferences.push.reminders else {
+        let stillCurrent = {
+            self.sessionStore.canAttachBearerToken && self.sessionStore.authenticatedUserID == userID && !Task.isCancelled
+        }
+        // The widget does not need location permission. Arrival reminders still do.
+        let plans = try? await NativePlanAPI(client: client).list()
+        if let plans, stillCurrent() {
+            await BytspotPlanSurfaceSync.apply(plans: plans, client: client, selfUserID: userID, stillCurrent: stillCurrent)
+        }
+        if locationStore.authorizationState != .allowed {
             await NativeArrivalNotifications.replace(with: [])
+        } else if let preferences = try? await NativeProfileDataAPI(client: client).loadNotificationPreferences() {
+            if preferences.push.reminders, let plans, stillCurrent() {
+                await NativeArrivalNotifications.replace(with: NativeArrivalNotificationPolicy.arrivals(plans: plans, now: Date()))
+            } else if !preferences.push.reminders {
+                await NativeArrivalNotifications.replace(with: [])
+            }
+        }
+        if let plans, stillCurrent() {
+            await wakeAtPlanBoundary(plans)
+        }
+    }
+
+    /// While the shell is open, start or end the Live Activity when a plan's
+    /// clock crosses its start or end. A suspended or force-quit app cannot
+    /// do that until it opens again; push-to-start is not wired up.
+    private func wakeAtPlanBoundary(_ plans: [NativePlan]) async {
+        guard let when = BytspotPlanSurfacePolicy.nextBoundary(plans: plans, now: Date()) else { return }
+        let delay = when.timeIntervalSinceNow
+        guard delay >= 2, delay <= 24 * 3600 else { return }
+        do {
+            try await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+        } catch {
             return
         }
-        guard let plans = try? await NativePlanAPI(client: client).list(), !Task.isCancelled else { return }
-        await NativeArrivalNotifications.replace(with: NativeArrivalNotificationPolicy.arrivals(plans: plans, now: Date()))
+        guard !Task.isCancelled else { return }
+        arrivalRefresh += 1
     }
 
     private static var previewBoutiqueStayVenue: NativeVenueSummary {

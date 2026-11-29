@@ -85,6 +85,16 @@
 		A13F0B012D0000000000B001 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = A13F0B002D0000000000B000 /* PrivacyInfo.xcprivacy */; };
 		A13F0B032D0000000000B003 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = A13F0B022D0000000000B002 /* PrivacyInfo.xcprivacy */; };
 		B3D8A6E7D100EEDA96C20BD3 /* BytspotTrustEngineTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9A1129492FA586137FE60C71 /* BytspotTrustEngineTests.swift */; };
+		A7E1B1012026112800000011 /* WidgetBundle.swift in Sources */ = {isa = PBXBuildFile; fileRef = A7E1B1012026112800000002 /* WidgetBundle.swift */; };
+		A7E1B1012026112800000012 /* NextPlanWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = A7E1B1012026112800000003 /* NextPlanWidget.swift */; };
+		A7E1B1012026112800000013 /* PlanLiveActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = A7E1B1012026112800000004 /* PlanLiveActivity.swift */; };
+		A7E1B1012026112800000014 /* BytspotPlanSurfaces.swift in Sources */ = {isa = PBXBuildFile; fileRef = A7E1B1012026112800000008 /* BytspotPlanSurfaces.swift */; };
+		A7E1B1012026112800000015 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = A7E1B1012026112800000007 /* PrivacyInfo.xcprivacy */; };
+		A7E1B1012026112800000016 /* Widget.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = A7E1B1012026112800000001 /* Widget.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		A7E1B1012026112800000017 /* BytspotPlanSurfaces.swift in Sources */ = {isa = PBXBuildFile; fileRef = A7E1B1012026112800000008 /* BytspotPlanSurfaces.swift */; };
+		A7E1B1012026112800000018 /* BytspotPlanSurfaceSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = A7E1B1012026112800000009 /* BytspotPlanSurfaceSync.swift */; };
+		A7E1B1012026112800000019 /* BytspotPlanSurfaceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A7E1B101202611280000000A /* BytspotPlanSurfaceTests.swift */; };
+		A7E1B101202611280000001A /* ActivityKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = A7E1B101202611280000000B /* ActivityKit.framework */; settings = {ATTRIBUTES = (Weak, ); }; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -102,6 +112,13 @@
 			remoteGlobalIDString = A13F010E2C0FF0010000001E;
 			remoteInfo = Clip;
 		};
+		A7E1B1012026112800000027 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 504EC2FC1FED79650016851F /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = A7E1B1012026112800000029;
+			remoteInfo = Widget;
+		};
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXCopyFilesBuildPhase section */
@@ -114,6 +131,17 @@
 				A13F010C2C0FF0010000001C /* Clip.app in Embed App Clips */,
 			);
 			name = "Embed App Clips";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A7E1B1012026112800000026 /* Embed Foundation Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				A7E1B1012026112800000016 /* Widget.appex in Embed Foundation Extensions */,
+			);
+			name = "Embed Foundation Extensions";
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXCopyFilesBuildPhase section */
@@ -200,6 +228,17 @@
 		A13F15022D00000000001502 /* NativeDiscoverRemindersFeedbackTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeDiscoverRemindersFeedbackTests.swift; sourceTree = "<group>"; };
 		A13F0B002D0000000000B000 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		A13F0B022D0000000000B002 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
+		A7E1B1012026112800000001 /* Widget.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = Widget.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		A7E1B1012026112800000002 /* WidgetBundle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WidgetBundle.swift; sourceTree = "<group>"; };
+		A7E1B1012026112800000003 /* NextPlanWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NextPlanWidget.swift; sourceTree = "<group>"; };
+		A7E1B1012026112800000004 /* PlanLiveActivity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlanLiveActivity.swift; sourceTree = "<group>"; };
+		A7E1B1012026112800000005 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		A7E1B1012026112800000006 /* Widget.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Widget.entitlements; sourceTree = "<group>"; };
+		A7E1B1012026112800000007 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
+		A7E1B1012026112800000008 /* BytspotPlanSurfaces.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BytspotPlanSurfaces.swift; sourceTree = "<group>"; };
+		A7E1B1012026112800000009 /* BytspotPlanSurfaceSync.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BytspotPlanSurfaceSync.swift; sourceTree = "<group>"; };
+		A7E1B101202611280000000A /* BytspotPlanSurfaceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BytspotPlanSurfaceTests.swift; sourceTree = "<group>"; };
+		A7E1B101202611280000000B /* ActivityKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = ActivityKit.framework; path = System/Library/Frameworks/ActivityKit.framework; sourceTree = SDKROOT; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -216,6 +255,14 @@
 			buildActionMask = 2147483647;
 			files = (
 				6E3B8A112D20000000000011 /* GoogleSignIn in Frameworks */,
+				A7E1B101202611280000001A /* ActivityKit.framework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A7E1B1012026112800000023 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -247,6 +294,7 @@
 				A13F15022D00000000001502 /* NativeDiscoverRemindersFeedbackTests.swift */,
 				A13F13082D00000000001308 /* BookableTemplatesTests.swift */,
 				B7E1B0032E0000000000B003 /* NativeBestTimeToGoTests.swift */,
+				A7E1B101202611280000000A /* BytspotPlanSurfaceTests.swift */,
 			);
 			name = AppTests;
 			path = AppTests;
@@ -258,6 +306,8 @@
 				958DCC722DB07C7200EA8C5F /* debug.xcconfig */,
 				504EC3061FED79650016851F /* App */,
 				A13F010D2C0FF0010000001D /* Clip */,
+				A7E1B1012026112800000022 /* Shared */,
+				A7E1B1012026112800000021 /* Widget */,
 				504EC3051FED79650016851F /* Products */,
 				4158BC1531A6BE6401E01B29 /* AppTests */,
 				D224444A68FBEDA3A8927CBC /* Frameworks */,
@@ -269,6 +319,7 @@
 			children = (
 				504EC3041FED79650016851F /* App.app */,
 				A13F01002C0FF00100000010 /* Clip.app */,
+				A7E1B1012026112800000001 /* Widget.appex */,
 				7C0A6D49BE752D3410BBCCE3 /* AppTests.xctest */,
 			);
 			name = Products;
@@ -329,6 +380,7 @@
 				504EC3131FED79650016851F /* Info.plist */,
 				A13F02052C0FF00100000045 /* GoogleService-Info.plist */,
 				A13F0B002D0000000000B000 /* PrivacyInfo.xcprivacy */,
+				A7E1B1012026112800000009 /* BytspotPlanSurfaceSync.swift */,
 			);
 			path = App;
 			sourceTree = "<group>";
@@ -337,6 +389,7 @@
 			isa = PBXGroup;
 			children = (
 				561F60551ECB3B73349A69A9 /* Foundation.framework */,
+				A7E1B101202611280000000B /* ActivityKit.framework */,
 			);
 			name = iOS;
 			sourceTree = "<group>";
@@ -365,6 +418,27 @@
 			name = Frameworks;
 			sourceTree = "<group>";
 		};
+		A7E1B1012026112800000021 /* Widget */ = {
+			isa = PBXGroup;
+			children = (
+				A7E1B1012026112800000002 /* WidgetBundle.swift */,
+				A7E1B1012026112800000003 /* NextPlanWidget.swift */,
+				A7E1B1012026112800000004 /* PlanLiveActivity.swift */,
+				A7E1B1012026112800000005 /* Info.plist */,
+				A7E1B1012026112800000006 /* Widget.entitlements */,
+				A7E1B1012026112800000007 /* PrivacyInfo.xcprivacy */,
+			);
+			path = Widget;
+			sourceTree = "<group>";
+		};
+		A7E1B1012026112800000022 /* Shared */ = {
+			isa = PBXGroup;
+			children = (
+				A7E1B1012026112800000008 /* BytspotPlanSurfaces.swift */,
+			);
+			path = Shared;
+			sourceTree = "<group>";
+		};
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
@@ -376,11 +450,13 @@
 				504EC3011FED79650016851F /* Frameworks */,
 				504EC3021FED79650016851F /* Resources */,
 				A13F01122C0FF00100000022 /* Embed App Clips */,
+				A7E1B1012026112800000026 /* Embed Foundation Extensions */,
 			);
 			buildRules = (
 			);
 			dependencies = (
 				A13F01142C0FF00100000024 /* PBXTargetDependency */,
+				A7E1B1012026112800000028 /* PBXTargetDependency */,
 			);
 			name = App;
 			packageProductDependencies = (
@@ -427,6 +503,23 @@
 			productReference = A13F01002C0FF00100000010 /* Clip.app */;
 			productType = "com.apple.product-type.application.on-demand-install-capable";
 		};
+		A7E1B1012026112800000029 /* Widget */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = A7E1B101202611280000002C /* Build configuration list for PBXNativeTarget "Widget" */;
+			buildPhases = (
+				A7E1B1012026112800000024 /* Sources */,
+				A7E1B1012026112800000023 /* Frameworks */,
+				A7E1B1012026112800000025 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = Widget;
+			productName = Widget;
+			productReference = A7E1B1012026112800000001 /* Widget.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -442,6 +535,10 @@
 						ProvisioningStyle = Automatic;
 					};
 					A13F010E2C0FF0010000001E = {
+						CreatedOnToolsVersion = 16.0;
+						ProvisioningStyle = Automatic;
+					};
+					A7E1B1012026112800000029 = {
 						CreatedOnToolsVersion = 16.0;
 						ProvisioningStyle = Automatic;
 					};
@@ -466,6 +563,7 @@
 				504EC3031FED79650016851F /* App */,
 				A13F010E2C0FF0010000001E /* Clip */,
 				77135510BD9EA986C68ED6FA /* AppTests */,
+				A7E1B1012026112800000029 /* Widget */,
 			);
 		};
 /* End PBXProject section */
@@ -498,6 +596,14 @@
 				A13F01092C0FF00100000019 /* Assets.xcassets in Resources */,
 				A13F0B032D0000000000B003 /* PrivacyInfo.xcprivacy in Resources */,
 				A13F13072D00000000001307 /* bookable-templates.json in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A7E1B1012026112800000025 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A7E1B1012026112800000015 /* PrivacyInfo.xcprivacy in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -554,6 +660,8 @@
 				D52000112026092100000011 /* NativePlanFeasibility.swift in Sources */,
 				D52000112026110200000012 /* NativePlanTimeline.swift in Sources */,
 				B7E1B0022E0000000000B002 /* NativeBestTimeToGo.swift in Sources */,
+				A7E1B1012026112800000017 /* BytspotPlanSurfaces.swift in Sources */,
+				A7E1B1012026112800000018 /* BytspotPlanSurfaceSync.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -576,6 +684,7 @@
 				A13F15032D00000000001503 /* NativeDiscoverRemindersFeedbackTests.swift in Sources */,
 				A13F13092D00000000001309 /* BookableTemplatesTests.swift in Sources */,
 				B7E1B0042E0000000000B004 /* NativeBestTimeToGoTests.swift in Sources */,
+				A7E1B1012026112800000019 /* BytspotPlanSurfaceTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -588,6 +697,17 @@
 				A13F01082C0FF00100000018 /* ClipPatchVerifier.swift in Sources */,
 				A13F01202C0FF00100000030 /* BytspotAviationFallbackTests.swift in Sources */,
 				A13F13032D00000000001303 /* BookableTemplates.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A7E1B1012026112800000024 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A7E1B1012026112800000011 /* WidgetBundle.swift in Sources */,
+				A7E1B1012026112800000012 /* NextPlanWidget.swift in Sources */,
+				A7E1B1012026112800000013 /* PlanLiveActivity.swift in Sources */,
+				A7E1B1012026112800000014 /* BytspotPlanSurfaces.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -604,6 +724,11 @@
 			isa = PBXTargetDependency;
 			target = A13F010E2C0FF0010000001E /* Clip */;
 			targetProxy = A13F01132C0FF00100000023 /* PBXContainerItemProxy */;
+		};
+		A7E1B1012026112800000028 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = A7E1B1012026112800000029 /* Widget */;
+			targetProxy = A7E1B1012026112800000027 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -745,6 +870,11 @@
 					"@executable_path/Frameworks",
 				);
 				MARKETING_VERSION = 1.1.23;
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"-weak_framework",
+					"ActivityKit",
+				);
 				OTHER_SWIFT_FLAGS = "$(inherited) \"-D\" \"COCOAPODS\" \"-DDEBUG\"";
 				PRODUCT_BUNDLE_IDENTIFIER = com.bytspot.app;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -769,6 +899,11 @@
 					"@executable_path/Frameworks",
 				);
 				MARKETING_VERSION = 1.1.23;
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"-weak_framework",
+					"ActivityKit",
+				);
 				PRODUCT_BUNDLE_IDENTIFIER = com.bytspot.app;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "";
@@ -873,6 +1008,57 @@
 			};
 			name = Debug;
 		};
+		A7E1B101202611280000002A /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = Widget/Widget.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = Widget/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.2;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 1.1.23;
+				PRODUCT_BUNDLE_IDENTIFIER = com.bytspot.app.widget;
+				PRODUCT_BUNDLE_PACKAGE_TYPE = "XPC!";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		A7E1B101202611280000002B /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = Widget/Widget.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = Widget/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.2;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 1.1.23;
+				PRODUCT_BUNDLE_IDENTIFIER = com.bytspot.app.widget;
+				PRODUCT_BUNDLE_PACKAGE_TYPE = "XPC!";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -908,6 +1094,15 @@
 			buildConfigurations = (
 				9C015C9B2D13305B6D8E4DDE /* Release */,
 				B7BB3A0D0B63A3E6AD756494 /* Debug */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		A7E1B101202611280000002C /* Build configuration list for PBXNativeTarget "Widget" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A7E1B101202611280000002A /* Debug */,
+				A7E1B101202611280000002B /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

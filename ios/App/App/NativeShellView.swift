@@ -9820,8 +9820,11 @@ private struct NativeHomeHeroCard: View {
             if let photo {
                 Color.clear
                     .frame(height: 200)
-                    .overlay(Image(uiImage: photo).resizable().scaledToFill().accessibilityHidden(true))
+                    // A filled photo is drawn past its frame; clipping alone does not stop it taking
+                    // taps, so the overflow would swallow the Search bar above the card.
+                    .overlay(Image(uiImage: photo).resizable().scaledToFill().allowsHitTesting(false).accessibilityHidden(true))
                     .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
             }
             HStack(alignment: .center, spacing: 12) {
                 if photo == nil {
@@ -23453,7 +23456,7 @@ private struct NativeHomeFeaturedServiceCard: View {
         Button(action: action) {
             Color.clear
                 .frame(height: 280)
-                .overlay(Image(imageName).resizable().scaledToFill().accessibilityHidden(true))
+                .overlay(Image(imageName).resizable().scaledToFill().allowsHitTesting(false).accessibilityHidden(true))
                 .overlay(LinearGradient(colors: [Color.black.opacity(0.10), Color.black.opacity(0.30), Color.black.opacity(0.86)], startPoint: .top, endPoint: .bottom))
                 .overlay(alignment: .topLeading) {
                     Text(eyebrow)
@@ -23514,7 +23517,7 @@ private struct NativeHomePaceRow: View {
                     Button { choose(pace) } label: {
                         Color.clear
                             .frame(height: 150)
-                            .overlay(Image(pace.imageName).resizable().scaledToFill().accessibilityHidden(true))
+                            .overlay(Image(pace.imageName).resizable().scaledToFill().allowsHitTesting(false).accessibilityHidden(true))
                             .overlay(LinearGradient(colors: [.clear, Color.black.opacity(0.78)], startPoint: .center, endPoint: .bottom))
                             .overlay(alignment: .bottomLeading) {
                                 Text(pace.title)
@@ -23581,6 +23584,7 @@ private struct NativeHomeFreshAirSheet: View {
                 .frame(height: 160)
                 .frame(maxWidth: .infinity)
                 .clipped()
+                .contentShape(Rectangle())
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 6) {
                 Text(place.name).font(.system(size: 17, weight: .black)).foregroundColor(NativeTheme.textPrimary).lineLimit(2)

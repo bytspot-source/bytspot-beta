@@ -3796,7 +3796,7 @@ struct NativePlanCreateSheet: View {
         let selected = railTile == tile
         return Color.clear
             .frame(width: 116, height: 144)
-            .overlay(Image(tile.imageName).resizable().scaledToFill().accessibilityHidden(true))
+            .overlay(Image(tile.imageName).resizable().scaledToFill().allowsHitTesting(false).accessibilityHidden(true))
             .overlay(LinearGradient(colors: [.clear, Color.black.opacity(0.80)], startPoint: .center, endPoint: .bottom))
             .overlay(alignment: .bottomLeading) {
                 Text(tile.label)
@@ -3811,6 +3811,7 @@ struct NativePlanCreateSheet: View {
                 }
             }
             .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(selected ? NativeTheme.cyan.opacity(0.9) : Color.white.opacity(0.12), lineWidth: selected ? 2 : 1))
             .scaleEffect(selected && !reduceMotion ? 0.97 : 1)
             .animation(reduceMotion ? nil : .spring(response: 0.25, dampingFraction: 0.8), value: selected)

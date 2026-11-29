@@ -7677,6 +7677,10 @@ private struct NativeHomeDashboardView: View {
     @ObservedObject private var feedbackStore = NativeFeedbackStore.shared
     @State private var searchText = ""
     @State private var homeFindResults: [NativeFindResult] = []
+    @State private var homeFindTask: Task<Void, Never>?
+    /// What a search chose. It runs once the sheet has closed, because changing
+    /// tab while a sheet is still dismissing can be dropped.
+    @State private var pendingHomeSearch: HomeSearchAction?
     @EnvironmentObject private var sessionStore: BytspotSessionStore
     @EnvironmentObject private var authCoordinator: NativeAuthCoordinator
     @EnvironmentObject private var apiState: NativeAPIState
@@ -8048,7 +8052,7 @@ private struct NativeHomeDashboardView: View {
             NativeValetPremiumRideSheet(openNativeTab: openNativeTab, openNativeAccess: openNativeAccess, openNativeAuth: { openNativeAuth(.login, nil) })
         }
         .onChange(of: searchText) { _ in runFindSearch() }
-        .sheet(isPresented: $showHomeSearchSheet) {
+        .sheet(isPresented: $showHomeSearchSheet, onDismiss: runPendingHomeSearch) {
             let sheet = NativeHomeSearchSheet(query: $searchText, snapshot: regionalSnapshot, location: locationStore.coordinate, onSubmit: submitSearch, onSelect: handleHomeSearchSuggestion, findResults: homeFindResults, onSelectFind: handleFindSelection)
             if #available(iOS 16.0, *) {
                 sheet
@@ -9187,34 +9191,71 @@ private struct NativeHomeDashboardView: View {
         #endif
     }
 
+    private enum HomeSearchAction {
+        case suggestion(NativeSearchSuggestion)
+        case find(NativeFindResult)
+        case discover(String)
+        case map(String)
+    }
+
+    /// Return picks, in order: the best suggestion near the guest, the first
+    /// place Find returned, a category the words name, or a Map search for the words.
     private func submitSearch() {
+        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { return }
         nativeImpactLight()
-        if let first = NativeSearchRouter.suggestions(query: searchText, snapshot: regionalSnapshot, location: locationStore.coordinate, limit: 1).first {
-            handleHomeSearchSuggestion(first)
-        } else if let intent = NativeSearchRouter.categoryIntent(for: searchText) {
-            openDiscoverFilter(intent)
+        if let first = NativeSearchRouter.suggestions(query: query, snapshot: regionalSnapshot, location: locationStore.coordinate, limit: 1).first {
+            finishHomeSearch(.suggestion(first))
+        } else if let place = homeFindResults.first {
+            finishHomeSearch(.find(place))
+        } else if let intent = NativeSearchRouter.categoryIntent(for: query) {
+            finishHomeSearch(.discover(intent))
         } else {
-            openNativeTab(.discover)
+            finishHomeSearch(.map(query))
+        }
+    }
+
+    private func finishHomeSearch(_ action: HomeSearchAction) {
+        pendingHomeSearch = action
+        showHomeSearchSheet = false
+    }
+
+    private func runPendingHomeSearch() {
+        guard let action = pendingHomeSearch else { return }
+        pendingHomeSearch = nil
+        switch action {
+        case .suggestion(let suggestion): openHomeSearchSuggestion(suggestion)
+        case .find(let result): openFindResult(result)
+        case .discover(let filter): openDiscoverFilter(filter)
+        case .map(let destination):
+            NativeOnboardingMapHandoff.write(destination: destination, mode: "Route")
+            openNativeTab(.map)
         }
     }
 
     /// Find is index-first and public, so it uses a bearer-less client and stays
-    /// silent on failure. The guard on the still-current query drops a stale
-    /// response that resolved after the user kept typing.
+    /// silent on failure. It waits for a pause in typing, and the guard on the
+    /// still-current query drops a stale response that resolved after the user kept typing.
     private func runFindSearch() {
+        homeFindTask?.cancel()
         let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard query.count >= 2 else { homeFindResults = []; return }
-        Task {
+        homeFindTask = Task {
+            try? await Task.sleep(nanoseconds: 250_000_000)
+            guard !Task.isCancelled else { return }
             let results = (try? await NativeLiveDiscoveryAPI(client: BytspotAPIClient()).placesFind(query: query)) ?? []
+            guard !Task.isCancelled else { return }
             if searchText.trimmingCharacters(in: .whitespacesAndNewlines) == query { homeFindResults = results }
         }
     }
 
+    private func handleFindSelection(_ result: NativeFindResult) {
+        finishHomeSearch(.find(result))
+    }
+
     /// A Find result carries no supply, so selecting it is a DETAILS action: show
     /// where the place is on the Map. Nothing here can book or request.
-    private func handleFindSelection(_ result: NativeFindResult) {
-        showHomeSearchSheet = false
-        nativeImpactLight()
+    private func openFindResult(_ result: NativeFindResult) {
         // Find polish: stage a proper pin on the Map (peek card + native
         // detail) instead of a bare destination-string handoff.
         if let venue = result.toVenueSummary() {
@@ -9227,9 +9268,21 @@ private struct NativeHomeDashboardView: View {
     }
 
     private func handleHomeSearchSuggestion(_ suggestion: NativeSearchSuggestion) {
-        showHomeSearchSheet = false
-        searchText = suggestion.title
         nativeImpactLight()
+        finishHomeSearch(.suggestion(suggestion))
+    }
+
+    /// A suggestion that names one place opens that place's pin, as Map search does;
+    /// a category opens Discover on it.
+    private func openHomeSearchSuggestion(_ suggestion: NativeSearchSuggestion) {
+        searchText = suggestion.title
+        let venues = NativeLocationAwareUIContent.venues(in: regionalSnapshot)
+        if let venue = NativeMapSearchRoutePolicy.routeVenue(for: suggestion, snapshot: regionalSnapshot, venues: venues) {
+            NativeOnboardingMapHandoff.clear()
+            NativeMapFocusHandoff.store(venue: venue, modeOverride: venue.discoverType == "parking" ? "Smart Parking" : "Route")
+            openNativeTab(.map)
+            return
+        }
         switch suggestion.route {
         case .discoverFilter(let filter):
             openDiscoverFilter(filter)
@@ -9261,6 +9314,7 @@ private struct NativeHomeSearchSheet: View {
     var onSelectFind: (NativeFindResult) -> Void = { _ in }
     var contextTitle = "Home Search"
     var contextSubtitle: String? = nil
+    @FocusState private var fieldFocused: Bool
 
     private var suggestions: [NativeSearchSuggestion] {
         NativeSearchRouter.suggestions(query: query, snapshot: snapshot, location: location, limit: 8)
@@ -9279,10 +9333,15 @@ private struct NativeHomeSearchSheet: View {
 
             HStack(spacing: 10) {
                 Image(systemName: "magnifyingglass").font(.system(size: 15, weight: .black)).foregroundColor(NativeTheme.cyan)
-                TextField("Search address, place, food, parking…", text: $query, onCommit: onSubmit)
+                TextField("Search address, place, food, parking…", text: $query)
                     .font(.system(size: 16, weight: .semibold))
                     .foregroundColor(NativeTheme.textPrimary)
                     .accentColor(NativeTheme.cyan)
+                    .focused($fieldFocused)
+                    .submitLabel(.search)
+                    .autocorrectionDisabled()
+                    .onSubmit(onSubmit)
+                    .accessibilityIdentifier("native-search-field")
                 if !query.isEmpty {
                     Button(action: { query = "" }) {
                         Image(systemName: "xmark.circle.fill").foregroundColor(NativeTheme.textTertiary)
@@ -9312,6 +9371,8 @@ private struct NativeHomeSearchSheet: View {
         }
         .padding(20)
         .background(NativeDeepSpaceGround())
+        // The keyboard comes up with the sheet, so typing starts straight away.
+        .onAppear { DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { fieldFocused = true } }
         .accessibilityIdentifier(contextTitle == "Home Search" ? "native-home-search-sheet" : "native-map-search-sheet")
     }
 

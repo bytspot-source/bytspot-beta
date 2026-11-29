@@ -7029,6 +7029,35 @@ final class NativeAuthLaunchInputTests: XCTestCase {
         )
     }
 
+    func testHomeFeaturedServiceAndPaceFollowTheClock() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "America/New_York")!
+        func at(_ hour: Int, _ minute: Int = 0) -> Date {
+            calendar.date(from: DateComponents(year: 2026, month: 11, day: 28, hour: hour, minute: minute))!
+        }
+
+        XCTAssertEqual(NativeHomeFeaturedService.current(now: at(5), calendar: calendar), .morningCoffee)
+        XCTAssertEqual(NativeHomeFeaturedService.current(now: at(11), calendar: calendar), .lunch)
+        XCTAssertEqual(NativeHomeFeaturedService.current(now: at(14, 29), calendar: calendar), .lunch)
+        XCTAssertEqual(NativeHomeFeaturedService.current(now: at(14, 30), calendar: calendar), .coffeeBreak)
+        XCTAssertEqual(NativeHomeFeaturedService.current(now: at(17), calendar: calendar), .dinner)
+        XCTAssertEqual(NativeHomeFeaturedService.current(now: at(22), calendar: calendar), .afterHours)
+        XCTAssertEqual(NativeHomeFeaturedService.current(now: at(2), calendar: calendar), .afterHours)
+        XCTAssertEqual(NativeHomeFeaturedService.allCases.map(\.discoverFilter), ["coffee", "dining", "coffee", "dining", "nightlife"])
+        XCTAssertFalse(NativeHomeCopyContract.containsUnprovenAvailabilityClaim(NativeHomeFeaturedService.allCases.flatMap { [$0.title, $0.subtitle, $0.ctaTitle] }))
+
+        XCTAssertEqual(NativeHomePace.visible(now: at(12), featured: .lunch, hasOutdoorPlaces: true, calendar: calendar), [.slowCoffee, .freshAir])
+        XCTAssertEqual(NativeHomePace.visible(now: at(15), featured: .coffeeBreak, hasOutdoorPlaces: false, calendar: calendar), [])
+        XCTAssertEqual(NativeHomePace.visible(now: at(15), featured: nil, hasOutdoorPlaces: false, calendar: calendar), [.slowCoffee])
+        XCTAssertEqual(NativeHomePace.visible(now: at(18, 30), featured: .dinner, hasOutdoorPlaces: true, calendar: calendar), [.freshAir, .afterHours])
+        XCTAssertEqual(NativeHomePace.visible(now: at(23), featured: .afterHours, hasOutdoorPlaces: true, calendar: calendar), [])
+
+        func place(_ id: String, _ category: String) -> NativeRecommendedPlace {
+            NativeRecommendedPlace(id: id, isBytspotVenue: false, googlePlaceID: nil, name: id, address: "Atlanta", latitude: 33.785, longitude: -84.373, category: category, rating: nil, isOpen: nil, photoURL: nil, crowd: nil, reasons: [])
+        }
+        XCTAssertEqual(NativeHomePace.outdoorPlaces([place("park", "park"), place("museum", "museum"), place("garden", "botanical_garden")]).map(\.id), ["park", "garden"])
+    }
+
     @MainActor
     func testHomeVisibleCopyAvoidsUnprovenAvailabilityClaims() {
         let lateNightHeader = NativeHomeRegionPresentation.contextualEyebrow(hour: 23, location: .verifiedMidtown)

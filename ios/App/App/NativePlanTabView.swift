@@ -9,17 +9,24 @@ struct NativePlanTabView: View {
     var onCancel: () -> Void = {}
     var onSavingChanged: (Bool) -> Void = { _ in }
     var onSignIn: () -> Void = {}
+    /// A Plan card on Home starts a fresh draft on its rail.
+    var handoff: NativePlanHandoff? = nil
+    var consumeHandoff: () -> Void = {}
     @State private var createdPlan: CreatedPlan?
     @State private var draftID = UUID()
+    @State private var appliedHandoff: NativePlanHandoff?
 
     private struct CreatedPlan: Identifiable { let id: String }
 
     var body: some View {
         NativePlanCreateSheet(
             sessionStore: sessionStore,
+            template: appliedHandoff?.template,
+            railTile: appliedHandoff?.tile,
             isEmbedded: true,
             onCancel: {
                 // The tab stays alive behind others, so cancelling starts the next Plan fresh.
+                appliedHandoff = nil
                 draftID = UUID()
                 onCancel()
             },
@@ -28,11 +35,14 @@ struct NativePlanTabView: View {
             onCreated: { createdPlan = CreatedPlan(id: $0) }
         )
         .id(draftID)
+        .onAppear(perform: applyHandoff)
+        .onChange(of: handoff) { _ in applyHandoff() }
         .background(NativeDeepSpaceGround())
         .accessibilityIdentifier("native-start-plan-tab")
         .sheet(item: $createdPlan, onDismiss: {
             // A completed draft must never be submitted again. Dismissing its
             // detail returns to a fresh Idea, not the saved-plan list.
+            appliedHandoff = nil
             draftID = UUID()
         }) { plan in
             NativePlanDetailSheet(
@@ -42,6 +52,13 @@ struct NativePlanTabView: View {
                 onOpenNeed: routeToNeed
             )
         }
+    }
+
+    private func applyHandoff() {
+        guard let handoff else { return }
+        appliedHandoff = handoff
+        draftID = UUID()
+        consumeHandoff()
     }
 
     // A still-open need routes to the surface that can actually fill it:

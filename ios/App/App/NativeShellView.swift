@@ -10,6 +10,7 @@ import AVKit
 import AVFoundation
 import Contacts
 import Combine
+import Speech
 
 enum BytspotNativeTab: String, CaseIterable, Identifiable {
     case home, plan, host, discover, map, concierge, profile
@@ -358,6 +359,8 @@ struct BytspotNativeShellView: View {
     @State private var contextualDestination: NativeContextualDestination?
     @State private var pendingProfilePanel: NativeProfilePanel?
     @State private var pendingDiscoverFilter: String?
+    @State private var pendingPlanHandoff: NativePlanHandoff?
+    @State private var pendingHostHandoff: NativeHostHandoff?
     @State private var mapOpenState = NativeMapOpenState(initialPlainOpen: Self.previewInitialTab == .map)
     @State private var showHostStudio = false
     @State private var hostStudioCircles: [NativeSocialCircle] = []
@@ -482,7 +485,7 @@ struct BytspotNativeShellView: View {
                     // what was loaded, and where you were, instead of rebuilding it.
                     if selectedTab == .home || keptAliveTabs.contains(.home) {
                         keptAliveTab(.home) {
-                            NativeHomeDashboardView(openHybrid: openHybrid, openNativeTab: selectNativeTab, openDiscoverFilter: openDiscoverFilter, openNativeAccess: { openNativeEquivalent(for: .access) }, openNativeAuth: openNativeAuth, openFeedback: { navigation.requestedFeedback = $0 }, openDirectRoute: { venue in NativeAppleMapsHandoff.open(venue) })
+                            NativeHomeDashboardView(openHybrid: openHybrid, openNativeTab: selectNativeTab, openDiscoverFilter: openDiscoverFilter, openNativeAccess: { openNativeEquivalent(for: .access) }, openNativeAuth: openNativeAuth, openFeedback: { navigation.requestedFeedback = $0 }, openDirectRoute: { venue in NativeAppleMapsHandoff.open(venue) }, openPlan: openPlanHandoff, openHost: openHostHandoff)
                         }
                     }
                     if selectedTab == .discover || keptAliveTabs.contains(.discover) {
@@ -505,12 +508,12 @@ struct BytspotNativeShellView: View {
                     }
                     if selectedTab == .plan || keptAliveTabs.contains(.plan) {
                         keptAliveTab(.plan) {
-                            NativePlanTabView(sessionStore: sessionStore, openDiscoverFilter: openDiscoverFilter, openMap: { selectNativeTab(.map) }, onCancel: { selectNativeTab(.home) }, onSavingChanged: { isPlanSaving = $0 }, onSignIn: { openNativeAuth(mode: .login) })
+                            NativePlanTabView(sessionStore: sessionStore, openDiscoverFilter: openDiscoverFilter, openMap: { selectNativeTab(.map) }, onCancel: { selectNativeTab(.home) }, onSavingChanged: { isPlanSaving = $0 }, onSignIn: { openNativeAuth(mode: .login) }, handoff: pendingPlanHandoff, consumeHandoff: { pendingPlanHandoff = nil })
                         }
                     }
                     if selectedTab == .host || keptAliveTabs.contains(.host) {
                         keptAliveTab(.host) {
-                            NativeHostStudioView(circles: hostStudioCircles, membershipTier: membershipStore.tier, presentation: .tab)
+                            NativeHostStudioView(circles: hostStudioCircles, membershipTier: membershipStore.tier, presentation: .tab, handoff: pendingHostHandoff, consumeHandoff: { pendingHostHandoff = nil })
                                 .task { await loadHostStudioCircles() }
                         }
                     }
@@ -1160,6 +1163,17 @@ struct BytspotNativeShellView: View {
 
     private var hasExplicitMapHandoff: Bool {
         saleMeetStore.card != nil || directMapRouteStore.hasPendingRoute || NativeOnboardingMapHandoff.hasFreshDestination || NativeMapFocusHandoff.hasPendingFocus || navigation.requestedMapCenter != nil
+    }
+
+    /// A Plan card on Home opens Start Plan on its rail, unless a Plan is mid-save.
+    private func openPlanHandoff(_ handoff: NativePlanHandoff) {
+        if !isPlanSaving { pendingPlanHandoff = handoff }
+        selectNativeTab(.plan)
+    }
+
+    private func openHostHandoff(_ category: NativeHostCategory) {
+        pendingHostHandoff = NativeHostHandoff(category: category)
+        selectNativeTab(.host)
     }
 
     private func openDiscoverFilter(_ filter: String) {
@@ -7659,9 +7673,15 @@ private struct NativeHomeDashboardView: View {
     let openNativeAuth: (NativeAuthMode, NativePostAuthIntent?) -> Void
     var openFeedback: (NativeFeedbackTarget) -> Void = { _ in }
     var openDirectRoute: ((NativeVenueSummary) -> Void)? = nil
+    var openPlan: (NativePlanHandoff) -> Void = { _ in }
+    var openHost: (NativeHostCategory) -> Void = { _ in }
     @ObservedObject private var feedbackStore = NativeFeedbackStore.shared
     @State private var searchText = ""
     @State private var homeFindResults: [NativeFindResult] = []
+    @State private var homeFindTask: Task<Void, Never>?
+    /// What a search chose. It runs once the sheet has closed, because changing
+    /// tab while a sheet is still dismissing can be dropped.
+    @State private var pendingHomeSearch: HomeSearchAction?
     @EnvironmentObject private var sessionStore: BytspotSessionStore
     @EnvironmentObject private var authCoordinator: NativeAuthCoordinator
     @EnvironmentObject private var apiState: NativeAPIState
@@ -7680,6 +7700,9 @@ private struct NativeHomeDashboardView: View {
     @State private var freshAirChoice: NativeVenueSummary?
     @State private var homePickPhoto: UIImage?
     @State private var homePickPhotoURL: URL?
+    @State private var topCardVisitNow = Date()
+    @Environment(\.accessibilityReduceMotion) private var topCardReduceMotion
+    @Environment(\.accessibilityVoiceOverEnabled) private var topCardVoiceOver
     @State private var musicListings: [NativeMusicListing] = []
     @State private var musicWindow: NativeMusicWindow = .tonight
     @AppStorage(NativeHomeTimedCards.hiddenKey) private var hiddenTimedCards = ""
@@ -7833,8 +7856,24 @@ private struct NativeHomeDashboardView: View {
         return homePickPhoto != nil && homePickPhotoURL == url
     }
 
-    private var featuredService: NativeHomeFeaturedService? {
-        homePickLeads ? nil : NativeHomeFeaturedService.current(now: headerNow)
+    /// Reduce Motion and VoiceOver keep the card a visit chose rather than changing it on screen.
+    private var homeMoment: NativeHomeMoment {
+        let city = NativeHomeRegionPresentation.cityBadge(for: locationStore.coordinate, locality: locationStore.locality)
+        let raining = weatherSnapshot.source != .fallback && (weatherSnapshot.precipitationIn > 0 || (51...99).contains(weatherSnapshot.weatherCode))
+        return NativeHomeMoment(
+            now: topCardReduceMotion || topCardVoiceOver ? topCardVisitNow : headerNow,
+            isRaining: raining,
+            city: city == "Nearby" || city.hasSuffix("\u{2026}") ? nil : city
+        )
+    }
+
+    /// A real pick with a sharp photo takes its 20 minutes of each hour; a stock card holds the rest.
+    private var homePickShowing: Bool {
+        homePickLeads && NativeHomeFeature.pickHasTurn(homeMoment)
+    }
+
+    private var featuredService: NativeHomeFeature? {
+        homePickShowing ? nil : NativeHomeFeature.current(homeMoment)
     }
 
     @ViewBuilder private var compactPickRow: some View {
@@ -7876,19 +7915,30 @@ private struct NativeHomeDashboardView: View {
         homePickPhotoURL = image == nil ? nil : url
     }
 
-    private var outdoorPlaces: [NativeRecommendedPlace] {
-        NativeHomePace.outdoorPlaces(serverRecommendations?.explore ?? [])
+    private var thingsToSee: [NativeRecommendedPlace] {
+        NativeHomePace.thingsToSee(serverRecommendations?.explore ?? [])
     }
 
     @ViewBuilder private var featuredServiceCard: some View {
-        if let service = featuredService {
-            NativeHomeFeaturedServiceCard(service: service) { perform(.discoverFilter(service.discoverFilter)) }
-                .accessibilityIdentifier("native-home-featured-\(service.rawValue)")
+        if let feature = featuredService {
+            let moment = homeMoment
+            NativeHomeFeaturedServiceCard(eyebrow: feature.eyebrow, title: feature.title(moment), subtitle: feature.subtitle, ctaTitle: feature.ctaTitle, imageName: feature.imageName) { openFeature(feature) }
+                .id(feature.id)
+                .transition(.opacity)
+                .animation(topCardReduceMotion ? nil : .easeInOut(duration: 0.6), value: feature.id)
+                .accessibilityIdentifier("native-home-featured-\(feature.id)")
+        }
+    }
+
+    private func openFeature(_ feature: NativeHomeFeature) {
+        switch feature {
+        case .plan(let plan): openPlan(plan.planHandoff)
+        case .host(let category): openHost(category)
         }
     }
 
     @ViewBuilder private var paceSection: some View {
-        let paces = NativeHomePace.visible(now: headerNow, featured: featuredService, hasOutdoorPlaces: !outdoorPlaces.isEmpty)
+        let paces = NativeHomePace.visible(now: headerNow, featured: featuredService, hasThingsToSee: !thingsToSee.isEmpty)
         if !paces.isEmpty {
             NativeHomePaceRow(paces: paces, choose: choosePace)
                 .accessibilityIdentifier("native-home-pick-your-pace")
@@ -7897,17 +7947,16 @@ private struct NativeHomeDashboardView: View {
 
     private func choosePace(_ pace: NativeHomePace) {
         switch pace {
-        case .slowCoffee: perform(.discoverFilter("coffee"))
         case .freshAir: showFreshAirSheet = true
         case .afterHours: perform(.discoverFilter("nightlife"))
         }
     }
 
-    /// The sheet closes first, then the Map opens on the chosen place's pin.
+    /// The sheet closes first, then the chosen place's details card opens.
     private func openFreshAirChoice() {
         guard let venue = freshAirChoice else { return }
         freshAirChoice = nil
-        openOnMap(venue)
+        aiPickDetailVenue = venue
     }
 
     var body: some View {
@@ -7918,7 +7967,7 @@ private struct NativeHomeDashboardView: View {
                 NativeFeedbackHomeCard(item: item) { openFeedback(item.target) }
             }
             if showsVibeCard { homeVibeCard }
-            if homePickLeads {
+            if homePickShowing {
                 tonightPickCard.countsHomeTaps(.todaysPick)
             } else {
                 featuredServiceCard.countsHomeTaps(.featuredService)
@@ -7979,7 +8028,7 @@ private struct NativeHomeDashboardView: View {
             }
         }
         .sheet(isPresented: $showFreshAirSheet, onDismiss: openFreshAirChoice) {
-            NativeHomeFreshAirSheet(places: outdoorPlaces.map(recommendedVenue)) { venue in
+            NativeHomeFreshAirSheet(places: thingsToSee.map { NativeHomeFreshAirSheet.Item(place: $0, venue: recommendedVenue($0)) }) { venue in
                 freshAirChoice = venue
                 showFreshAirSheet = false
             }
@@ -8004,7 +8053,7 @@ private struct NativeHomeDashboardView: View {
             NativeValetPremiumRideSheet(openNativeTab: openNativeTab, openNativeAccess: openNativeAccess, openNativeAuth: { openNativeAuth(.login, nil) })
         }
         .onChange(of: searchText) { _ in runFindSearch() }
-        .sheet(isPresented: $showHomeSearchSheet) {
+        .sheet(isPresented: $showHomeSearchSheet, onDismiss: runPendingHomeSearch) {
             let sheet = NativeHomeSearchSheet(query: $searchText, snapshot: regionalSnapshot, location: locationStore.coordinate, onSubmit: submitSearch, onSelect: handleHomeSearchSuggestion, findResults: homeFindResults, onSelectFind: handleFindSelection)
             if #available(iOS 16.0, *) {
                 sheet
@@ -8017,6 +8066,7 @@ private struct NativeHomeDashboardView: View {
     }
 
     private func homeDidShow() {
+        topCardVisitNow = Date()
         openValetPreviewIfRequested(); locationStore.startIfAuthorized(); contactsAuthorization = CNContactStore.authorizationStatus(for: .contacts)
     }
 
@@ -8250,15 +8300,14 @@ private struct NativeHomeDashboardView: View {
                     }
                     Spacer(minLength: 0)
                 }
-                Image(systemName: "mic.fill")
-                    .font(.system(size: 14, weight: .black))
-                    .foregroundColor(.white)
-                    .frame(width: 34, height: 34)
-                    .background(NativeTheme.purple)
-                    .clipShape(Circle())
             }
         }
         .buttonStyle(.plain)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Search")
+        .accessibilityValue(searchText)
+        .accessibilityHint("Opens search for places, food and parking.")
+        .accessibilityAddTraits(.isButton)
         .padding(.horizontal, 16)
         .frame(minHeight: 56)
         .background(NativePolish.glassSurface)
@@ -9142,34 +9191,71 @@ private struct NativeHomeDashboardView: View {
         #endif
     }
 
+    private enum HomeSearchAction {
+        case suggestion(NativeSearchSuggestion)
+        case find(NativeFindResult)
+        case discover(String)
+        case map(String)
+    }
+
+    /// Return picks, in order: the best suggestion near the guest, the first
+    /// place Find returned, a category the words name, or a Map search for the words.
     private func submitSearch() {
+        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { return }
         nativeImpactLight()
-        if let first = NativeSearchRouter.suggestions(query: searchText, snapshot: regionalSnapshot, location: locationStore.coordinate, limit: 1).first {
-            handleHomeSearchSuggestion(first)
-        } else if let intent = NativeSearchRouter.categoryIntent(for: searchText) {
-            openDiscoverFilter(intent)
+        if let first = NativeSearchRouter.suggestions(query: query, snapshot: regionalSnapshot, location: locationStore.coordinate, limit: 1).first {
+            finishHomeSearch(.suggestion(first))
+        } else if let place = homeFindResults.first {
+            finishHomeSearch(.find(place))
+        } else if let intent = NativeSearchRouter.categoryIntent(for: query) {
+            finishHomeSearch(.discover(intent))
         } else {
-            openNativeTab(.discover)
+            finishHomeSearch(.map(query))
+        }
+    }
+
+    private func finishHomeSearch(_ action: HomeSearchAction) {
+        pendingHomeSearch = action
+        showHomeSearchSheet = false
+    }
+
+    private func runPendingHomeSearch() {
+        guard let action = pendingHomeSearch else { return }
+        pendingHomeSearch = nil
+        switch action {
+        case .suggestion(let suggestion): openHomeSearchSuggestion(suggestion)
+        case .find(let result): openFindResult(result)
+        case .discover(let filter): openDiscoverFilter(filter)
+        case .map(let destination):
+            NativeOnboardingMapHandoff.write(destination: destination, mode: "Route")
+            openNativeTab(.map)
         }
     }
 
     /// Find is index-first and public, so it uses a bearer-less client and stays
-    /// silent on failure. The guard on the still-current query drops a stale
-    /// response that resolved after the user kept typing.
+    /// silent on failure. It waits for a pause in typing, and the guard on the
+    /// still-current query drops a stale response that resolved after the user kept typing.
     private func runFindSearch() {
+        homeFindTask?.cancel()
         let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard query.count >= 2 else { homeFindResults = []; return }
-        Task {
+        homeFindTask = Task {
+            try? await Task.sleep(nanoseconds: 250_000_000)
+            guard !Task.isCancelled else { return }
             let results = (try? await NativeLiveDiscoveryAPI(client: BytspotAPIClient()).placesFind(query: query)) ?? []
+            guard !Task.isCancelled else { return }
             if searchText.trimmingCharacters(in: .whitespacesAndNewlines) == query { homeFindResults = results }
         }
     }
 
+    private func handleFindSelection(_ result: NativeFindResult) {
+        finishHomeSearch(.find(result))
+    }
+
     /// A Find result carries no supply, so selecting it is a DETAILS action: show
     /// where the place is on the Map. Nothing here can book or request.
-    private func handleFindSelection(_ result: NativeFindResult) {
-        showHomeSearchSheet = false
-        nativeImpactLight()
+    private func openFindResult(_ result: NativeFindResult) {
         // Find polish: stage a proper pin on the Map (peek card + native
         // detail) instead of a bare destination-string handoff.
         if let venue = result.toVenueSummary() {
@@ -9182,9 +9268,21 @@ private struct NativeHomeDashboardView: View {
     }
 
     private func handleHomeSearchSuggestion(_ suggestion: NativeSearchSuggestion) {
-        showHomeSearchSheet = false
-        searchText = suggestion.title
         nativeImpactLight()
+        finishHomeSearch(.suggestion(suggestion))
+    }
+
+    /// A suggestion that names one place opens that place's pin, as Map search does;
+    /// a category opens Discover on it.
+    private func openHomeSearchSuggestion(_ suggestion: NativeSearchSuggestion) {
+        searchText = suggestion.title
+        let venues = NativeLocationAwareUIContent.venues(in: regionalSnapshot)
+        if let venue = NativeMapSearchRoutePolicy.routeVenue(for: suggestion, snapshot: regionalSnapshot, venues: venues) {
+            NativeOnboardingMapHandoff.clear()
+            NativeMapFocusHandoff.store(venue: venue, modeOverride: venue.discoverType == "parking" ? "Smart Parking" : "Route")
+            openNativeTab(.map)
+            return
+        }
         switch suggestion.route {
         case .discoverFilter(let filter):
             openDiscoverFilter(filter)
@@ -9216,6 +9314,8 @@ private struct NativeHomeSearchSheet: View {
     var onSelectFind: (NativeFindResult) -> Void = { _ in }
     var contextTitle = "Home Search"
     var contextSubtitle: String? = nil
+    @FocusState private var fieldFocused: Bool
+    @StateObject private var voice = NativeVoiceSearch()
 
     private var suggestions: [NativeSearchSuggestion] {
         NativeSearchRouter.suggestions(query: query, snapshot: snapshot, location: location, limit: 8)
@@ -9234,22 +9334,35 @@ private struct NativeHomeSearchSheet: View {
 
             HStack(spacing: 10) {
                 Image(systemName: "magnifyingglass").font(.system(size: 15, weight: .black)).foregroundColor(NativeTheme.cyan)
-                TextField("Search address, place, food, parking…", text: $query, onCommit: onSubmit)
+                TextField("Search address, place, food, parking…", text: $query)
                     .font(.system(size: 16, weight: .semibold))
                     .foregroundColor(NativeTheme.textPrimary)
                     .accentColor(NativeTheme.cyan)
-                if !query.isEmpty {
+                    .focused($fieldFocused)
+                    .submitLabel(.search)
+                    .autocorrectionDisabled()
+                    .onSubmit(onSubmit)
+                    .accessibilityIdentifier("native-search-field")
+                if !query.isEmpty && !voice.isListening {
                     Button(action: { query = "" }) {
                         Image(systemName: "xmark.circle.fill").foregroundColor(NativeTheme.textTertiary)
                     }
                     .buttonStyle(.plain)
+                    .accessibilityLabel("Clear search")
                 }
+                voiceButton
             }
             .padding(.horizontal, 14)
             .frame(minHeight: 52)
             .background(NativeTheme.selectedControlSurface)
             .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(NativePolish.softBorder, lineWidth: 1))
             .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+
+            if let note = voice.note {
+                Text(note).font(.system(size: 12.5, weight: .bold))
+                    .foregroundColor(voice.isListening ? NativeTheme.cyan : NativeTheme.textSecondary)
+                    .accessibilityIdentifier("native-search-voice-note")
+            }
 
             quickChips
 
@@ -9267,7 +9380,36 @@ private struct NativeHomeSearchSheet: View {
         }
         .padding(20)
         .background(NativeDeepSpaceGround())
+        // The keyboard comes up with the sheet, so typing starts straight away.
+        .onAppear { DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { if !voice.isListening { fieldFocused = true } } }
+        .onDisappear { voice.stop() }
+        .onReceive(voice.$transcript) { words in if voice.isListening, !words.isEmpty { query = words } }
         .accessibilityIdentifier(contextTitle == "Home Search" ? "native-home-search-sheet" : "native-map-search-sheet")
+    }
+
+    private var voiceButton: some View {
+        Button {
+            if voice.isListening {
+                voice.stop()
+            } else {
+                fieldFocused = false
+                nativeImpactLight()
+                voice.start()
+            }
+        } label: {
+            Image(systemName: voice.isListening ? "stop.fill" : "mic.fill")
+                .font(.system(size: 14, weight: .black))
+                .foregroundColor(.white)
+                .frame(width: 34, height: 34)
+                .background(voice.isListening ? NativeTheme.orange : NativeTheme.purple)
+                .clipShape(Circle())
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(voice.isListening ? "Stop listening" : "Voice search")
+        .accessibilityHint(voice.isListening ? "" : "Speak a place, food or parking.")
+        .accessibilityIdentifier("native-search-voice")
     }
 
     private var quickChips: some View {
@@ -9287,6 +9429,122 @@ private struct NativeHomeSearchSheet: View {
                     .buttonStyle(.plain)
                 }
             }
+        }
+    }
+}
+
+/// Voice search: words appear in the box as they are spoken. On-device
+/// recognition is used where the phone supports it. Listening stops on a
+/// tap, after a pause in speech, or after 30 seconds.
+@MainActor
+final class NativeVoiceSearch: ObservableObject {
+    @Published private(set) var transcript = ""
+    @Published private(set) var isListening = false
+    @Published private(set) var note: String?
+
+    static let pauseSeconds: TimeInterval = 1.6
+    static let maxSeconds: TimeInterval = 30
+
+    private let recognizer = SFSpeechRecognizer(locale: Locale.current) ?? SFSpeechRecognizer(locale: Locale(identifier: "en-US"))
+    private let engine = AVAudioEngine()
+    private var request: SFSpeechAudioBufferRecognitionRequest?
+    private var task: SFSpeechRecognitionTask?
+    private var pauseTimer: Timer?
+    private var limitTimer: Timer?
+
+    func start() {
+        guard !isListening else { return }
+        note = nil
+        SFSpeechRecognizer.requestAuthorization { status in
+            Task { @MainActor in
+                guard status == .authorized else { return self.refuse("Voice search is off. Turn on Speech Recognition for Bytspot in Settings, or type instead.") }
+                Self.requestMicrophone { granted in
+                    Task { @MainActor in
+                        guard granted else { return self.refuse("Voice search needs the microphone. Turn it on for Bytspot in Settings, or type instead.") }
+                        self.begin()
+                    }
+                }
+            }
+        }
+    }
+
+    func stop() {
+        pauseTimer?.invalidate(); pauseTimer = nil
+        limitTimer?.invalidate(); limitTimer = nil
+        if engine.isRunning {
+            engine.stop()
+            engine.inputNode.removeTap(onBus: 0)
+        }
+        request?.endAudio()
+        request = nil
+        task?.finish()
+        task = nil
+        if isListening {
+            isListening = false
+            note = nil
+            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        }
+    }
+
+    private func begin() {
+        guard let recognizer, recognizer.isAvailable else { return refuse("Voice search isn't available right now. Type instead.") }
+        let session = AVAudioSession.sharedInstance()
+        do {
+            try session.setCategory(.record, mode: .measurement, options: .duckOthers)
+            try session.setActive(true, options: .notifyOthersOnDeactivation)
+        } catch {
+            return refuse("Voice search couldn't use the microphone. Type instead.")
+        }
+        let request = SFSpeechAudioBufferRecognitionRequest()
+        request.shouldReportPartialResults = true
+        if recognizer.supportsOnDeviceRecognition { request.requiresOnDeviceRecognition = true }
+        self.request = request
+        let input = engine.inputNode
+        input.installTap(onBus: 0, bufferSize: 1024, format: input.outputFormat(forBus: 0)) { buffer, _ in
+            request.append(buffer)
+        }
+        engine.prepare()
+        do { try engine.start() } catch {
+            input.removeTap(onBus: 0)
+            return refuse("Voice search couldn't use the microphone. Type instead.")
+        }
+        transcript = ""
+        isListening = true
+        note = "Listening… say a place, food or parking."
+        UIAccessibility.post(notification: .announcement, argument: "Listening")
+        task = recognizer.recognitionTask(with: request) { result, error in
+            Task { @MainActor in
+                if let result {
+                    self.transcript = result.bestTranscription.formattedString
+                    self.waitForPause()
+                    if result.isFinal { self.stop() }
+                } else if error != nil {
+                    self.stop()
+                }
+            }
+        }
+        limitTimer = Timer.scheduledTimer(withTimeInterval: Self.maxSeconds, repeats: false) { _ in
+            Task { @MainActor in self.stop() }
+        }
+    }
+
+    private func waitForPause() {
+        pauseTimer?.invalidate()
+        pauseTimer = Timer.scheduledTimer(withTimeInterval: Self.pauseSeconds, repeats: false) { _ in
+            Task { @MainActor in self.stop() }
+        }
+    }
+
+    private func refuse(_ message: String) {
+        stop()
+        note = message
+    }
+
+    private static func requestMicrophone(_ done: @escaping (Bool) -> Void) {
+        if #available(iOS 17.0, *) {
+            AVAudioApplication.requestRecordPermission(completionHandler: done)
+        } else {
+            AVAudioSession.sharedInstance().requestRecordPermission(done)
         }
     }
 }
@@ -23064,12 +23322,7 @@ private struct NativeQuickAction: View {
             }
         } label: {
             HStack(spacing: 10) {
-                Image(systemName: icon)
-                    .font(.system(size: 15, weight: .black))
-                    .foregroundColor(.black)
-                    .frame(width: 36, height: 36)
-                    .background(Circle().fill(LinearGradient(colors: [color, color.opacity(0.72)], startPoint: .topLeading, endPoint: .bottomTrailing)))
-                    .overlay(Circle().stroke(Color.white.opacity(0.28), lineWidth: 1))
+                NativeQuickActionCoin(icon: icon, color: color)
                     .accessibilityHidden(true)
                 Text(title)
                     .font(.system(size: 16, weight: .black))
@@ -23085,8 +23338,32 @@ private struct NativeQuickAction: View {
     }
 }
 
+/// A rounded 3D coin in the action's brand colour: a darker rim underneath,
+/// light from the top left, a soft highlight and an embossed white glyph.
+/// The only shadow is a tight dark contact shadow, never a coloured glow.
+private struct NativeQuickActionCoin: View {
+    let icon: String; let color: Color
+
+    var body: some View {
+        ZStack {
+            Circle().fill(color).overlay(Circle().fill(Color.black.opacity(0.38))).offset(y: 2)
+            Circle().fill(color)
+            Circle().fill(RadialGradient(colors: [Color.white.opacity(0.42), .clear], center: UnitPoint(x: 0.3, y: 0.22), startRadius: 0, endRadius: 22))
+            Circle().fill(LinearGradient(colors: [.clear, Color.black.opacity(0.26)], startPoint: .center, endPoint: .bottom))
+            Ellipse().fill(Color.white.opacity(0.5)).frame(width: 13, height: 6).rotationEffect(.degrees(-28)).offset(x: -7, y: -10).blur(radius: 1.2)
+            Circle().stroke(LinearGradient(colors: [Color.white.opacity(0.45), Color.black.opacity(0.18)], startPoint: .top, endPoint: .bottom), lineWidth: 1)
+            Image(systemName: icon)
+                .font(.system(size: 15, weight: .black))
+                .foregroundColor(.white)
+                .shadow(color: Color.black.opacity(0.35), radius: 0, x: 0, y: 1)
+        }
+        .frame(width: 36, height: 36)
+        .shadow(color: Color.black.opacity(0.32), radius: 1.5, x: 0, y: 1.5)
+    }
+}
+
 /// At rest the pill sits on a lip; under the finger it sinks onto it.
-/// Reduce Motion keeps the darkening and drops the travel.
+/// Reduce Motion drops the travel; the haptic still marks the press.
 private struct NativeRaisedPillStyle: ButtonStyle {
     let color: Color
     var held = false
@@ -23095,8 +23372,8 @@ private struct NativeRaisedPillStyle: ButtonStyle {
     }
 }
 
-/// Pressed, the pill drops onto its lip, shrinks a little and fills with its
-/// colour, so the press reads around the finger as well as under it.
+/// Pressed, the pill drops onto its lip and shrinks a little. Its colour and
+/// edge stay as they are, so the press is felt rather than lit up.
 private struct NativeRaisedPill<Label: View>: View {
     let label: Label; let color: Color; let pressed: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -23107,12 +23384,12 @@ private struct NativeRaisedPill<Label: View>: View {
         label
             .padding(.leading, 7).padding(.trailing, 12)
             .frame(maxWidth: .infinity, minHeight: 50, alignment: .leading)
-            .background(Capsule().fill(LinearGradient(colors: [NativePolish.elevatedSurface, color.opacity(pressed ? 0.34 : 0.10)], startPoint: .topLeading, endPoint: .bottomTrailing)))
-            .overlay(Capsule().stroke(pressed ? AnyShapeStyle(color.opacity(0.85)) : AnyShapeStyle(LinearGradient(colors: [Color.white.opacity(0.22), color.opacity(0.18)], startPoint: .top, endPoint: .bottom)), lineWidth: pressed ? 1.5 : 1))
+            .background(Capsule().fill(LinearGradient(colors: [NativePolish.elevatedSurface, color.opacity(0.10)], startPoint: .topLeading, endPoint: .bottomTrailing)))
+            .overlay(Capsule().stroke(LinearGradient(colors: [Color.white.opacity(0.22), color.opacity(0.18)], startPoint: .top, endPoint: .bottom), lineWidth: 1))
             .scaleEffect(sunk ? 0.97 : 1)
             .offset(y: sunk ? Self.depth : 0)
             .background(Capsule().fill(color.opacity(0.22)).overlay(Capsule().fill(Color.black.opacity(0.45))).offset(y: Self.depth))
-            .shadow(color: pressed ? color.opacity(0.45) : NativeTheme.softShadow, radius: pressed ? 10 : 12, x: 0, y: sunk ? 2 : 8)
+            .shadow(color: NativeTheme.softShadow.opacity(pressed ? 0.4 : 1), radius: pressed ? 4 : 12, x: 0, y: sunk ? 2 : 8)
             .contentShape(Capsule())
             .animation(reduceMotion ? nil : .spring(response: 0.22, dampingFraction: 0.68), value: pressed)
     }
@@ -23169,17 +23446,17 @@ private struct NativeHomePhotoPress<Label: View>: View {
 }
 
 private struct NativeHomeFeaturedServiceCard: View {
-    let service: NativeHomeFeaturedService
+    let eyebrow: String; let title: String; let subtitle: String; let ctaTitle: String; let imageName: String
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
             Color.clear
                 .frame(height: 280)
-                .overlay(Image(service.imageName).resizable().scaledToFill().accessibilityHidden(true))
+                .overlay(Image(imageName).resizable().scaledToFill().accessibilityHidden(true))
                 .overlay(LinearGradient(colors: [Color.black.opacity(0.10), Color.black.opacity(0.30), Color.black.opacity(0.86)], startPoint: .top, endPoint: .bottom))
                 .overlay(alignment: .topLeading) {
-                    Text(service.eyebrow)
+                    Text(eyebrow)
                         .font(.system(size: 10, weight: .black)).tracking(0.8)
                         .foregroundColor(.white)
                         .padding(.horizontal, 10).padding(.vertical, 6)
@@ -23189,17 +23466,17 @@ private struct NativeHomeFeaturedServiceCard: View {
                 }
                 .overlay(alignment: .bottomLeading) {
                     VStack(alignment: .leading, spacing: 6) {
-                        Text(service.title)
+                        Text(title)
                             .font(.system(size: 34, weight: .regular, design: .serif))
                             .foregroundColor(.white)
                             .lineLimit(1)
                             .minimumScaleFactor(0.75)
-                        Text(service.subtitle)
+                        Text(subtitle)
                             .font(.system(size: 14, weight: .semibold))
                             .foregroundColor(.white.opacity(0.9))
                             .lineLimit(2)
                         HStack(spacing: 6) {
-                            Text(service.ctaTitle)
+                            Text(ctaTitle)
                             Image(systemName: "arrow.right")
                         }
                         .font(.system(size: 14, weight: .black))
@@ -23217,8 +23494,8 @@ private struct NativeHomeFeaturedServiceCard: View {
                 .contentShape(RoundedRectangle(cornerRadius: NativePolish.cardRadius, style: .continuous))
         }
         .buttonStyle(NativeHomePhotoPressStyle())
-        .accessibilityLabel("\(service.title) \(service.subtitle)")
-        .accessibilityHint(service.ctaTitle)
+        .accessibilityLabel("\(title) \(subtitle)")
+        .accessibilityHint(ctaTitle)
     }
 }
 
@@ -23261,46 +23538,71 @@ private struct NativeHomePaceRow: View {
     }
 }
 
-/// Fresh air lists the outdoor places from "Things to see nearby". A tap opens
-/// the Map on that place's pin, the same as Near you now.
+/// Fresh air opens "Things to see nearby", parks and gardens first, with each
+/// place's own photo and details. A tap opens that place's details card.
 private struct NativeHomeFreshAirSheet: View {
-    let places: [NativeVenueSummary]
+    struct Item: Identifiable {
+        let place: NativeRecommendedPlace
+        let venue: NativeVenueSummary
+        var id: String { venue.id }
+    }
+
+    let places: [Item]
     let choose: (NativeVenueSummary) -> Void
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         NavigationView {
             ScrollView {
-                VStack(alignment: .leading, spacing: 10) {
-                    Text("Outdoor places near you. Tap one to see it on the map.").nativeBody()
-                    ForEach(places) { venue in
-                        Button { choose(venue) } label: {
-                            HStack(spacing: 12) {
-                                NativeIcon(symbol: "leaf.fill", color: NativeTheme.emerald)
-                                VStack(alignment: .leading, spacing: 3) {
-                                    Text(venue.name).font(.system(size: 15, weight: .black)).foregroundColor(NativeTheme.textPrimary).lineLimit(2)
-                                    Text(venue.address).font(.system(size: 12, weight: .bold)).foregroundColor(NativeTheme.textTertiary).lineLimit(1)
-                                }
-                                Spacer(minLength: 8)
-                                Text(venue.distance).font(.system(size: 11, weight: .black)).foregroundColor(NativeTheme.textSecondary)
-                                Image(systemName: "map").font(.system(size: 13, weight: .bold)).foregroundColor(NativeTheme.textTertiary)
-                            }
-                            .padding(14)
-                            .nativePanel()
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityIdentifier("native-home-fresh-air-\(venue.id)")
+                VStack(alignment: .leading, spacing: 14) {
+                    Text("Parks and gardens first, then museums and sights near you.").nativeBody()
+                    ForEach(places) { item in
+                        Button { choose(item.venue) } label: { card(item.place, item.venue) }
+                            .buttonStyle(NativeHomePhotoPressStyle())
+                            .accessibilityElement(children: .combine)
+                            .accessibilityHint("Opens details")
+                            .accessibilityIdentifier("native-home-fresh-air-\(item.venue.id)")
                     }
                 }
                 .padding(16)
             }
-            .background(NativeTheme.background.ignoresSafeArea())
-            .navigationTitle("Fresh air")
+            .background(NativeDeepSpaceGround())
+            .navigationTitle("Things to see nearby")
             .toolbar { ToolbarItem(placement: .cancellationAction) {
                 Button("Done") { dismiss() }.frame(minWidth: 44, minHeight: 44)
             } }
         }
         .navigationViewStyle(.stack)
+    }
+
+    private func card(_ place: NativeRecommendedPlace, _ venue: NativeVenueSummary) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            NativeRemoteImage(url: place.photoURL, fallbackColors: [NativeTheme.emerald.opacity(0.42), NativeTheme.cyan.opacity(0.18), Color.black.opacity(0.70)], fallbackEmoji: "🌳", emojiSize: 96, emojiOpacity: 0.22)
+                .frame(height: 160)
+                .frame(maxWidth: .infinity)
+                .clipped()
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 6) {
+                Text(place.name).font(.system(size: 17, weight: .black)).foregroundColor(NativeTheme.textPrimary).lineLimit(2)
+                HStack(spacing: 8) {
+                    if let open = place.isOpen {
+                        Text(open ? "Open now" : "Closed").font(.system(size: 11, weight: .black))
+                            .foregroundColor(open ? NativeTheme.emerald : NativeTheme.textTertiary)
+                    }
+                    if let rating = place.rating {
+                        Text(String(format: "%.1f★", rating)).font(.system(size: 11, weight: .black)).foregroundColor(NativeTheme.textSecondary)
+                    }
+                    Text(venue.distance).font(.system(size: 11, weight: .black)).foregroundColor(NativeTheme.textSecondary)
+                }
+                if !place.detail.isEmpty {
+                    Text(place.detail).font(.system(size: 12.5, weight: .semibold)).foregroundColor(NativeTheme.textSecondary).lineLimit(2)
+                }
+                Text(place.address).font(.system(size: 12, weight: .bold)).foregroundColor(NativeTheme.textTertiary).lineLimit(1)
+            }
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .nativePanel()
     }
 }
 
@@ -25006,72 +25308,36 @@ enum NativeHomePickPhoto {
     }
 }
 
-/// The photo card at the top of Home when there is no real pick with a sharp photo. The photo is
-/// stock and stands for the kind of outing, never for a particular place.
-/// Photos are under the Unsplash licence (unsplash.com/license), by
-/// images.unsplash.com id: morning-coffee 1495474472287-4d71bcdd2085,
-/// lunch 1504674900247-0877df9cc836, coffee-break 1445116572660-236099ec97a0,
-/// dinner 1414235077428-338989a2e8c0, fresh-air 1441974231531-c6227db76b6e,
-/// after-hours 1470229722913-7c0e2dbbafd3.
-enum NativeHomeFeaturedService: String, CaseIterable {
-    case morningCoffee, lunch, coffeeBreak, dinner, afterHours
+/// What Bytspot knows about the moment, for choosing and wording the top card.
+struct NativeHomeMoment {
+    let now: Date
+    var calendar: Calendar = .current
+    var isRaining = false
+    var city: String?
 
-    /// Local time: coffee until 11, lunch until 2:30, coffee until 5, dinner until 10, then late night until 5.
-    static func current(now: Date, calendar: Calendar = .current) -> NativeHomeFeaturedService {
-        let minute = NativeHomePace.minuteOfDay(now, calendar: calendar)
-        switch minute {
+    var minuteOfDay: Int { NativeHomePace.minuteOfDay(now, calendar: calendar) }
+    var hour: Int { minuteOfDay / 60 }
+    var weekday: Int { calendar.component(.weekday, from: now) }
+    var isWeekend: Bool { calendar.isDateInWeekend(now) }
+    /// Friday and Saturday evenings, and the hours after midnight that belong to them.
+    var isWeekendNight: Bool {
+        if hour < 5 { return weekday == 7 || weekday == 1 }
+        return weekday == 6 || weekday == 7
+    }
+}
+
+/// The time-of-day Plan cards. Each opens Start Plan on its rail.
+enum NativeHomePlanMoment: String, CaseIterable {
+    case morningCoffee, lunch, coffeeBreak, dinner, night
+
+    /// Local time: coffee until 11, lunch until 2:30, coffee until 5, dinner until 10, then the night until 5.
+    static func current(_ moment: NativeHomeMoment) -> NativeHomePlanMoment {
+        switch moment.minuteOfDay {
         case 300..<660: return .morningCoffee
         case 660..<870: return .lunch
         case 870..<1020: return .coffeeBreak
         case 1020..<1320: return .dinner
-        default: return .afterHours
-        }
-    }
-
-    var eyebrow: String {
-        switch self {
-        case .morningCoffee: return "THIS MORNING"
-        case .lunch: return "LUNCHTIME"
-        case .coffeeBreak: return "THIS AFTERNOON"
-        case .dinner: return "TONIGHT"
-        case .afterHours: return "LATE NIGHT"
-        }
-    }
-
-    var title: String {
-        switch self {
-        case .morningCoffee: return "Start with coffee."
-        case .lunch: return "Grab lunch."
-        case .coffeeBreak: return "Take a coffee break."
-        case .dinner: return "Stay for dinner."
-        case .afterHours: return "After hours."
-        }
-    }
-
-    var subtitle: String {
-        switch self {
-        case .morningCoffee: return "Coffee spots near you for an easy start."
-        case .lunch: return "Somewhere good to eat nearby."
-        case .coffeeBreak: return "A café to pause between plans."
-        case .dinner: return "Make a meal the first stop of your evening."
-        case .afterHours: return "Bars and nightlife nearby."
-        }
-    }
-
-    var ctaTitle: String {
-        switch self {
-        case .morningCoffee, .coffeeBreak: return "Find coffee"
-        case .lunch: return "Find lunch"
-        case .dinner: return "Find dinner"
-        case .afterHours: return "See nightlife"
-        }
-    }
-
-    var discoverFilter: String {
-        switch self {
-        case .morningCoffee, .coffeeBreak: return "coffee"
-        case .lunch, .dinner: return "dining"
-        case .afterHours: return "nightlife"
+        default: return .night
         }
     }
 
@@ -25081,22 +25347,176 @@ enum NativeHomeFeaturedService: String, CaseIterable {
         case .lunch: return "HomeServices/lunch"
         case .coffeeBreak: return "HomeServices/coffee-break"
         case .dinner: return "HomeServices/dinner"
-        case .afterHours: return "HomeServices/after-hours"
+        case .night: return "HomeServices/plan-night"
+        }
+    }
+
+    var eyebrow: String {
+        switch self {
+        case .morningCoffee: return "THIS MORNING"
+        case .lunch: return "LUNCHTIME"
+        case .coffeeBreak: return "THIS AFTERNOON"
+        case .dinner: return "TONIGHT"
+        case .night: return "LATE NIGHT"
+        }
+    }
+
+    func title(_ moment: NativeHomeMoment) -> String {
+        switch self {
+        case .morningCoffee:
+            if moment.isRaining { return "Plan a cozy coffee" }
+            return moment.isWeekend ? "Plan a slow coffee" : "Plan coffee before work"
+        case .lunch:
+            return moment.isWeekend ? "Plan a long lunch" : "Plan a quick lunch"
+        case .coffeeBreak:
+            return moment.isRaining ? "Plan a cozy coffee break" : "Plan a coffee break"
+        case .dinner:
+            if let city = moment.city { return "Plan dinner in \(city)" }
+            return "Plan dinner"
+        case .night:
+            return moment.isWeekendNight ? "Plan the night" : "Plan a night out"
+        }
+    }
+
+    var subtitle: String {
+        switch self {
+        case .morningCoffee: return "Pick a caf\u{00e9} and bring someone along."
+        case .lunch: return "Choose the spot, then invite your people."
+        case .coffeeBreak: return "A short break, planned in a minute."
+        case .dinner: return "Choose the table, then invite your crew."
+        case .night: return "Dinner, drinks and where to go after."
+        }
+    }
+
+    var planHandoff: NativePlanHandoff {
+        switch self {
+        case .morningCoffee, .coffeeBreak: return NativePlanHandoff(tile: .eatDrink, templateID: "coffee")
+        case .lunch: return NativePlanHandoff(tile: .eatDrink, templateID: "lunch")
+        case .dinner: return NativePlanHandoff(tile: .eatDrink, templateID: "dinner")
+        case .night: return NativePlanHandoff(tile: .nightlife, templateID: "night")
         }
     }
 }
 
-/// "Pick your pace": a card shows only in its hours, only when the top card
-/// is not already offering it, and Fresh air only when there are outdoor places.
+/// The stock photo card at the top of Home: a Plan card for the time of day
+/// or a Host card for one Host category. The photos are stock and stand for
+/// the kind of outing, never for a particular place.
+/// Photos are under the Unsplash licence (unsplash.com/license), by
+/// images.unsplash.com id: morning-coffee 1495474472287-4d71bcdd2085,
+/// lunch 1504674900247-0877df9cc836, coffee-break 1445116572660-236099ec97a0,
+/// dinner 1414235077428-338989a2e8c0, plan-night 1572116469696-31de0f17cc34,
+/// fresh-air 1441974231531-c6227db76b6e, after-hours 1470229722913-7c0e2dbbafd3,
+/// host-party 1530103862676-de8c9debad1d, host-nightlife 1566737236500-c8ac43014a67,
+/// host-music 1507676184212-d03ab07a01bf, host-sports 1577223625816-7546f13df25d,
+/// host-food-drink 1568213816046-0ee1c42bd559, host-social 1424847651672-bf20a4b0982b,
+/// host-culture 1554907984-15263bfd63bd, host-cars 1492144534655-ae79c964c9d7,
+/// host-outdoor 1469443168033-4623821959af, host-community 1488459716781-31db52582fe9.
+enum NativeHomeFeature: Equatable {
+    case plan(NativeHomePlanMoment)
+    case host(NativeHostCategory)
+
+    /// Each hour, minutes 0-39 belong to a stock card and 40-59 to a real pick with a sharp photo.
+    static func pickHasTurn(_ moment: NativeHomeMoment) -> Bool {
+        moment.minuteOfDay % 60 >= 40
+    }
+
+    /// Even hours show the Plan card for the time of day, odd hours a Host card.
+    static func current(_ moment: NativeHomeMoment) -> NativeHomeFeature {
+        moment.hour % 2 == 0 ? .plan(NativeHomePlanMoment.current(moment)) : .host(hostCategory(moment))
+    }
+
+    /// The Host categories that suit the moment, taken in turn hour by hour.
+    static func hostCategory(_ moment: NativeHomeMoment) -> NativeHostCategory {
+        let fitting = NativeHostCategory.allCases.filter { suits($0, moment) }
+        let pool = fitting.isEmpty ? [NativeHostCategory.social] : fitting
+        let day = moment.calendar.ordinality(of: .day, in: .year, for: moment.now) ?? 1
+        return pool[((day * 24 + moment.hour) / 2) % pool.count]
+    }
+
+    static func suits(_ category: NativeHostCategory, _ moment: NativeHomeMoment) -> Bool {
+        let hour = moment.hour
+        switch category {
+        case .party: return moment.isWeekendNight || hour >= 17
+        case .nightlife: return hour >= 17 || hour < 3
+        case .music: return hour >= 15 || hour < 2
+        case .sports: return moment.isWeekend || hour >= 17
+        case .food: return hour >= 11
+        case .social: return hour >= 7
+        case .culture: return hour >= 12
+        case .cars: return moment.isWeekend && (8..<19).contains(hour) && !moment.isRaining
+        case .outdoor: return (7..<18).contains(hour) && !moment.isRaining
+        case .community: return moment.isWeekend && (8..<16).contains(hour)
+        }
+    }
+
+    var id: String {
+        switch self {
+        case .plan(let plan): return "plan-\(plan.rawValue)"
+        case .host(let category): return "host-\(category.rawValue)"
+        }
+    }
+
+    var imageName: String {
+        switch self {
+        case .plan(let plan): return plan.imageName
+        case .host(let category): return "HomeServices/host-\(category.rawValue)"
+        }
+    }
+
+    var eyebrow: String {
+        switch self {
+        case .plan(let plan): return plan.eyebrow
+        case .host: return "HOST"
+        }
+    }
+
+    func title(_ moment: NativeHomeMoment) -> String {
+        switch self {
+        case .plan(let plan): return plan.title(moment)
+        case .host(let category): return Self.hostTitle(category)
+        }
+    }
+
+    var subtitle: String {
+        switch self {
+        case .plan(let plan): return plan.subtitle
+        case .host: return "Set it up in Host Studio, then invite your people."
+        }
+    }
+
+    var ctaTitle: String {
+        switch self {
+        case .plan: return "Start a plan"
+        case .host: return "Start hosting"
+        }
+    }
+
+    static func hostTitle(_ category: NativeHostCategory) -> String {
+        switch category {
+        case .party: return "Host a party"
+        case .nightlife: return "Host a club night"
+        case .music: return "Host a listening party"
+        case .sports: return "Host a watch party"
+        case .food: return "Host a wine night"
+        case .social: return "Host a meetup"
+        case .culture: return "Host an art night"
+        case .cars: return "Host a car show"
+        case .outdoor: return "Host a hike"
+        case .community: return "Host a market"
+        }
+    }
+}
+
+/// "Pick your pace": Fresh air in daylight when there is something to see
+/// nearby, and After hours in the evening.
 enum NativeHomePace: String, CaseIterable, Identifiable {
-    case slowCoffee, freshAir, afterHours
+    case freshAir, afterHours
     var id: String { rawValue }
 
     static let outdoorCategories: Set<String> = ["park", "city_park", "state_park", "national_park", "dog_park", "garden", "botanical_garden", "hiking_area", "beach", "plaza"]
 
     var title: String {
         switch self {
-        case .slowCoffee: return "Slow coffee"
         case .freshAir: return "Fresh air"
         case .afterHours: return "After hours"
         }
@@ -25104,33 +25524,32 @@ enum NativeHomePace: String, CaseIterable, Identifiable {
 
     var hint: String {
         switch self {
-        case .slowCoffee: return "Opens coffee places in Discover."
-        case .freshAir: return "Shows outdoor places near you."
+        case .freshAir: return "Shows things to see nearby."
         case .afterHours: return "Opens nightlife in Discover."
         }
     }
 
     var imageName: String {
         switch self {
-        case .slowCoffee: return "HomeServices/coffee-break"
         case .freshAir: return "HomeServices/fresh-air"
         case .afterHours: return "HomeServices/after-hours"
         }
     }
 
-    static func visible(now: Date, featured: NativeHomeFeaturedService?, hasOutdoorPlaces: Bool, calendar: Calendar = .current) -> [NativeHomePace] {
+    static func visible(now: Date, featured: NativeHomeFeature?, hasThingsToSee: Bool, calendar: Calendar = .current) -> [NativeHomePace] {
         let minute = minuteOfDay(now, calendar: calendar)
         return allCases.filter { pace in
             switch pace {
-            case .slowCoffee: return (360..<1080).contains(minute) && featured != .morningCoffee && featured != .coffeeBreak
-            case .freshAir: return hasOutdoorPlaces && (420..<1140).contains(minute)
-            case .afterHours: return (1020..<1320).contains(minute) && featured != .afterHours
+            case .freshAir: return hasThingsToSee && (420..<1140).contains(minute)
+            case .afterHours: return (1020..<1320).contains(minute) && featured != .plan(.night)
             }
         }
     }
 
-    static func outdoorPlaces(_ places: [NativeRecommendedPlace]) -> [NativeRecommendedPlace] {
-        places.filter { outdoorCategories.contains($0.category.lowercased()) }
+    /// Things to see nearby, parks and gardens first.
+    static func thingsToSee(_ places: [NativeRecommendedPlace]) -> [NativeRecommendedPlace] {
+        let outdoor = places.filter { outdoorCategories.contains($0.category.lowercased()) }
+        return outdoor + places.filter { !outdoorCategories.contains($0.category.lowercased()) }
     }
 
     static func minuteOfDay(_ date: Date, calendar: Calendar) -> Int {

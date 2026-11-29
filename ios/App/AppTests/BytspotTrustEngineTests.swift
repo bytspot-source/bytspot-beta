@@ -7032,30 +7032,71 @@ final class NativeAuthLaunchInputTests: XCTestCase {
     func testHomeFeaturedServiceAndPaceFollowTheClock() {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(identifier: "America/New_York")!
-        func at(_ hour: Int, _ minute: Int = 0) -> Date {
-            calendar.date(from: DateComponents(year: 2026, month: 11, day: 28, hour: hour, minute: minute))!
+        // 28 November 2026 is a Saturday, 25 November a Wednesday.
+        func at(_ hour: Int, _ minute: Int = 0, day: Int = 28) -> Date {
+            calendar.date(from: DateComponents(year: 2026, month: 11, day: day, hour: hour, minute: minute))!
+        }
+        func moment(_ date: Date, raining: Bool = false, city: String? = nil) -> NativeHomeMoment {
+            NativeHomeMoment(now: date, calendar: calendar, isRaining: raining, city: city)
         }
 
-        XCTAssertEqual(NativeHomeFeaturedService.current(now: at(5), calendar: calendar), .morningCoffee)
-        XCTAssertEqual(NativeHomeFeaturedService.current(now: at(11), calendar: calendar), .lunch)
-        XCTAssertEqual(NativeHomeFeaturedService.current(now: at(14, 29), calendar: calendar), .lunch)
-        XCTAssertEqual(NativeHomeFeaturedService.current(now: at(14, 30), calendar: calendar), .coffeeBreak)
-        XCTAssertEqual(NativeHomeFeaturedService.current(now: at(17), calendar: calendar), .dinner)
-        XCTAssertEqual(NativeHomeFeaturedService.current(now: at(22), calendar: calendar), .afterHours)
-        XCTAssertEqual(NativeHomeFeaturedService.current(now: at(2), calendar: calendar), .afterHours)
-        XCTAssertEqual(NativeHomeFeaturedService.allCases.map(\.discoverFilter), ["coffee", "dining", "coffee", "dining", "nightlife"])
-        XCTAssertFalse(NativeHomeCopyContract.containsUnprovenAvailabilityClaim(NativeHomeFeaturedService.allCases.flatMap { [$0.title, $0.subtitle, $0.ctaTitle] }))
+        XCTAssertEqual(NativeHomePlanMoment.current(moment(at(5))), .morningCoffee)
+        XCTAssertEqual(NativeHomePlanMoment.current(moment(at(11))), .lunch)
+        XCTAssertEqual(NativeHomePlanMoment.current(moment(at(14, 29))), .lunch)
+        XCTAssertEqual(NativeHomePlanMoment.current(moment(at(14, 30))), .coffeeBreak)
+        XCTAssertEqual(NativeHomePlanMoment.current(moment(at(17))), .dinner)
+        XCTAssertEqual(NativeHomePlanMoment.current(moment(at(22))), .night)
+        XCTAssertEqual(NativeHomePlanMoment.current(moment(at(2))), .night)
 
-        XCTAssertEqual(NativeHomePace.visible(now: at(12), featured: .lunch, hasOutdoorPlaces: true, calendar: calendar), [.slowCoffee, .freshAir])
-        XCTAssertEqual(NativeHomePace.visible(now: at(15), featured: .coffeeBreak, hasOutdoorPlaces: false, calendar: calendar), [])
-        XCTAssertEqual(NativeHomePace.visible(now: at(15), featured: nil, hasOutdoorPlaces: false, calendar: calendar), [.slowCoffee])
-        XCTAssertEqual(NativeHomePace.visible(now: at(18, 30), featured: .dinner, hasOutdoorPlaces: true, calendar: calendar), [.freshAir, .afterHours])
-        XCTAssertEqual(NativeHomePace.visible(now: at(23), featured: .afterHours, hasOutdoorPlaces: true, calendar: calendar), [])
+        XCTAssertEqual(NativeHomePlanMoment.morningCoffee.title(moment(at(8, day: 25))), "Plan coffee before work")
+        XCTAssertEqual(NativeHomePlanMoment.morningCoffee.title(moment(at(8))), "Plan a slow coffee")
+        XCTAssertEqual(NativeHomePlanMoment.morningCoffee.title(moment(at(8), raining: true)), "Plan a cozy coffee")
+        XCTAssertEqual(NativeHomePlanMoment.dinner.title(moment(at(19), city: "Atlanta")), "Plan dinner in Atlanta")
+        XCTAssertEqual(NativeHomePlanMoment.dinner.title(moment(at(19))), "Plan dinner")
+        XCTAssertEqual(NativeHomePlanMoment.night.title(moment(at(23))), "Plan the night")
+        XCTAssertEqual(NativeHomePlanMoment.night.title(moment(at(23, day: 25))), "Plan a night out")
+        XCTAssertEqual(NativeHomePlanMoment.dinner.planHandoff.tile, .eatDrink)
+        XCTAssertEqual(NativeHomePlanMoment.dinner.planHandoff.template.id, "dinner")
+        XCTAssertEqual(NativeHomePlanMoment.night.planHandoff.tile, .nightlife)
+
+        // Even hours are the Plan card for the time of day, odd hours a Host card that suits the moment.
+        XCTAssertEqual(NativeHomeFeature.current(moment(at(18))), .plan(.dinner))
+        for hour in [9, 11, 13, 19, 23] {
+            guard case .host(let category) = NativeHomeFeature.current(moment(at(hour))) else { return XCTFail("hour \(hour) should be a Host card") }
+            XCTAssertTrue(NativeHomeFeature.suits(category, moment(at(hour))), "\(category) at \(hour)")
+        }
+        XCTAssertFalse(NativeHomeFeature.suits(.cars, moment(at(11), raining: true)))
+        XCTAssertFalse(NativeHomeFeature.suits(.outdoor, moment(at(11), raining: true)))
+        XCTAssertTrue(NativeHomeFeature.suits(.cars, moment(at(11))))
+        XCTAssertFalse(NativeHomeFeature.suits(.cars, moment(at(11, day: 25))))
+        XCTAssertFalse(NativeHomeFeature.pickHasTurn(moment(at(18, 39))))
+        XCTAssertTrue(NativeHomeFeature.pickHasTurn(moment(at(18, 40))))
+
+        let hostTitles = NativeHostCategory.allCases.map(NativeHomeFeature.hostTitle)
+        XCTAssertEqual(Set(hostTitles).count, NativeHostCategory.allCases.count)
+        XCTAssertEqual(NativeHomeFeature.hostTitle(.cars), "Host a car show")
+        XCTAssertEqual(NativeHomeFeature.hostTitle(.party), "Host a party")
+        XCTAssertEqual(Set(NativeHostCategory.allCases.map { NativeHomeFeature.host($0).imageName }).count, NativeHostCategory.allCases.count)
+        let planCopy = NativeHomePlanMoment.allCases.flatMap { [$0.title(moment(at(12))), $0.subtitle] }
+        XCTAssertFalse(NativeHomeCopyContract.containsUnprovenAvailabilityClaim(hostTitles + planCopy))
+
+        // Start Plan has one tile per Discover rail pill, in the same order, and prefills only needs it can show.
+        XCTAssertEqual(NativePlanRailTile.allCases.map(\.rawValue), NativeDiscoverBookablePresentation.railTokens)
+        XCTAssertEqual(NativePlanRailTile.allCases.map(\.label), NativeDiscoverBookablePresentation.railLabels)
+        for tile in NativePlanRailTile.allCases {
+            XCTAssertTrue(Set(tile.template.needs).isSubset(of: NativePlanDisplay.selectableNeeds), tile.rawValue)
+            XCTAssertFalse(tile.template.title.isEmpty || tile.template.intent.isEmpty, tile.rawValue)
+        }
+
+        XCTAssertEqual(NativeHomePace.visible(now: at(12), featured: .plan(.lunch), hasThingsToSee: true, calendar: calendar), [.freshAir])
+        XCTAssertEqual(NativeHomePace.visible(now: at(12), featured: .plan(.lunch), hasThingsToSee: false, calendar: calendar), [])
+        XCTAssertEqual(NativeHomePace.visible(now: at(18, 30), featured: .plan(.dinner), hasThingsToSee: true, calendar: calendar), [.freshAir, .afterHours])
+        XCTAssertEqual(NativeHomePace.visible(now: at(23), featured: .plan(.night), hasThingsToSee: true, calendar: calendar), [])
 
         func place(_ id: String, _ category: String) -> NativeRecommendedPlace {
             NativeRecommendedPlace(id: id, isBytspotVenue: false, googlePlaceID: nil, name: id, address: "Atlanta", latitude: 33.785, longitude: -84.373, category: category, rating: nil, isOpen: nil, photoURL: nil, crowd: nil, reasons: [])
         }
-        XCTAssertEqual(NativeHomePace.outdoorPlaces([place("park", "park"), place("museum", "museum"), place("garden", "botanical_garden")]).map(\.id), ["park", "garden"])
+        XCTAssertEqual(NativeHomePace.thingsToSee([place("park", "park"), place("museum", "museum"), place("garden", "botanical_garden")]).map(\.id), ["park", "garden", "museum"])
 
         func photo(width: CGFloat) -> UIImage {
             let format = UIGraphicsImageRendererFormat()

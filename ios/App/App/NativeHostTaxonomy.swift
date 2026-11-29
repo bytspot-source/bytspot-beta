@@ -5,6 +5,12 @@ import SwiftUI
 /// room printer — they are not products, not a guest Home grid, and not
 /// a Live atlas. Every type maps onto one of the seven existing
 /// `NativePartyTemplateID` printers.
+/// A Host card on Home asking Host Studio to open on one category.
+struct NativeHostHandoff: Equatable {
+    let category: NativeHostCategory
+    let id = UUID()
+}
+
 enum NativeHostCategory: String, CaseIterable, Codable, Identifiable {
     case party
     case nightlife

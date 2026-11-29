@@ -1,0 +1,12 @@
+{
+  "images" : [
+    {
+      "filename" : "host-outdoor.jpg",
+      "idiom" : "universal"
+    }
+  ],
+  "info" : {
+    "author" : "xcode",
+    "version" : 1
+  }
+}

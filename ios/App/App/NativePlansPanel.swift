@@ -709,6 +709,71 @@ enum NativePlanRideLink {
     private static func coordinate(_ value: Double) -> String { String(format: "%.6f", value) }
 }
 
+/// Start Plan's photo tiles, one per Discover rail pill, in the same order.
+/// A tile prefills the Idea step; its needs are all `selectableNeeds`.
+/// Photos are under the Unsplash licence (unsplash.com/license), by
+/// images.unsplash.com id: explore 1496568816309-51d7c20e3b21,
+/// eat_drink 1517248135467-4c7edcad34c4, shop_style 1441986300917-64674bd600d8,
+/// experience 1501854140801-50d01698950b, social 1519671482749-fd09be7ccebf,
+/// events 1514525253161-7a46d19cd819, wellness 1544367567-0f2fcb009e0b,
+/// create_learn 1505168125389-77678147a9d1, nightlife 1514933651103-005eec06c04b,
+/// stay 1611892440504-42a792e24d32, move 1568605117036-5fe5e7bab0b7,
+/// celebrate 1513151233558-d860c5398176, services 1562259949-e8e7689d7828.
+enum NativePlanRailTile: String, CaseIterable, Identifiable {
+    case explore, eatDrink = "eat_drink", shopStyle = "shop_style", experience, social, events
+    case wellness, createLearn = "create_learn", nightlife, stay, move, celebrate, services
+
+    var id: String { rawValue }
+    var imageName: String { "PlanRails/\(rawValue)" }
+
+    var label: String {
+        switch self {
+        case .explore: return "Explore"
+        case .eatDrink: return "Eat & Drink"
+        case .shopStyle: return "Shop & Style"
+        case .experience: return "Experience"
+        case .social: return "Social"
+        case .events: return "Events"
+        case .wellness: return "Wellness"
+        case .createLearn: return "Create & Learn"
+        case .nightlife: return "Nightlife"
+        case .stay: return "Stay"
+        case .move: return "Move"
+        case .celebrate: return "Celebrate"
+        case .services: return "Services"
+        }
+    }
+
+    var template: NativePlanDisplay.PlanTemplate {
+        switch self {
+        case .explore: return .init(id: rawValue, title: "Explore the city", intent: "Explore somewhere new nearby.", needs: [])
+        case .eatDrink: return NativePlanDisplay.planTemplate(id: "dinner") ?? .init(id: rawValue, title: "Dinner out", intent: "Dinner out with the crew.", needs: ["dining"])
+        case .shopStyle: return .init(id: rawValue, title: "Shopping trip", intent: "Shop and browse around town.", needs: ["parking"])
+        case .experience: return .init(id: rawValue, title: "Try something new", intent: "A show, a tour or a view worth seeing.", needs: [])
+        case .social: return .init(id: rawValue, title: "Get together", intent: "Get the group together.", needs: [])
+        case .events: return .init(id: rawValue, title: "Go to an event", intent: "Catch an event together.", needs: ["mobility"])
+        case .wellness: return .init(id: rawValue, title: "Wellness day", intent: "A class, a spa or a reset.", needs: [])
+        case .createLearn: return .init(id: rawValue, title: "Learn something", intent: "Take a class or a workshop together.", needs: [])
+        case .nightlife: return NativePlanDisplay.planTemplate(id: "night") ?? .init(id: rawValue, title: "Night out", intent: "Dinner and drinks - make a night of it.", needs: ["dining", "nightlife"])
+        case .stay: return .init(id: rawValue, title: "A night away", intent: "Somewhere to stay for the trip.", needs: ["stay"])
+        case .move: return .init(id: rawValue, title: "Getting there", intent: "Sort the ride and the parking.", needs: ["mobility", "parking"])
+        case .celebrate: return .init(id: rawValue, title: "Celebration", intent: "Celebrate together.", needs: ["dining"])
+        case .services: return .init(id: rawValue, title: "Get it sorted", intent: "Book a local service.", needs: [])
+        }
+    }
+}
+
+/// A Plan card on Home opening Start Plan on a rail, with an optional idea in place of the rail's own.
+struct NativePlanHandoff: Equatable {
+    let tile: NativePlanRailTile
+    var templateID: String?
+    let id = UUID()
+
+    var template: NativePlanDisplay.PlanTemplate {
+        templateID.flatMap(NativePlanDisplay.planTemplate(id:)) ?? tile.template
+    }
+}
+
 enum NativePlanDisplay {
     static let unbookedLabel = "Not booked"
     static let bookablesFootnote = "Optional selections only. Nothing is requested, reserved or paid for."
@@ -911,6 +976,10 @@ enum NativePlanDisplay {
         PlanTemplate(id: "night", title: "Night out", intent: "Dinner and drinks - make a night of it.", needs: ["dining", "nightlife"]),
         PlanTemplate(id: "dayout", title: "Day out", intent: "A day out - sort parking and food.", needs: ["parking", "dining"]),
     ]
+
+    static func planTemplate(id: String) -> PlanTemplate? {
+        planTemplates.first { $0.id == id }
+    }
 
     /// The seats worth showing: a removed participant is gone, not a member
     /// wearing a "Removed" label, so it drops out of the People list.
@@ -3608,7 +3677,7 @@ struct NativePlanCreateSheet: View {
     let onSignIn: (() -> Void)?
     let onCreated: (String) -> Void
 
-    init(sessionStore: BytspotSessionStore, template: NativePlanDisplay.PlanTemplate? = nil, isEmbedded: Bool = false, onCancel: (() -> Void)? = nil, onSavingChanged: @escaping (Bool) -> Void = { _ in }, onSignIn: (() -> Void)? = nil, onCreated: @escaping (String) -> Void) {
+    init(sessionStore: BytspotSessionStore, template: NativePlanDisplay.PlanTemplate? = nil, railTile: NativePlanRailTile? = nil, isEmbedded: Bool = false, onCancel: (() -> Void)? = nil, onSavingChanged: @escaping (Bool) -> Void = { _ in }, onSignIn: (() -> Void)? = nil, onCreated: @escaping (String) -> Void) {
         self.sessionStore = sessionStore
         self.isEmbedded = isEmbedded
         self.onCancel = onCancel
@@ -3618,6 +3687,8 @@ struct NativePlanCreateSheet: View {
         _title = State(initialValue: template?.title ?? "")
         _intent = State(initialValue: template?.intent ?? "")
         _needs = State(initialValue: Set(template?.needs ?? []))
+        _railTile = State(initialValue: railTile)
+        _appliedTemplate = State(initialValue: template)
     }
 
     @Environment(\.dismiss) private var dismiss
@@ -3626,6 +3697,9 @@ struct NativePlanCreateSheet: View {
     @State private var submission = NativePlanWriteDraft()
     @State private var bookableDraft = NativePlanBookableDraft()
     @State private var showBookables = false
+    @State private var railTile: NativePlanRailTile?
+    /// The idea a tile last filled in, so choosing another tile replaces it but never what the guest typed.
+    @State private var appliedTemplate: NativePlanDisplay.PlanTemplate?
     private var hasSubmitted: Bool { !submission.allowsEdits }
     private var busy: Bool { submission.isSaving }
     @State private var title: String
@@ -3660,6 +3734,7 @@ struct NativePlanCreateSheet: View {
                     Group {
                         switch step {
                         case .idea:
+                            railTiles
                             field("What to call it", text: $title, limit: 80, identifier: "native-plan-create-title")
                             field("What the plan is", text: $intent, limit: 280, identifier: "native-plan-create-intent")
                         case .details:
@@ -3693,6 +3768,62 @@ struct NativePlanCreateSheet: View {
                 bookableDraft = $0
             }
         }
+    }
+
+    private var railTiles: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            sectionHeader("What kind of plan?")
+            ScrollViewReader { proxy in
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 10) {
+                        ForEach(NativePlanRailTile.allCases) { tile in
+                            Button { chooseTile(tile) } label: { railTileLabel(tile) }
+                                .buttonStyle(.plain)
+                                .id(tile.id)
+                                .accessibilityLabel(tile.label)
+                                .accessibilityValue(railTile == tile ? "Selected" : "")
+                                .accessibilityAddTraits(railTile == tile ? .isSelected : [])
+                                .accessibilityIdentifier("native-plan-create-rail-\(tile.rawValue)")
+                        }
+                    }
+                }
+                .onAppear { if let railTile { proxy.scrollTo(railTile.id, anchor: .center) } }
+            }
+        }
+    }
+
+    private func railTileLabel(_ tile: NativePlanRailTile) -> some View {
+        let selected = railTile == tile
+        return Color.clear
+            .frame(width: 116, height: 144)
+            .overlay(Image(tile.imageName).resizable().scaledToFill().accessibilityHidden(true))
+            .overlay(LinearGradient(colors: [.clear, Color.black.opacity(0.80)], startPoint: .center, endPoint: .bottom))
+            .overlay(alignment: .bottomLeading) {
+                Text(tile.label)
+                    .font(.system(size: 13, weight: .black)).foregroundColor(.white)
+                    .lineLimit(2).minimumScaleFactor(0.85)
+                    .padding(10)
+            }
+            .overlay(alignment: .topTrailing) {
+                if selected {
+                    Image(systemName: "checkmark.circle.fill").font(.system(size: 18, weight: .bold))
+                        .foregroundColor(NativeTheme.cyan).padding(8)
+                }
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(selected ? NativeTheme.cyan.opacity(0.9) : Color.white.opacity(0.12), lineWidth: selected ? 2 : 1))
+            .scaleEffect(selected && !reduceMotion ? 0.97 : 1)
+            .animation(reduceMotion ? nil : .spring(response: 0.25, dampingFraction: 0.8), value: selected)
+    }
+
+    private func chooseTile(_ tile: NativePlanRailTile) {
+        nativeImpactLight()
+        railTile = tile
+        let next = tile.template
+        if title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || title == appliedTemplate?.title { title = next.title }
+        if intent.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || intent == appliedTemplate?.intent { intent = next.intent }
+        if needs.isEmpty || needs == Set(appliedTemplate?.needs ?? []) { needs = Set(next.needs) }
+        appliedTemplate = next
     }
 
     private var bookablesRow: some View {

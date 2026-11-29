@@ -7903,11 +7903,11 @@ private struct NativeHomeDashboardView: View {
         }
     }
 
-    /// The sheet closes first, then the Map opens on the chosen place's pin.
+    /// The sheet closes first, then the chosen place's details card opens.
     private func openFreshAirChoice() {
         guard let venue = freshAirChoice else { return }
         freshAirChoice = nil
-        openOnMap(venue)
+        aiPickDetailVenue = venue
     }
 
     var body: some View {
@@ -7979,7 +7979,7 @@ private struct NativeHomeDashboardView: View {
             }
         }
         .sheet(isPresented: $showFreshAirSheet, onDismiss: openFreshAirChoice) {
-            NativeHomeFreshAirSheet(places: outdoorPlaces.map(recommendedVenue)) { venue in
+            NativeHomeFreshAirSheet(places: outdoorPlaces.map { NativeHomeFreshAirSheet.Item(place: $0, venue: recommendedVenue($0)) }) { venue in
                 freshAirChoice = venue
                 showFreshAirSheet = false
             }
@@ -23261,46 +23261,71 @@ private struct NativeHomePaceRow: View {
     }
 }
 
-/// Fresh air lists the outdoor places from "Things to see nearby". A tap opens
-/// the Map on that place's pin, the same as Near you now.
+/// Fresh air lists the outdoor places from "Things to see nearby" with their
+/// own photos and details. A tap opens that place's details card.
 private struct NativeHomeFreshAirSheet: View {
-    let places: [NativeVenueSummary]
+    struct Item: Identifiable {
+        let place: NativeRecommendedPlace
+        let venue: NativeVenueSummary
+        var id: String { venue.id }
+    }
+
+    let places: [Item]
     let choose: (NativeVenueSummary) -> Void
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         NavigationView {
             ScrollView {
-                VStack(alignment: .leading, spacing: 10) {
-                    Text("Outdoor places near you. Tap one to see it on the map.").nativeBody()
-                    ForEach(places) { venue in
-                        Button { choose(venue) } label: {
-                            HStack(spacing: 12) {
-                                NativeIcon(symbol: "leaf.fill", color: NativeTheme.emerald)
-                                VStack(alignment: .leading, spacing: 3) {
-                                    Text(venue.name).font(.system(size: 15, weight: .black)).foregroundColor(NativeTheme.textPrimary).lineLimit(2)
-                                    Text(venue.address).font(.system(size: 12, weight: .bold)).foregroundColor(NativeTheme.textTertiary).lineLimit(1)
-                                }
-                                Spacer(minLength: 8)
-                                Text(venue.distance).font(.system(size: 11, weight: .black)).foregroundColor(NativeTheme.textSecondary)
-                                Image(systemName: "map").font(.system(size: 13, weight: .bold)).foregroundColor(NativeTheme.textTertiary)
-                            }
-                            .padding(14)
-                            .nativePanel()
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityIdentifier("native-home-fresh-air-\(venue.id)")
+                VStack(alignment: .leading, spacing: 14) {
+                    Text("Parks and outdoor places near you.").nativeBody()
+                    ForEach(places) { item in
+                        Button { choose(item.venue) } label: { card(item.place, item.venue) }
+                            .buttonStyle(NativeHomePhotoPressStyle())
+                            .accessibilityElement(children: .combine)
+                            .accessibilityHint("Opens details")
+                            .accessibilityIdentifier("native-home-fresh-air-\(item.venue.id)")
                     }
                 }
                 .padding(16)
             }
-            .background(NativeTheme.background.ignoresSafeArea())
+            .background(NativeDeepSpaceGround())
             .navigationTitle("Fresh air")
             .toolbar { ToolbarItem(placement: .cancellationAction) {
                 Button("Done") { dismiss() }.frame(minWidth: 44, minHeight: 44)
             } }
         }
         .navigationViewStyle(.stack)
+    }
+
+    private func card(_ place: NativeRecommendedPlace, _ venue: NativeVenueSummary) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            NativeRemoteImage(url: place.photoURL, fallbackColors: [NativeTheme.emerald.opacity(0.42), NativeTheme.cyan.opacity(0.18), Color.black.opacity(0.70)], fallbackEmoji: "🌳", emojiSize: 96, emojiOpacity: 0.22)
+                .frame(height: 160)
+                .frame(maxWidth: .infinity)
+                .clipped()
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 6) {
+                Text(place.name).font(.system(size: 17, weight: .black)).foregroundColor(NativeTheme.textPrimary).lineLimit(2)
+                HStack(spacing: 8) {
+                    if let open = place.isOpen {
+                        Text(open ? "Open now" : "Closed").font(.system(size: 11, weight: .black))
+                            .foregroundColor(open ? NativeTheme.emerald : NativeTheme.textTertiary)
+                    }
+                    if let rating = place.rating {
+                        Text(String(format: "%.1f★", rating)).font(.system(size: 11, weight: .black)).foregroundColor(NativeTheme.textSecondary)
+                    }
+                    Text(venue.distance).font(.system(size: 11, weight: .black)).foregroundColor(NativeTheme.textSecondary)
+                }
+                if !place.detail.isEmpty {
+                    Text(place.detail).font(.system(size: 12.5, weight: .semibold)).foregroundColor(NativeTheme.textSecondary).lineLimit(2)
+                }
+                Text(place.address).font(.system(size: 12, weight: .bold)).foregroundColor(NativeTheme.textTertiary).lineLimit(1)
+            }
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .nativePanel()
     }
 }
 

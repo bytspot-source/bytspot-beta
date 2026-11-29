@@ -23109,12 +23109,7 @@ private struct NativeQuickAction: View {
             }
         } label: {
             HStack(spacing: 10) {
-                Image(systemName: icon)
-                    .font(.system(size: 15, weight: .black))
-                    .foregroundColor(.black)
-                    .frame(width: 36, height: 36)
-                    .background(Circle().fill(LinearGradient(colors: [color, color.opacity(0.72)], startPoint: .topLeading, endPoint: .bottomTrailing)))
-                    .overlay(Circle().stroke(Color.white.opacity(0.28), lineWidth: 1))
+                NativeQuickActionCoin(icon: icon, color: color)
                     .accessibilityHidden(true)
                 Text(title)
                     .font(.system(size: 16, weight: .black))
@@ -23130,8 +23125,32 @@ private struct NativeQuickAction: View {
     }
 }
 
+/// A rounded 3D coin in the action's brand colour: a darker rim underneath,
+/// light from the top left, a soft highlight and an embossed white glyph.
+/// The only shadow is a tight dark contact shadow, never a coloured glow.
+private struct NativeQuickActionCoin: View {
+    let icon: String; let color: Color
+
+    var body: some View {
+        ZStack {
+            Circle().fill(color).overlay(Circle().fill(Color.black.opacity(0.38))).offset(y: 2)
+            Circle().fill(color)
+            Circle().fill(RadialGradient(colors: [Color.white.opacity(0.42), .clear], center: UnitPoint(x: 0.3, y: 0.22), startRadius: 0, endRadius: 22))
+            Circle().fill(LinearGradient(colors: [.clear, Color.black.opacity(0.26)], startPoint: .center, endPoint: .bottom))
+            Ellipse().fill(Color.white.opacity(0.5)).frame(width: 13, height: 6).rotationEffect(.degrees(-28)).offset(x: -7, y: -10).blur(radius: 1.2)
+            Circle().stroke(LinearGradient(colors: [Color.white.opacity(0.45), Color.black.opacity(0.18)], startPoint: .top, endPoint: .bottom), lineWidth: 1)
+            Image(systemName: icon)
+                .font(.system(size: 15, weight: .black))
+                .foregroundColor(.white)
+                .shadow(color: Color.black.opacity(0.35), radius: 0, x: 0, y: 1)
+        }
+        .frame(width: 36, height: 36)
+        .shadow(color: Color.black.opacity(0.32), radius: 1.5, x: 0, y: 1.5)
+    }
+}
+
 /// At rest the pill sits on a lip; under the finger it sinks onto it.
-/// Reduce Motion keeps the darkening and drops the travel.
+/// Reduce Motion drops the travel; the haptic still marks the press.
 private struct NativeRaisedPillStyle: ButtonStyle {
     let color: Color
     var held = false
@@ -23140,8 +23159,8 @@ private struct NativeRaisedPillStyle: ButtonStyle {
     }
 }
 
-/// Pressed, the pill drops onto its lip and shrinks a little. The colour only
-/// deepens slightly, so the press is felt more than seen in daylight.
+/// Pressed, the pill drops onto its lip and shrinks a little. Its colour and
+/// edge stay as they are, so the press is felt rather than lit up.
 private struct NativeRaisedPill<Label: View>: View {
     let label: Label; let color: Color; let pressed: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -23152,8 +23171,8 @@ private struct NativeRaisedPill<Label: View>: View {
         label
             .padding(.leading, 7).padding(.trailing, 12)
             .frame(maxWidth: .infinity, minHeight: 50, alignment: .leading)
-            .background(Capsule().fill(LinearGradient(colors: [NativePolish.elevatedSurface, color.opacity(pressed ? 0.16 : 0.10)], startPoint: .topLeading, endPoint: .bottomTrailing)))
-            .overlay(Capsule().stroke(LinearGradient(colors: [Color.white.opacity(pressed ? 0.12 : 0.22), color.opacity(pressed ? 0.30 : 0.18)], startPoint: .top, endPoint: .bottom), lineWidth: 1))
+            .background(Capsule().fill(LinearGradient(colors: [NativePolish.elevatedSurface, color.opacity(0.10)], startPoint: .topLeading, endPoint: .bottomTrailing)))
+            .overlay(Capsule().stroke(LinearGradient(colors: [Color.white.opacity(0.22), color.opacity(0.18)], startPoint: .top, endPoint: .bottom), lineWidth: 1))
             .scaleEffect(sunk ? 0.97 : 1)
             .offset(y: sunk ? Self.depth : 0)
             .background(Capsule().fill(color.opacity(0.22)).overlay(Capsule().fill(Color.black.opacity(0.45))).offset(y: Self.depth))

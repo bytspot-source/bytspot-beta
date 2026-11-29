@@ -8951,7 +8951,7 @@ private struct NativeHomeDashboardView: View {
     private var quickActionsSection: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Start here").nativeTitle(24)
-            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 12) {
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 12) {
                 ForEach(Self.quickActionSpecs) { spec in
                     NativeQuickAction(title: spec.title, subtitle: spec.subtitle, icon: spec.icon, color: spec.color) {
                         // Parking opens the map on the lots around the guest, not a blank map.
@@ -22913,24 +22913,61 @@ private struct NativeSectionHeader: View {
     var body: some View { VStack(alignment: .leading, spacing: 6) { Text(title).nativeTitle(30); Text(subtitle).nativeBody() } }
 }
 
+/// A raised pill: one coloured coin and one word. The subtitle is read by
+/// VoiceOver as the hint rather than printed under the title.
 private struct NativeQuickAction: View {
     let title: String; let subtitle: String; let icon: String; let color: Color; let action: () -> Void
     var body: some View {
         Button(action: action) {
-            VStack(alignment: .leading, spacing: 12) {
-                NativeIcon(symbol: icon, color: color)
-                Text(title).font(.system(size: 17, weight: .black)).foregroundColor(NativeTheme.textPrimary)
-                Text(subtitle).font(.system(size: 12, weight: .bold)).foregroundColor(NativeTheme.textSecondary).lineLimit(1)
+            HStack(spacing: 10) {
+                Image(systemName: icon)
+                    .font(.system(size: 15, weight: .black))
+                    .foregroundColor(.black)
+                    .frame(width: 36, height: 36)
+                    .background(Circle().fill(LinearGradient(colors: [color, color.opacity(0.72)], startPoint: .topLeading, endPoint: .bottomTrailing)))
+                    .overlay(Circle().stroke(Color.white.opacity(0.28), lineWidth: 1))
+                    .accessibilityHidden(true)
+                Text(title)
+                    .font(.system(size: 16, weight: .black))
+                    .foregroundColor(NativeTheme.textPrimary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                Spacer(minLength: 0)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .frame(minHeight: 124, alignment: .topLeading)
-            .padding(18)
-            .background(LinearGradient(colors: [NativePolish.elevatedSurface, color.opacity(0.12)], startPoint: .topLeading, endPoint: .bottomTrailing))
-            .overlay(RoundedRectangle(cornerRadius: NativePolish.cardRadius, style: .continuous).stroke(color.opacity(0.26), lineWidth: 1))
-            .clipShape(RoundedRectangle(cornerRadius: NativePolish.cardRadius, style: .continuous))
-            .shadow(color: NativeTheme.softShadow, radius: 18, x: 0, y: 10)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(NativeRaisedPillStyle(color: color))
+        .accessibilityLabel(title)
+        .accessibilityHint(subtitle)
+    }
+}
+
+/// At rest the pill sits on a lip; under the finger it sinks onto it.
+/// Reduce Motion keeps the darkening and drops the travel.
+private struct NativeRaisedPillStyle: ButtonStyle {
+    let color: Color
+    func makeBody(configuration: Configuration) -> some View {
+        NativeRaisedPill(label: configuration.label, color: color, pressed: configuration.isPressed)
+    }
+}
+
+private struct NativeRaisedPill<Label: View>: View {
+    let label: Label; let color: Color; let pressed: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    static var depth: CGFloat { 3 }
+
+    var body: some View {
+        let sunk = pressed && !reduceMotion
+        label
+            .padding(.leading, 7).padding(.trailing, 12)
+            .frame(maxWidth: .infinity, minHeight: 50, alignment: .leading)
+            .background(Capsule().fill(LinearGradient(colors: [NativePolish.elevatedSurface, color.opacity(0.10)], startPoint: .topLeading, endPoint: .bottomTrailing)))
+            .overlay(Capsule().stroke(LinearGradient(colors: [Color.white.opacity(0.22), color.opacity(0.18)], startPoint: .top, endPoint: .bottom), lineWidth: 1))
+            .brightness(pressed ? -0.05 : 0)
+            .offset(y: sunk ? Self.depth : 0)
+            .background(Capsule().fill(color.opacity(0.22)).overlay(Capsule().fill(Color.black.opacity(0.45))).offset(y: Self.depth))
+            .shadow(color: NativeTheme.softShadow.opacity(sunk ? 0.35 : 1), radius: sunk ? 4 : 12, x: 0, y: sunk ? 2 : 8)
+            .contentShape(Capsule())
+            .animation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.72), value: pressed)
     }
 }
 

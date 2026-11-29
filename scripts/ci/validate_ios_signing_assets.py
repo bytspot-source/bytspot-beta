@@ -92,7 +92,13 @@ def check_profile(spec: dict, team_id: str) -> None:
 
     application_id = profile_entitlements.get("application-identifier", "")
     expected_application_id = f"{team_id}.{bundle_id}"
-    require(application_id == expected_application_id, f"{label} profile application identifier does not match {expected_application_id}")
+    # The team prefix is masked in logs; the App ID part says which profile was uploaded.
+    profile_app_id = application_id.split(".", 1)[1] if "." in application_id else application_id
+    require(
+        application_id == expected_application_id,
+        f"{label} profile is for App ID '{profile_app_id}', expected '{bundle_id}'. "
+        "Create the profile for the right App ID and replace the profile secret.",
+    )
 
     required_domains = set(app_entitlements.get("com.apple.developer.associated-domains", []))
     profile_domains = set(profile_entitlements.get("com.apple.developer.associated-domains", []))

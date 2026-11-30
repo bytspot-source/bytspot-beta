@@ -7677,6 +7677,7 @@ private struct NativeHomeDashboardView: View {
     var openHost: (NativeHostCategory) -> Void = { _ in }
     @ObservedObject private var feedbackStore = NativeFeedbackStore.shared
     @ObservedObject private var openStatusStore = NativeOpenStatusStore.shared
+    @ObservedObject private var cardFacts = NativePlaceCardFactsStore.shared
     @State private var searchText = ""
     @State private var homeFindResults: [NativeFindResult] = []
     @State private var homeFindTask: Task<Void, Never>?
@@ -7705,6 +7706,8 @@ private struct NativeHomeDashboardView: View {
     @Environment(\.accessibilityReduceMotion) private var topCardReduceMotion
     @Environment(\.accessibilityVoiceOverEnabled) private var topCardVoiceOver
     @State private var musicListings: [NativeMusicListing] = []
+    @State private var showAllMusic = false
+    @State private var allMusicFilter = NativeMusicFilter()
     @State private var musicWindow: NativeMusicWindow = .tonight
     @AppStorage(NativeHomeTimedCards.hiddenKey) private var hiddenTimedCards = ""
     @State private var showGuestSavePrompt = false
@@ -7885,25 +7888,6 @@ private struct NativeHomeDashboardView: View {
         homePickShowing ? nil : NativeHomeFeature.current(homeMoment)
     }
 
-    @ViewBuilder private var compactPickRow: some View {
-        if let pick = homePick {
-            let line = homePickLine(pick)
-            NativeHomeCompactPickRow(eyebrow: line.eyebrow, title: pick.venue.name, reason: line.reason, emoji: categoryEmoji(pick.venue.discoverType)) { openHomePickDetails(pick) }
-                .accessibilityIdentifier("native-home-pick-line")
-        }
-    }
-
-    private func homePickLine(_ pick: HomePick) -> (eyebrow: String, reason: String) {
-        switch pick {
-        case .server:
-            return (Self.aiPickEyebrow, serverRecommendations?.forYou.first.map(NativeHomeRegionPresentation.serverPickReason) ?? NativeHomeRegionPresentation.serverRecommendationsWhy)
-        case .local:
-            return (Self.aiPickEyebrow, personalizedAIReason)
-        case .typical(let plan, _):
-            return ("Typical Plan", plan.because)
-        }
-    }
-
     private func openHomePickDetails(_ pick: HomePick) {
         switch pick {
         case .server(let venue), .typical(_, let venue): aiPickDetailVenue = venue
@@ -7976,24 +7960,18 @@ private struct NativeHomeDashboardView: View {
                 NativeFeedbackHomeCard(item: item) { openFeedback(item.target) }
             }
             if showsVibeCard { homeVibeCard }
+            if timedCards.contains(.weather) { weatherSmartCard.countsHomeTaps(.weather) }
             if homePickShowing {
                 tonightPickCard.countsHomeTaps(.todaysPick)
             } else {
                 featuredServiceCard.countsHomeTaps(.featuredService)
-                compactPickRow.countsHomeTaps(.todaysPick)
             }
             quickActionsSection.countsHomeTaps(.startHere)
             nearYouNowSection.countsHomeTaps(.nearYouNow)
             if shouldShowHomeEmptyState { noLocalRecommendationsSection }
-            ForEach(timedCards, id: \.self) { kind in
-                timedCard(kind)
-            }
             paceSection.countsHomeTaps(.pickYourPace)
-            if showsFindFriendsCard { findFriendsCard }
-            if NativeHomeTimedCards.showsTonightEvents(now: headerNow) {
-                tonightEventsSection.countsHomeTaps(.tonightEvents)
-            }
-            recommendationsSection.countsHomeTaps(.localServices)
+            tonightSection.countsHomeTaps(.tonightEvents)
+            yourPeopleSection
         }
         .accessibilityIdentifier("native-home-dashboard")
         .onAppear(perform: homeDidShow)
@@ -8583,44 +8561,6 @@ private struct NativeHomeDashboardView: View {
     }
 
 
-    @ViewBuilder private var exploreAroundYouSection: some View {
-        if let places = serverRecommendations?.explore, !places.isEmpty {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack {
-                    Text("Things to see nearby").nativeTitle(20)
-                    Spacer()
-                    NativeHomeHideButton { hideToday(.explore) }
-                }
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 10) {
-                        ForEach(places) { place in
-                            Button {
-                                nativeImpactLight()
-                                aiPickDetailVenue = recommendedVenue(place)
-                            } label: {
-                                VStack(alignment: .leading, spacing: 6) {
-                                    NativeIcon(symbol: "mappin.and.ellipse", color: NativeTheme.cyan)
-                                    Spacer(minLength: 0)
-                                    Text(place.name).font(.system(size: 14, weight: .black)).foregroundColor(NativeTheme.textPrimary).lineLimit(2).multilineTextAlignment(.leading)
-                                    Text(place.detail).font(.system(size: 11.5, weight: .bold)).foregroundColor(NativeTheme.textTertiary).lineLimit(2).multilineTextAlignment(.leading)
-                                }
-                                .frame(width: 168, height: 140, alignment: .leading)
-                                .padding(12)
-                                .background(NativeTheme.selectedControlSurface.opacity(0.66))
-                                .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityIdentifier("native-home-explore-\(place.id)")
-                        }
-                    }
-                }
-            }
-            .padding(14)
-            .nativePanel()
-            .accessibilityIdentifier("native-home-explore-around-you")
-        }
-    }
-
     static let defaultLaunchMapDestination = NativeLocationCoordinate.midtown.displayName
 
     static func storeLaunchMapHandoff(snapshot: NativeTabContentSnapshot, location: NativeLocationCoordinate, intent: String, walk: String, crew: String) {
@@ -9003,64 +8943,167 @@ private struct NativeHomeDashboardView: View {
         }
     }
 
-    @ViewBuilder private var tonightEventsSection: some View {
-        if !regionalSnapshot.events.isEmpty {
+    /// Live music and tonight's events in one row. Music shows from 3 PM on
+    /// weekdays and all weekend; events from 5 PM. Each item opens itself.
+    private var tonightMusic: [NativeMusicListing] {
+        let hour = Calendar.current.component(.hour, from: headerNow)
+        let weekend = Calendar.current.isDateInWeekend(headerNow)
+        guard weekend || musicWindow == .weekend || hour >= 15 else { return [] }
+        return Array(musicListings.filter { $0.startsAt > headerNow }.prefix(NativeHomeMusicSection.homeLimit))
+    }
+
+    private var tonightEvents: [NativeEventSummary] {
+        NativeHomeTimedCards.showsTonightEvents(now: headerNow) ? Array(regionalSnapshot.events.prefix(6)) : []
+    }
+
+    @ViewBuilder private var tonightSection: some View {
+        let music = tonightMusic
+        let events = tonightEvents
+        if !NativeHomeTimedCards.hiddenToday(hiddenTimedCards, now: headerNow).contains(.music), !(music.isEmpty && events.isEmpty) {
             VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .firstTextBaseline) {
-                Text("What's Happening Tonight").font(.system(size: 20, weight: .black)).foregroundColor(NativeTheme.textPrimary)
-                Spacer()
-                Text(NativeHomeRegionPresentation.areaLabel(for: locationStore.coordinate)).font(.system(size: 11, weight: .bold)).foregroundColor(NativeTheme.textTertiary)
-            }
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 12) {
-                    ForEach(regionalSnapshot.events) { event in
-                        Button(action: { perform(.discoverFilter("entertainment")) }) {
-                            VStack(alignment: .leading, spacing: 8) {
-                                ZStack(alignment: .bottomTrailing) {
-                                    LinearGradient(colors: [NativeTheme.orange.opacity(0.34), NativeTheme.purple.opacity(0.22), NativePolish.elevatedSurface], startPoint: .topLeading, endPoint: .bottomTrailing)
-                                    Text(event.emoji).font(.system(size: 46)).frame(maxWidth: .infinity, maxHeight: .infinity)
-                                    Text(event.price)
-                                        .font(.system(size: 11, weight: .black)).foregroundColor(.white)
-                                        .padding(.horizontal, 9).padding(.vertical, 5)
-                                        .background(NativeTheme.purple.opacity(0.92))
-                                        .overlay(Capsule().stroke(Color.white.opacity(0.30), lineWidth: 1))
-                                        .clipShape(Capsule())
-                                        .padding(10)
-                                }
-                                .frame(width: 172, height: 128)
-                                .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-                                .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(NativePolish.softBorder, lineWidth: 1))
-                                Text(event.title)
-                                    .font(.system(size: 14, weight: .black)).foregroundColor(NativeTheme.textPrimary)
-                                    .lineLimit(1)
-                                Text("\(event.venue) · \(event.time)")
-                                    .font(.system(size: 11, weight: .bold)).foregroundColor(NativeTheme.textSecondary)
-                                    .lineLimit(1)
-                            }
-                            .frame(width: 172, alignment: .leading)
+                HStack(alignment: .firstTextBaseline) {
+                    Text(events.isEmpty && musicWindow == .weekend ? "This weekend" : "Tonight").nativeTitle(21)
+                    Spacer()
+                    if musicListings.count > music.count {
+                        Button("See all") { showAllMusic = true }
+                            .font(.system(size: 12, weight: .black)).foregroundColor(NativeTheme.cyan)
+                            .frame(minHeight: 44)
+                            .accessibilityIdentifier("native-home-tonight-see-all")
+                    }
+                    NativeHomeHideButton { hideToday(.music) }
+                }
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(alignment: .top, spacing: 12) {
+                        ForEach(music) { listing in
+                            NativeMusicListingCard(listing: listing, open: { homePartyInvitation = $0 }).frame(width: 268)
                         }
-                        .buttonStyle(.plain)
+                        ForEach(events) { event in
+                            Button { openEvent(event) } label: { tonightEventCard(event) }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel("\(event.title), \(event.venue), \(event.time)")
+                                .accessibilityIdentifier("native-home-tonight-event-\(event.id)")
+                        }
                     }
                 }
             }
+            .accessibilityIdentifier("native-home-tonight")
+            .sheet(isPresented: $showAllMusic) {
+                NativeMusicListSheet(title: musicWindow.title, listings: musicListings, filter: $allMusicFilter) { party in
+                    showAllMusic = false
+                    homePartyInvitation = party
+                }
             }
-            .accessibilityIdentifier("native-home-tonight-events")
+        }
+    }
+
+    /// An event with a known place opens on its pin; one without opens Discover's events.
+    private func openEvent(_ event: NativeEventSummary) {
+        guard event.hasKnownCoordinates, let latitude = event.latitude, let longitude = event.longitude else {
+            perform(.discoverFilter("entertainment"))
+            return
+        }
+        openOnMap(NativeVenueSummary(id: "event-\(event.id)", name: event.venue.isEmpty ? event.title : event.venue, category: "entertainment",
+                                     address: event.address ?? "", distance: event.time, rating: nil, latitude: latitude, longitude: longitude,
+                                     crowd: nil, parking: NativeParkingSummary(totalAvailable: 0, priceLabel: "", isKnown: false),
+                                     verifiedPatchId: nil, imageUrl: event.imageUrl))
+    }
+
+    private func tonightEventCard(_ event: NativeEventSummary) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ZStack(alignment: .bottomTrailing) {
+                NativeRemoteImage(url: event.imageUrl, fallbackColors: [NativeTheme.orange.opacity(0.34), NativeTheme.purple.opacity(0.22), NativePolish.elevatedSurface],
+                                  fallbackEmoji: event.emoji, emojiSize: 46, emojiOpacity: 1, emojiOffset: .zero)
+                    .frame(width: 172, height: 128)
+                    .clipped()
+                    .allowsHitTesting(false)
+                if !event.price.isEmpty {
+                    Text(event.price)
+                        .font(.system(size: 11, weight: .black)).foregroundColor(.white)
+                        .padding(.horizontal, 9).padding(.vertical, 5)
+                        .background(NativeTheme.purple.opacity(0.92))
+                        .clipShape(Capsule())
+                        .padding(10)
+                }
+            }
+            .frame(width: 172, height: 128)
+            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(NativePolish.softBorder, lineWidth: 1))
+            Text(event.title)
+                .font(.system(size: 14, weight: .black)).foregroundColor(NativeTheme.textPrimary).lineLimit(1)
+            Text([event.venue, event.time].filter { !$0.isEmpty }.joined(separator: " · "))
+                .font(.system(size: 11, weight: .bold)).foregroundColor(NativeTheme.textSecondary).lineLimit(1)
+        }
+        .frame(width: 172, alignment: .leading)
+    }
+
+    /// The member's next plan, then Find friends. Signed-in members only.
+    private var nextPlanContent: BytspotHomeWidgetContent? {
+        guard sessionStore.isAuthenticated, !sessionStore.isGuest else { return nil }
+        let content = BytspotHomeWidgetModel.content(snapshot: BytspotHomeWidgetStore.load(), now: headerNow)
+        return content.isFindSpot ? nil : content
+    }
+
+    @ViewBuilder private var yourPeopleSection: some View {
+        let plan = nextPlanContent
+        if plan != nil || showsFindFriendsCard {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Your people").nativeTitle(21)
+                if let plan {
+                    Button {
+                        nativeImpactLight()
+                        UIApplication.shared.open(plan.url)
+                    } label: {
+                        HStack(spacing: 12) {
+                            NativeIcon(symbol: "calendar", color: NativeTheme.cyan)
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(plan.eyebrow).font(.system(size: 10.5, weight: .black)).foregroundColor(NativeTheme.cyan).tracking(1)
+                                Text(plan.title).font(.system(size: 16, weight: .black)).foregroundColor(NativeTheme.textPrimary).lineLimit(1)
+                                Text([plan.detail, plan.footnote].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
+                                    .font(.system(size: 12, weight: .bold)).foregroundColor(NativeTheme.textSecondary).lineLimit(1)
+                            }
+                            Spacer(minLength: 0)
+                            Image(systemName: "chevron.right").font(.system(size: 12, weight: .bold)).foregroundColor(NativeTheme.textTertiary)
+                        }
+                        .padding(14)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .nativePanel()
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(plan.accessibilityLabel)
+                    .accessibilityHint("Opens the plan")
+                    .accessibilityIdentifier("native-home-next-plan")
+                }
+                if showsFindFriendsCard { findFriendsCard }
+            }
+            .accessibilityIdentifier("native-home-your-people")
         }
     }
 
     /// One row of nearby places with open or closed. A tap opens the Map on that place's pin, Route ready.
     @ViewBuilder private var nearYouNowSection: some View {
-        let venues = Array(NativeHomeRegionPresentation.venueRailVenues(in: regionalSnapshot).prefix(6))
+        // The place leading Home is not shown again here.
+        let lead = homePickShowing ? homePick?.venue.id : nil
+        let venues = Array(NativeHomeRegionPresentation.venueRailVenues(in: regionalSnapshot).filter { $0.id != lead }.prefix(6))
         if !venues.isEmpty {
             NativeHorizontalSection(title: "Near you now", subtitle: nativeContentFreshnessLabel) {
                 ForEach(venues) { venue in
-                    NativeMiniCard(eyebrow: venue.distance, title: venue.name, subtitle: venue.address, iconText: categoryEmoji(venue.discoverType), accent: NativeTheme.cyan,
+                    let placeID = NativeOpenStatusLine.placeID(id: venue.id, googlePlaceID: venue.googlePlaceID)
+                    let facts = cardFacts.facts(for: placeID)
+                    let rating = (venue.rating ?? facts?.rating).map { "★ " + String(format: "%.1f", $0) }
+                    NativeMiniCard(eyebrow: venue.distance, title: venue.name,
+                                   subtitle: [rating, venue.address.isEmpty ? nil : venue.address].compactMap { $0 }.joined(separator: " · "),
+                                   iconText: categoryEmoji(venue.discoverType), accent: NativeTheme.cyan,
                                    action: { openOnMap(venue) },
-                                   statusPlaceID: NativeOpenStatusLine.placeID(id: venue.id, googlePlaceID: venue.googlePlaceID))
+                                   statusPlaceID: placeID,
+                                   photoURL: venue.imageUrl ?? facts?.photoURL)
                         .accessibilityIdentifier("native-home-near-you-\(venue.id)")
                 }
             }
             .accessibilityIdentifier("native-home-near-you-now")
+            .task(id: venues.map(\.id)) {
+                await cardFacts.load(venues.map { NativeOpenStatusLine.placeID(id: $0.id, googlePlaceID: $0.googlePlaceID) })
+            }
         }
     }
 
@@ -9071,6 +9114,7 @@ private struct NativeHomeDashboardView: View {
     }
 
     /// Weather, music and Explore show only when they apply, at most two at once.
+    /// Home shows the weather alert from these; music joins Tonight and Explore lives in Fresh air.
     private var timedCards: [NativeHomeTimedCards.Kind] {
         NativeHomeTimedCards.visible(
             now: headerNow,
@@ -9085,18 +9129,6 @@ private struct NativeHomeDashboardView: View {
     private func hideToday(_ kind: NativeHomeTimedCards.Kind) {
         nativeImpactLight()
         hiddenTimedCards = NativeHomeTimedCards.hiding(kind, in: hiddenTimedCards, now: headerNow)
-    }
-
-    @ViewBuilder private func timedCard(_ kind: NativeHomeTimedCards.Kind) -> some View {
-        switch kind {
-        case .weather:
-            weatherSmartCard.countsHomeTaps(.weather)
-        case .music:
-            NativeHomeMusicSection(listings: musicListings, window: musicWindow, open: { homePartyInvitation = $0 }, onHide: { hideToday(.music) })
-                .countsHomeTaps(.music)
-        case .explore:
-            exploreAroundYouSection.countsHomeTaps(.explore)
-        }
     }
 
     private var nativeContentFreshnessLabel: String {
@@ -9145,36 +9177,6 @@ private struct NativeHomeDashboardView: View {
                         .accessibilityIdentifier("native-home-action-\(spec.id)")
                 }
             }
-        }
-    }
-
-    @ViewBuilder private var recommendationsSection: some View {
-        // Services is a vendor rail, so pick through the controlled-card
-        // filter rather than straight off the snapshot.
-        let picks = Array(NativeLocationAwareUIContent.discoverCards(in: regionalSnapshot, matching: "service").prefix(6))
-        if !picks.isEmpty {
-            VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .top) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Local services").font(.system(size: 20, weight: .black)).foregroundColor(NativeTheme.textPrimary)
-                    Text("Food, passes, and trusted local help.")
-                        .font(.system(size: 12, weight: .bold)).foregroundColor(NativeTheme.textSecondary).lineLimit(2)
-                }
-                Spacer(minLength: 8)
-                Text("\(picks.count) picks")
-                    .font(.system(size: 11, weight: .black)).foregroundColor(NativeTheme.textPrimary)
-                    .padding(.horizontal, 9).padding(.vertical, 6).background(NativeTheme.cyan.opacity(0.16)).clipShape(Capsule())
-            }
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 12) {
-                    ForEach(picks) { card in
-                        NativeHomeServiceRecommendationCard(card: card) { card.id == Self.valetRideServiceID ? handleRideHandoff() : perform(.discoverFilter("service")) }
-                        .frame(width: 280)
-                    }
-                }
-            }
-            }
-            .accessibilityIdentifier("native-home-recommendations")
         }
     }
 
@@ -13087,10 +13089,6 @@ private struct NativeDiscoverView: View {
                             }
                         },
                         addToPlan: { beginPlanSelection(card, requestCoffee: false) },
-                        route: card.nearbyParty == nil && card.offering == nil ? {
-                            let venue = venueForDetail(card)
-                            if venue.hasKnownCoordinates { openDirectRoute(venue) } else { routeVenue = venue }
-                        } : nil,
                         userID: catalogUserID)
     }
 
@@ -13984,7 +13982,6 @@ private struct NativeDiscoverFeatureCard: View {
     let openDetails: () -> Void
     let primaryAction: () -> Void
     let addToPlan: () -> Void
-    var route: (() -> Void)? = nil
     var userID: String? = nil
     @ObservedObject private var cardFacts = NativePlaceCardFactsStore.shared
     @State private var isSaved = false
@@ -14149,20 +14146,6 @@ private struct NativeDiscoverFeatureCard: View {
             .buttonStyle(.plain)
             .accessibilityIdentifier("native-discover-add-to-plan-\(card.id)")
         }
-        if let route, card.nearbyParty == nil {
-            Button(action: route) {
-                Label("Route", systemImage: "arrow.triangle.turn.up.right.diamond.fill")
-                    .font(.headline).foregroundColor(.white)
-                    .padding(.horizontal, 14).padding(.vertical, 10)
-                    .frame(minHeight: Self.minimumTapHeight)
-                    .background(Color.white.opacity(0.10))
-                    .clipShape(RoundedRectangle(cornerRadius: 12))
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityHint("Directions to \(card.title)")
-            .accessibilityIdentifier("native-discover-route-\(card.id)")
-        }
     }
 
     private func actionLabel(_ title: String, foreground: Color = .black) -> some View {
@@ -14197,17 +14180,22 @@ private struct NativeDiscoverFeatureCard: View {
 
     /// The place's own photo, else Google's, else its category emoji, so no card is blank.
     private var photo: some View {
-        ZStack {
-            Color.white.opacity(0.07)
-            Text(NativeDiscoverFeatureCard.emoji(for: card.type)).font(.system(size: 96)).opacity(0.55)
-            if let photoURL {
-                AsyncImage(url: photoURL, transaction: Transaction(animation: nil)) { phase in
-                    if let image = phase.image { image.resizable().scaledToFill() } else { Color.clear }
+        Color.white.opacity(0.07)
+            .frame(maxWidth: .infinity)
+            .frame(height: Self.heroHeight)
+            .overlay(Text(NativeDiscoverFeatureCard.emoji(for: card.type)).font(.system(size: 96)).opacity(0.55))
+            .overlay {
+                if let photoURL {
+                    GeometryReader { proxy in
+                        AsyncImage(url: photoURL, transaction: Transaction(animation: nil)) { phase in
+                            if let image = phase.image {
+                                image.resizable().scaledToFill()
+                                    .frame(width: proxy.size.width, height: proxy.size.height).clipped()
+                            } else { Color.clear }
+                        }
+                    }
                 }
             }
-        }
-            .frame(height: Self.heroHeight)
-            .frame(maxWidth: .infinity)
             .clipped()
             .allowsHitTesting(false)
             .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
@@ -23248,10 +23236,28 @@ private struct NativeMiniCard: View {
     let eyebrow: String; let title: String; let subtitle: String; let iconText: String; let accent: Color; let action: () -> Void
     /// When set, the place's open or closed line replaces the subtitle's second line.
     var statusPlaceID: String? = nil
+    /// A small photo of the place in place of its emoji.
+    var photoURL: URL? = nil
     var body: some View {
         Button(action: action) {
             VStack(alignment: .leading, spacing: 10) {
-                HStack { Text(iconText).font(.system(size: 21)); Spacer(); Text(eyebrow).font(.system(size: 10, weight: .black)).foregroundColor(accent).lineLimit(1) }
+                HStack {
+                    if let photoURL {
+                        Color.white.opacity(0.06)
+                            .frame(width: 40, height: 40)
+                            .overlay(Text(iconText).font(.system(size: 18)))
+                            .overlay(AsyncImage(url: photoURL, transaction: Transaction(animation: nil)) { phase in
+                                if let image = phase.image { image.resizable().scaledToFill() } else { Color.clear }
+                            })
+                            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
+                    } else {
+                        Text(iconText).font(.system(size: 21))
+                    }
+                    Spacer()
+                    Text(eyebrow).font(.system(size: 10, weight: .black)).foregroundColor(accent).lineLimit(1)
+                }
                 Spacer(minLength: 0)
                 Text(title).font(.system(size: 13, weight: .black)).foregroundColor(NativeTheme.textPrimary).lineLimit(2)
                 Text(subtitle).font(.system(size: 11, weight: .bold)).foregroundColor(NativeTheme.textSecondary).lineLimit(statusPlaceID == nil ? 2 : 1)
@@ -23512,37 +23518,6 @@ private struct NativeRaisedPill<Label: View>: View {
 }
 
 /// A real pick without a sharp photo of its own, kept as one line under the photo card.
-private struct NativeHomeCompactPickRow: View {
-    let eyebrow: String; let title: String; let reason: String; let emoji: String; let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 12) {
-                Text(emoji).font(.system(size: 20)).frame(width: 44, height: 44)
-                    .background(NativeTheme.purple.opacity(0.14))
-                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                    .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(eyebrow.uppercased()).font(.system(size: 10, weight: .black)).tracking(0.8).foregroundColor(NativeTheme.purple)
-                    Text(title).font(.system(size: 15, weight: .black)).foregroundColor(NativeTheme.textPrimary).lineLimit(1)
-                    Text(reason).font(.system(size: 12, weight: .bold)).foregroundColor(NativeTheme.textTertiary).lineLimit(1)
-                }
-                Spacer(minLength: 8)
-                Text("Details").font(.system(size: 12, weight: .black)).foregroundColor(NativeTheme.textPrimary)
-                    .padding(.horizontal, 12).frame(minHeight: 32)
-                    .background(NativeTheme.selectedControlSurface)
-                    .clipShape(Capsule())
-            }
-            .padding(12)
-            .nativePanel()
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("\(eyebrow): \(title). \(reason)")
-        .accessibilityHint("Opens details")
-    }
-}
-
-/// Photo cards give a little under the finger. Reduce Motion keeps the darkening only.
 private struct NativeHomePhotoPressStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         NativeHomePhotoPress(label: configuration.label, pressed: configuration.isPressed)

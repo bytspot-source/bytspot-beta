@@ -7676,6 +7676,7 @@ private struct NativeHomeDashboardView: View {
     var openPlan: (NativePlanHandoff) -> Void = { _ in }
     var openHost: (NativeHostCategory) -> Void = { _ in }
     @ObservedObject private var feedbackStore = NativeFeedbackStore.shared
+    @ObservedObject private var openStatusStore = NativeOpenStatusStore.shared
     @State private var searchText = ""
     @State private var homeFindResults: [NativeFindResult] = []
     @State private var homeFindTask: Task<Void, Never>?
@@ -7843,10 +7844,18 @@ private struct NativeHomeDashboardView: View {
 
     /// The real pick, by the same branches as `tonightPickCard`.
     private var homePick: HomePick? {
-        if regionalSnapshot.trustworthyNearbyPartyCards.isEmpty, usesServerRecommendations, let lead = launchRecommendationPicks.first { return .server(lead.venue) }
+        if regionalSnapshot.trustworthyNearbyPartyCards.isEmpty, usesServerRecommendations, let lead = rotatedServerPick { return .server(lead) }
         if hasTrustedLocalRecommendations, let card = personalizedAIPick { return .local(card, venueForAIPick(card)) }
         if let plan = typicalHomePlan { return .typical(plan, NativeAtlantaCorridor.heroVenue(for: plan)) }
         return nil
+    }
+
+    /// The server's picks take turns by part of the day; a closed one sits out.
+    private var rotatedServerPick: NativeVenueSummary? {
+        let venues = (serverRecommendations?.forYou ?? []).prefix(NativeLeadRotation.homePool).map(recommendedVenue)
+        return NativeLeadRotation.homeChoice(Array(venues), moment: homeMoment, type: \.discoverType) { venue in
+            openStatusStore.status(for: NativeOpenStatusLine.placeID(id: venue.id, googlePlaceID: venue.googlePlaceID))?.isOpen == false
+        }
     }
 
     /// A real pick leads Home only with a sharp photo of its own. Otherwise
@@ -8002,6 +8011,10 @@ private struct NativeHomeDashboardView: View {
         .task(id: recommendationRequestKey) { await refreshRecommendations() }
         .task(id: musicRequestKey) { await refreshMusic() }
         .task(id: homePick?.venue.imageUrl) { await loadHomePickPhoto() }
+        .task(id: serverRecommendations?.forYou.prefix(NativeLeadRotation.homePool).map(\.id) ?? []) {
+            let picks = (serverRecommendations?.forYou ?? []).prefix(NativeLeadRotation.homePool).map(recommendedVenue)
+            await openStatusStore.load(picks.map { NativeOpenStatusLine.placeID(id: $0.id, googlePlaceID: $0.googlePlaceID) })
+        }
         .onChange(of: locationStore.lastLocation?.timestamp) { _ in Task { await refreshLiveWeather() } }
         .onReceive(Timer.publish(every: 30, on: .main, in: .common).autoconnect()) { if isTabActive { headerNow = $0 } }
         .sheet(isPresented: $showGuestSavePrompt) { NativeGuestSavePromptSheet(title: guestHomePromptTitle, subtitle: guestHomePromptSubtitle, ctaTitle: guestHomePromptCTA, onSignIn: continueHomeGuestPromptSignIn) }
@@ -12582,6 +12595,7 @@ private struct NativeDiscoverView: View {
     /// Narrows Eat & Drink to coffee places or restaurants when Home's Coffee or Food opened it.
     @State private var typeFocus: NativeDiscoverTypeFocus?
     @State private var discoverCardIndex = 0
+    @State private var leadTurn = NativeLeadRotation.turn(NativeHomeMoment(now: Date()))
     @State private var nearbyBookings: [String: NativeDiscoverNearbyBooking] = [:]
     @State private var checkedNearbyBookingPlaceIDs: Set<String> = []
     @Environment(\.accessibilityReduceMotion) private var reduceDiscoverMotion
@@ -12686,6 +12700,8 @@ private struct NativeDiscoverView: View {
         .onAppear { locationStore.startIfAuthorized(); applyFilterHandoffIfRequested(); applyShellFilterHandoffIfRequested() }
         .onChange(of: isTabActive) { active in
             guard active else { return }
+            let turn = NativeLeadRotation.turn(NativeHomeMoment(now: Date()))
+            if turn != leadTurn { leadTurn = turn; deckCache.cards = nil; discoverCardIndex = 0 }
             locationStore.startIfAuthorized(); applyFilterHandoffIfRequested(); applyShellFilterHandoffIfRequested()
             Task { await refreshDiscoverFeedOnOpen() }
         }
@@ -13070,7 +13086,12 @@ private struct NativeDiscoverView: View {
                             case .external, .unavailable: break // No external feed data, booking, or ordering target today.
                             }
                         },
-                        addToPlan: { beginPlanSelection(card, requestCoffee: false) })
+                        addToPlan: { beginPlanSelection(card, requestCoffee: false) },
+                        route: card.nearbyParty == nil && card.offering == nil ? {
+                            let venue = venueForDetail(card)
+                            if venue.hasKnownCoordinates { openDirectRoute(venue) } else { routeVenue = venue }
+                        } : nil,
+                        userID: catalogUserID)
     }
 
     private func openDiscoverDetails(_ card: DiscoverCardSpec) {
@@ -13162,11 +13183,12 @@ private struct NativeDiscoverView: View {
     /// Behind another tab the last deck is reused: nothing on screen needs a new order.
     private var rankedCards: [DiscoverCardSpec] {
         if !isTabActive, let kept = deckCache.cards { return kept }
-        let cards = NativeDiscoverBrowsePolicy.ordered(browseCards(matching: selectedFilter).filter { typeFocus?.matches(type: $0.type) ?? true }, ranking: discoverRanking) { card in
+        let ordered = NativeDiscoverBrowsePolicy.ordered(browseCards(matching: selectedFilter).filter { typeFocus?.matches(type: $0.type) ?? true }, ranking: discoverRanking) { card in
             NativeDiscoverBrowsePolicy.LocalOrderKey(
                 isParty: card.isParty, supported: card.presentation.primaryActionTitle != nil,
                 relevance: searchScore(for: card), id: card.browseID)
         }
+        let cards = NativeLeadRotation.rotated(ordered, turn: leadTurn) { $0.isParty }
         deckCache.cards = cards
         return cards
     }
@@ -13962,8 +13984,44 @@ private struct NativeDiscoverFeatureCard: View {
     let openDetails: () -> Void
     let primaryAction: () -> Void
     let addToPlan: () -> Void
+    var route: (() -> Void)? = nil
+    var userID: String? = nil
+    @ObservedObject private var cardFacts = NativePlaceCardFactsStore.shared
+    @State private var isSaved = false
     static let heroHeight: CGFloat = 264
     static let minimumTapHeight: CGFloat = 44
+
+    private var placeID: String? { NativeOpenStatusLine.placeID(id: venue.id, googlePlaceID: venue.googlePlaceID) }
+    private var facts: NativePlaceCardFacts? { cardFacts.facts(for: placeID) }
+    private var photoURL: URL? { card.imageUrl ?? facts?.photoURL }
+    private var canSave: Bool { card.nearbyParty == nil && card.offering == nil }
+
+    /// "★ 4.6 · $$ · 0.8 mi", each part only when known.
+    private var factsLine: String? {
+        var parts: [String] = []
+        if let rating = venue.rating ?? facts?.rating { parts.append("★ " + String(format: "%.1f", rating)) }
+        if let price = venue.richDetails?.price ?? facts?.price { parts.append(price) }
+        if let distance = NativeM5DetailPolicy.distance(to: venue, location: locationStore.lastLocation,
+            authorized: locationStore.authorizationState == .allowed) { parts.append(distance) }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
+    /// The street or neighbourhood; the full address stays on details.
+    private var shortSubtitle: String? {
+        NativeDiscoverBrowsePolicy.referenceSubtitle(card.subtitle)?
+            .split(separator: ",").first.map { $0.trimmingCharacters(in: .whitespaces) }
+    }
+
+    /// Only a party or a bookable offering has something to say under the facts.
+    private var offeringLine: String? {
+        guard card.offering != nil || card.nearbyParty != nil else { return nil }
+        return NativeDiscoverBrowsePolicy.availabilityLine(offering: card.offering, nearbyParty: card.nearbyParty)
+    }
+
+    /// A plain listed place has no status to show; the open line speaks for it.
+    private var showsStatusPill: Bool {
+        isPartner || card.isParty || card.nearbyParty != nil || card.presentation.capability != .details
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -13977,20 +14035,27 @@ private struct NativeDiscoverFeatureCard: View {
                             Text(card.nearbyParty?.requiresApproval == true ? card.categoryLabel : NativeDiscoverBrowsePolicy.categoryLabel(NativeDiscoverBookablePresentation.referenceRail(type: card.type, sourceCategory: card.categoryLabel) ?? card.type))
                                 .font(.caption.weight(.semibold)).foregroundColor(.white.opacity(0.72))
                             Spacer(minLength: 0)
-                            status
+                            if showsStatusPill { status }
                         }
                         Text(card.title).font(.title.weight(.bold)).foregroundColor(.white)
                             .fixedSize(horizontal: false, vertical: true)
-                        if let subtitle = NativeDiscoverBrowsePolicy.referenceSubtitle(card.subtitle) {
-                            Text(subtitle).font(.subheadline).foregroundColor(.white.opacity(0.80))
+                        if let shortSubtitle {
+                            Text(shortSubtitle).font(.subheadline).foregroundColor(.white.opacity(0.80)).lineLimit(1)
                         }
-                        if let distance = NativeM5DetailPolicy.distance(to: venue, location: locationStore.lastLocation,
-                            authorized: locationStore.authorizationState == .allowed) {
-                            Label(distance, systemImage: "location").font(.footnote).foregroundColor(.white.opacity(0.72))
+                        if placeID != nil || factsLine != nil {
+                            HStack(spacing: 6) {
+                                if let placeID { NativeOpenStatusLine(placeID: placeID, size: 13) }
+                                if let factsLine {
+                                    Text(placeID == nil ? factsLine : "· " + factsLine)
+                                        .font(.footnote.weight(.semibold)).foregroundColor(.white.opacity(0.80)).lineLimit(1)
+                                }
+                            }
+                            .accessibilityElement(children: .combine)
+                            .accessibilityIdentifier("native-discover-card-facts")
                         }
-                        NativeBestTimeSummaryLine(summary: venue.bestTimeToGo?.summary)
-                        Text(isPartner ? NativeDiscoverBrowsePolicy.partnerLine : NativeDiscoverBrowsePolicy.availabilityLine(offering: card.offering, nearbyParty: card.nearbyParty))
-                            .font(.footnote).foregroundColor(.white.opacity(0.72))
+                        if let offeringLine {
+                            Text(offeringLine).font(.footnote).foregroundColor(.white.opacity(0.72))
+                        }
                     }
                     .padding(20)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -13999,7 +14064,7 @@ private struct NativeDiscoverFeatureCard: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Details for \(card.title)")
-            .accessibilityHint(isPartner ? NativeDiscoverBrowsePolicy.partnerLine : NativeDiscoverBrowsePolicy.availabilityLine(offering: card.offering, nearbyParty: card.nearbyParty))
+            .accessibilityHint(offeringLine ?? (isPartner ? NativeDiscoverBrowsePolicy.partnerLine : "Opens details"))
             .accessibilityIdentifier("native-discover-details-\(card.id)")
 
             if let transaction {
@@ -14009,12 +14074,6 @@ private struct NativeDiscoverFeatureCard: View {
                 }
                 .foregroundColor(.white).padding(.horizontal, 16).padding(.bottom, 12)
                 .accessibilityIdentifier("native-m5-transaction")
-            }
-            if card.offering == nil, NativeM5DetailPolicy.canValidateVisit(venue) {
-                NativeVenueCheckInChip(venue: venue, openAuth: openAuth)
-                    .padding(.horizontal, 16).padding(.bottom, 12)
-                NativeVenueCrowdReportRow(venue: venue, openAuth: openAuth)
-                    .padding(.horizontal, 16).padding(.bottom, 12)
             }
             Group {
                 if dynamicTypeSize.isAccessibilitySize {
@@ -14033,7 +14092,41 @@ private struct NativeDiscoverFeatureCard: View {
         .clipShape(RoundedRectangle(cornerRadius: 30, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 30, style: .continuous).stroke(Color.white.opacity(0.14), lineWidth: 1))
         .shadow(color: Color.black.opacity(0.24), radius: 20, x: 0, y: 12)
+        .overlay(alignment: .topTrailing) { if canSave { saveButton.padding(16) } }
         .accessibilityIdentifier("native-discover-feature-card-\(card.id)")
+        .onAppear { isSaved = NativeVenueSavedState.contains(venueID: venue.id, userID: userID) }
+        .onChange(of: userID) { id in isSaved = NativeVenueSavedState.contains(venueID: venue.id, userID: id) }
+        .task(id: placeID) { await cardFacts.load([placeID]) }
+    }
+
+    private var saveButton: some View {
+        Button(action: toggleSave) {
+            Image(systemName: isSaved ? "heart.fill" : "heart")
+                .font(.system(size: 17, weight: .bold))
+                .foregroundColor(isSaved ? Color(hex: 0xFF5A7A) : .white)
+                .frame(width: 40, height: 40)
+                .background(Color.black.opacity(0.45))
+                .clipShape(Circle())
+                .frame(width: Self.minimumTapHeight, height: Self.minimumTapHeight)
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(isSaved ? "Saved" : "Save")
+        .accessibilityHint(isSaved ? "Removes \(card.title) from your saved places." : "Saves \(card.title) to Profile, Saved.")
+        .accessibilityIdentifier("native-discover-save-\(card.id)")
+    }
+
+    private func toggleSave() {
+        nativeImpactLight()
+        guard let userID else { openAuth(); return }
+        isSaved = NativeVenueSavedState.toggle(venue, userID: userID)
+        guard NativeSavedPlace(venue).isBytspotVenue else { return }
+        let saved = isSaved, id = venue.id
+        let api = NativeSavedPlacesAPI(client: BytspotAPIClient(tokenProvider: {
+            let store = NativeSessionRenewer.shared.sessionStore
+            return (store?.canAttachBearerToken ?? false) ? store?.token : nil
+        }))
+        Task { try? await api.setSaved(saved, venueID: id) }
     }
 
     @ViewBuilder private var cardActionButtons: some View {
@@ -14055,6 +14148,20 @@ private struct NativeDiscoverFeatureCard: View {
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("native-discover-add-to-plan-\(card.id)")
+        }
+        if let route, card.nearbyParty == nil {
+            Button(action: route) {
+                Label("Route", systemImage: "arrow.triangle.turn.up.right.diamond.fill")
+                    .font(.headline).foregroundColor(.white)
+                    .padding(.horizontal, 14).padding(.vertical, 10)
+                    .frame(minHeight: Self.minimumTapHeight)
+                    .background(Color.white.opacity(0.10))
+                    .clipShape(RoundedRectangle(cornerRadius: 12))
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint("Directions to \(card.title)")
+            .accessibilityIdentifier("native-discover-route-\(card.id)")
         }
     }
 
@@ -14088,27 +14195,29 @@ private struct NativeDiscoverFeatureCard: View {
         .background(Color.white.opacity(0.08)).clipShape(Capsule())
     }
 
-    @ViewBuilder private var photo: some View {
-        // No invented image or empty billboard for catalog rows without media.
-        if let url = card.imageUrl {
-            GeometryReader { proxy in
-                AsyncImage(url: url, transaction: Transaction(animation: nil)) { phase in
-                    if let image = phase.image {
-                        image.resizable().scaledToFill()
-                            .frame(width: proxy.size.width, height: proxy.size.height).clipped()
-                    } else {
-                        ZStack {
-                            Color.white.opacity(0.06)
-                            Image(systemName: "photo").font(.title2).foregroundColor(.white.opacity(0.60))
-                        }
-                    }
+    /// The place's own photo, else Google's, else its category emoji, so no card is blank.
+    private var photo: some View {
+        ZStack {
+            Color.white.opacity(0.07)
+            Text(NativeDiscoverFeatureCard.emoji(for: card.type)).font(.system(size: 96)).opacity(0.55)
+            if let photoURL {
+                AsyncImage(url: photoURL, transaction: Transaction(animation: nil)) { phase in
+                    if let image = phase.image { image.resizable().scaledToFill() } else { Color.clear }
                 }
             }
+        }
             .frame(height: Self.heroHeight)
+            .frame(maxWidth: .infinity)
+            .clipped()
+            .allowsHitTesting(false)
             .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
             .padding(6)
             .accessibilityHidden(true)
-        }
+    }
+
+    static func emoji(for type: String) -> String {
+        ["dining": "🍽️", "nightlife": "🎶", "coffee": "☕", "shopping": "🛍️", "fitness": "💪", "entertainment": "🎭",
+         "parking": "🅿️", "mobility": "🚘", "boutique_apartment": "🏡", "outdoors": "🌳", "culture": "🏛️", "party": "🎉"][type] ?? "📍"
     }
 
 }
@@ -14460,6 +14569,10 @@ private struct NativeVenueDetailView: View {
             Text(NativeDiscoverBrowsePolicy.categoryLabel(NativeDiscoverBookablePresentation.referenceRail(type: venue.discoverType, sourceCategory: venue.sourceCategory ?? venue.category) ?? venue.discoverType))
                 .font(.subheadline.weight(.semibold)).foregroundColor(.white.opacity(0.80))
             Text(NativeM5DetailPolicy.address(for: venue)).font(.body).foregroundColor(.white.opacity(0.80))
+            if let rating = venue.rating ?? NativePlaceCardFactsStore.shared.facts(for: NativeOpenStatusLine.placeID(id: venue.id, googlePlaceID: venue.googlePlaceID))?.rating {
+                Label(String(format: "%.1f", rating), systemImage: "star.fill").font(.footnote)
+                    .accessibilityLabel("Rated \(String(format: "%.1f", rating)) out of 5")
+            }
             if let distance = NativeM5DetailPolicy.distance(to: venue, location: locationStore.lastLocation,
                 authorized: locationStore.authorizationState == .allowed) {
                 Label(distance, systemImage: "location").font(.footnote)
@@ -25415,6 +25528,54 @@ enum NativeHomePlanMoment: String, CaseIterable {
 /// host-food-drink 1568213816046-0ee1c42bd559, host-social 1424847651672-bf20a4b0982b,
 /// host-culture 1554907984-15263bfd63bd, host-cars 1492144534655-ae79c964c9d7,
 /// host-outdoor 1469443168033-4623821959af, host-community 1488459716781-31db52582fe9.
+/// Turns that change with the part of the day, five a day, so a lead card
+/// holds still while someone reads it and is different next visit.
+enum NativeLeadRotation {
+    static let discoverWindow = 6
+    static let homePool = 8
+
+    /// The night belongs to the day it started, so nothing changes at midnight.
+    static func turn(_ moment: NativeHomeMoment) -> Int {
+        let anchor = moment.calendar.startOfDay(for: moment.now.addingTimeInterval(-5 * 3600))
+        let epoch = moment.calendar.date(from: DateComponents(year: 2026, month: 1, day: 1)) ?? .distantPast
+        let day = max(moment.calendar.dateComponents([.day], from: epoch, to: anchor).day ?? 0, 0)
+        let part = NativeHomePlanMoment.allCases.firstIndex(of: .current(moment)) ?? 0
+        return day * NativeHomePlanMoment.allCases.count + part
+    }
+
+    /// The first `window` cards after any fixed ones (time-bound parties) take turns leading.
+    static func rotated<T>(_ items: [T], turn: Int, window: Int = discoverWindow, fixed: (T) -> Bool = { _ in false }) -> [T] {
+        let start = items.firstIndex { !fixed($0) } ?? items.count
+        let end = min(start + window, items.count)
+        guard end - start > 1 else { return items }
+        let shift = turn % (end - start)
+        var result = items
+        result.replaceSubrange(start..<end, with: Array(items[start..<end].dropFirst(shift)) + items[start..<start + shift])
+        return result
+    }
+
+    /// Places that suit the part of the day go first; closed places drop out.
+    static func homeChoice<T>(_ items: [T], moment: NativeHomeMoment, type: (T) -> String, isClosed: (T) -> Bool) -> T? {
+        let open = items.prefix(homePool).filter { !isClosed($0) }
+        let pool = open.isEmpty ? Array(items.prefix(1)) : open
+        let part = NativeHomePlanMoment.current(moment)
+        let fitting = pool.filter { suits(type($0), part) }
+        let chosen = fitting.isEmpty ? pool : fitting
+        guard !chosen.isEmpty else { return nil }
+        return chosen[turn(moment) % chosen.count]
+    }
+
+    static func suits(_ type: String, _ part: NativeHomePlanMoment) -> Bool {
+        switch part {
+        case .morningCoffee: return ["coffee", "dining", "fitness", "shopping"].contains(type)
+        case .lunch: return ["dining", "coffee", "shopping"].contains(type)
+        case .coffeeBreak: return ["coffee", "shopping", "entertainment", "dining"].contains(type)
+        case .dinner: return ["dining", "nightlife", "entertainment"].contains(type)
+        case .night: return ["nightlife", "entertainment", "dining"].contains(type)
+        }
+    }
+}
+
 enum NativeHomeFeature: Equatable {
     case plan(NativeHomePlanMoment)
     case host(NativeHostCategory)

@@ -7029,6 +7029,38 @@ final class NativeAuthLaunchInputTests: XCTestCase {
         )
     }
 
+    func testLeadCardsTakeTurnsByPartOfDayAndHoldStillWithinOne() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "America/New_York")!
+        func moment(_ day: Int, _ hour: Int, _ minute: Int = 0) -> NativeHomeMoment {
+            NativeHomeMoment(now: calendar.date(from: DateComponents(year: 2026, month: 11, day: day, hour: hour, minute: minute))!, calendar: calendar)
+        }
+        let turn = NativeLeadRotation.turn
+        XCTAssertEqual(turn(moment(28, 18)), turn(moment(28, 21, 59)), "one part of the day, one turn")
+        XCTAssertNotEqual(turn(moment(28, 12)), turn(moment(28, 18)))
+        XCTAssertEqual(turn(moment(28, 23)), turn(moment(29, 2)), "the night does not change at midnight")
+        XCTAssertNotEqual(turn(moment(28, 18)), turn(moment(29, 18)), "the same time tomorrow is a new turn")
+
+        let deck = ["party", "a", "b", "c", "d", "e", "f", "g"]
+        let rotated = NativeLeadRotation.rotated(deck, turn: 2, window: 6) { $0 == "party" }
+        XCTAssertEqual(rotated, ["party", "c", "d", "e", "f", "a", "b", "g"])
+        XCTAssertEqual(Set(rotated), Set(deck))
+        XCTAssertEqual(NativeLeadRotation.rotated(["only"], turn: 3), ["only"])
+
+        struct Pick { let id: String; let type: String; let closed: Bool }
+        let picks = [Pick(id: "colony", type: "dining", closed: false), Pick(id: "bar", type: "nightlife", closed: false),
+                     Pick(id: "cafe", type: "coffee", closed: false), Pick(id: "shut", type: "dining", closed: true)]
+        var leads = Set<String>()
+        for day in 20...27 {
+            let chosen = NativeLeadRotation.homeChoice(picks, moment: moment(day, 18), type: \.type, isClosed: \.closed)
+            XCTAssertNotEqual(chosen?.id, "shut", "a closed place sits out")
+            XCTAssertNotEqual(chosen?.id, "cafe", "coffee does not lead dinner")
+            leads.insert(chosen?.id ?? "")
+        }
+        XCTAssertEqual(leads, ["colony", "bar"], "the evening picks take turns instead of one place every day")
+        XCTAssertNotEqual(NativeLeadRotation.homeChoice(picks, moment: moment(28, 8), type: \.type, isClosed: \.closed)?.id, "bar", "no bar leads the morning")
+    }
+
     func testHomeFeaturedServiceAndPaceFollowTheClock() {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(identifier: "America/New_York")!

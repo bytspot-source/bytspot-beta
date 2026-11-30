@@ -4629,6 +4629,71 @@ final class NativeOpenStatusStore: ObservableObject {
     }
 }
 
+struct NativePlaceCardFacts: Equatable {
+    var photoURL: URL?
+    var price: String?
+    var rating: Double?
+    static let none = NativePlaceCardFacts()
+
+    static func decode(_ payload: Any) -> [String: NativePlaceCardFacts] {
+        let rows = (payload as? [String: Any])?["places"] as? [Any] ?? []
+        var result: [String: NativePlaceCardFacts] = [:]
+        for case let row as [String: Any] in rows {
+            guard let id = row["placeId"] as? String, !id.isEmpty else { continue }
+            let price = (row["price"] as? String).flatMap { $0.allSatisfy { $0 == "$" } && !$0.isEmpty ? $0 : nil }
+            let rating = (row["rating"] as? Double).flatMap { (0...5).contains($0) ? $0 : nil }
+            result[id] = NativePlaceCardFacts(photoURL: (row["photoUrl"] as? String).flatMap(URL.init(string:)), price: price, rating: rating)
+        }
+        return result
+    }
+}
+
+/// Google's photo, price and rating for a listed place's browse card. Asked once
+/// per place a session; a failed batch is retried after a minute.
+@MainActor
+final class NativePlaceCardFactsStore: ObservableObject {
+    static let shared = NativePlaceCardFactsStore()
+    static let path = "/trpc/places.cardFacts"
+    static let retryAfter: TimeInterval = 60
+    static let batchSize = 25
+
+    @Published private(set) var facts: [String: NativePlaceCardFacts] = [:]
+    private var failedAt: [String: Date] = [:]
+    private var inFlight: Set<String> = []
+
+    var fetch: @MainActor ([String]) async throws -> [String: NativePlaceCardFacts] = { ids in
+        let store = NativeSessionRenewer.shared.sessionStore
+        let token = (store?.canAttachBearerToken ?? false) ? store?.token : nil
+        let payload = try await BytspotAPIClient(tokenProvider: { token }).trpcQueryPayload(path: NativePlaceCardFactsStore.path, input: ["placeIds": ids])
+        return NativePlaceCardFacts.decode(payload)
+    }
+
+    func facts(for placeID: String?) -> NativePlaceCardFacts? {
+        guard let placeID else { return nil }
+        return facts[placeID]
+    }
+
+    func load(_ placeIDs: [String?], now: Date = Date()) async {
+        var seen = Set<String>()
+        let wanted = placeIDs.compactMap { $0 }.filter { id in
+            guard NativeVenueDetailsDTO.exactGooglePlaceID(id) == id, seen.insert(id).inserted,
+                  !inFlight.contains(id), facts[id] == nil else { return false }
+            return failedAt[id].map { now.timeIntervalSince($0) >= Self.retryAfter } ?? true
+        }
+        guard !wanted.isEmpty else { return }
+        inFlight.formUnion(wanted)
+        defer { inFlight.subtract(wanted) }
+        for start in stride(from: 0, to: wanted.count, by: Self.batchSize) {
+            let batch = Array(wanted[start..<min(start + Self.batchSize, wanted.count)])
+            guard let answered = try? await fetch(batch) else {
+                batch.forEach { failedAt[$0] = now }
+                continue
+            }
+            for id in batch { facts[id] = answered[id] ?? .none }
+        }
+    }
+}
+
 /// The outside booking sites a listed place may link to, and each one's exact hosts.
 /// Same table as the API's services/bookingProviders.ts; keep the two in step.
 enum NativeBookingProviders {

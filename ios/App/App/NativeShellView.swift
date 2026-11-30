@@ -14195,11 +14195,17 @@ private struct NativeDiscoverFeatureCard: View {
         .background(Color.white.opacity(0.08)).clipShape(Capsule())
     }
 
-    /// The place's own photo, else Google's, else its category colour and emoji, so no card is blank.
+    /// The place's own photo, else Google's, else its category emoji, so no card is blank.
     private var photo: some View {
-        NativeRemoteImage(url: photoURL,
-                          fallbackColors: [NativeTheme.purple.opacity(0.55), NativeTheme.cyan.opacity(0.22), Color.black.opacity(0.75)],
-                          fallbackEmoji: NativeDiscoverFeatureCard.emoji(for: card.type), emojiSize: 110, emojiOpacity: 0.30)
+        ZStack {
+            Color.white.opacity(0.07)
+            Text(NativeDiscoverFeatureCard.emoji(for: card.type)).font(.system(size: 96)).opacity(0.55)
+            if let photoURL {
+                AsyncImage(url: photoURL, transaction: Transaction(animation: nil)) { phase in
+                    if let image = phase.image { image.resizable().scaledToFill() } else { Color.clear }
+                }
+            }
+        }
             .frame(height: Self.heroHeight)
             .frame(maxWidth: .infinity)
             .clipped()
@@ -25530,8 +25536,9 @@ enum NativeLeadRotation {
 
     /// The night belongs to the day it started, so nothing changes at midnight.
     static func turn(_ moment: NativeHomeMoment) -> Int {
-        let anchor = moment.now.addingTimeInterval(-5 * 3600)
-        let day = moment.calendar.ordinality(of: .day, in: .era, for: anchor) ?? 0
+        let anchor = moment.calendar.startOfDay(for: moment.now.addingTimeInterval(-5 * 3600))
+        let epoch = moment.calendar.date(from: DateComponents(year: 2026, month: 1, day: 1)) ?? .distantPast
+        let day = max(moment.calendar.dateComponents([.day], from: epoch, to: anchor).day ?? 0, 0)
         let part = NativeHomePlanMoment.allCases.firstIndex(of: .current(moment)) ?? 0
         return day * NativeHomePlanMoment.allCases.count + part
     }

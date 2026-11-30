@@ -13087,10 +13087,6 @@ private struct NativeDiscoverView: View {
                             }
                         },
                         addToPlan: { beginPlanSelection(card, requestCoffee: false) },
-                        route: card.nearbyParty == nil && card.offering == nil ? {
-                            let venue = venueForDetail(card)
-                            if venue.hasKnownCoordinates { openDirectRoute(venue) } else { routeVenue = venue }
-                        } : nil,
                         userID: catalogUserID)
     }
 
@@ -13984,7 +13980,6 @@ private struct NativeDiscoverFeatureCard: View {
     let openDetails: () -> Void
     let primaryAction: () -> Void
     let addToPlan: () -> Void
-    var route: (() -> Void)? = nil
     var userID: String? = nil
     @ObservedObject private var cardFacts = NativePlaceCardFactsStore.shared
     @State private var isSaved = false
@@ -14149,20 +14144,6 @@ private struct NativeDiscoverFeatureCard: View {
             .buttonStyle(.plain)
             .accessibilityIdentifier("native-discover-add-to-plan-\(card.id)")
         }
-        if let route, card.nearbyParty == nil {
-            Button(action: route) {
-                Label("Route", systemImage: "arrow.triangle.turn.up.right.diamond.fill")
-                    .font(.headline).foregroundColor(.white)
-                    .padding(.horizontal, 14).padding(.vertical, 10)
-                    .frame(minHeight: Self.minimumTapHeight)
-                    .background(Color.white.opacity(0.10))
-                    .clipShape(RoundedRectangle(cornerRadius: 12))
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityHint("Directions to \(card.title)")
-            .accessibilityIdentifier("native-discover-route-\(card.id)")
-        }
     }
 
     private func actionLabel(_ title: String, foreground: Color = .black) -> some View {
@@ -14197,17 +14178,22 @@ private struct NativeDiscoverFeatureCard: View {
 
     /// The place's own photo, else Google's, else its category emoji, so no card is blank.
     private var photo: some View {
-        ZStack {
-            Color.white.opacity(0.07)
-            Text(NativeDiscoverFeatureCard.emoji(for: card.type)).font(.system(size: 96)).opacity(0.55)
-            if let photoURL {
-                AsyncImage(url: photoURL, transaction: Transaction(animation: nil)) { phase in
-                    if let image = phase.image { image.resizable().scaledToFill() } else { Color.clear }
+        Color.white.opacity(0.07)
+            .frame(maxWidth: .infinity)
+            .frame(height: Self.heroHeight)
+            .overlay(Text(NativeDiscoverFeatureCard.emoji(for: card.type)).font(.system(size: 96)).opacity(0.55))
+            .overlay {
+                if let photoURL {
+                    GeometryReader { proxy in
+                        AsyncImage(url: photoURL, transaction: Transaction(animation: nil)) { phase in
+                            if let image = phase.image {
+                                image.resizable().scaledToFill()
+                                    .frame(width: proxy.size.width, height: proxy.size.height).clipped()
+                            } else { Color.clear }
+                        }
+                    }
                 }
             }
-        }
-            .frame(height: Self.heroHeight)
-            .frame(maxWidth: .infinity)
             .clipped()
             .allowsHitTesting(false)
             .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))

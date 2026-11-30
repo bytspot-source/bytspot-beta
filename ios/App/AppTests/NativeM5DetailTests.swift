@@ -2297,9 +2297,15 @@ final class NativeM5DetailTests: XCTestCase {
             XCTAssertFalse(home.contains(removed), "\(removed) was removed from Home")
         }
         let body = try region(in: home, from: "    var body: some View {", to: ".accessibilityIdentifier(\"native-home-dashboard\")")
-        let order = ["tonightPickCard", "quickActionsSection", "nearYouNowSection", "timedCard(kind)", "tonightEventsSection", "recommendationsSection"]
+        let order = ["weatherSmartCard", "tonightPickCard", "quickActionsSection", "nearYouNowSection", "paceSection", "tonightSection", "yourPeopleSection"]
         let positions = try order.map { try XCTUnwrap(body.range(of: $0), $0).lowerBound }
-        XCTAssertEqual(positions, positions.sorted(), "Today's Pick, then Start here, then Near you now, timed cards, tonight, services")
+        XCTAssertEqual(positions, positions.sorted(), "weather alert, top card, Start here, Near you now, Pick your pace, Tonight, Your people")
+        for removed in ["compactPickRow", "recommendationsSection", "exploreAroundYouSection", "tonightEventsSection", "Local services"] {
+            XCTAssertFalse(home.contains(removed), "\(removed) left Home in 1.1.25")
+        }
+        let tonight = try region(in: home, from: "    @ViewBuilder private var tonightSection: some View {", to: "    private func tonightEventCard(")
+        XCTAssertTrue(tonight.contains("Button { openEvent(event) }"), "an event opens itself, not a Discover pill")
+        XCTAssertTrue(home.contains("filter { $0.id != lead }"), "the lead place is not repeated in Near you now")
         XCTAssertTrue(home.contains("title: \"Stay\"") && home.contains("title: \"Ride\""))
     }
 

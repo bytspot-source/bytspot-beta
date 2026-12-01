@@ -2,7 +2,7 @@ require "shellwords"
 require "spaceship"
 
 APP_IDENTIFIER = "com.bytspot.app"
-DEFAULT_IOS_RELEASE_NOTES = "A fresh Home: a photo card for the moment opens a Plan or a Host idea in one tap, and its picks now change through the day. Discover cards lead with a photo and show whether a place is open, its rating and price, with Save and Route right on the card. Search opens with the keyboard ready, goes straight to the place you name, and takes voice: tap the microphone and speak. Request a booking, change or cancel it, and get a refund on paid tickets up to 24 hours before the start. Plans keep the destination's time zone, and a new widget and Live Activity follow your plan."
+DEFAULT_IOS_RELEASE_NOTES = "Home shows one Tonight row, and Your people now carries your next plan and Find friends. Near you now shows a photo and a rating. Discover cards lead with a photo and show whether a place is open, its rating and price, with one Route button that takes you straight there. Search opens with the keyboard ready, goes straight to the place you name, and takes voice: tap the microphone and speak. Request a booking, change or cancel it, and get a refund on paid tickets up to 24 hours before the start."
 
 def required_env!(name)
   value = ENV[name].to_s.strip

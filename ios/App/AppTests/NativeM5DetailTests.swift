@@ -1817,7 +1817,8 @@ final class NativeM5DetailTests: XCTestCase {
         XCTAssertTrue(card.contains("NativeOpenStatusLine(placeID: placeID"))
         XCTAssertTrue(card.contains("native-discover-save-"))
         XCTAssertFalse(card.contains("native-discover-route-"), "the primary action already routes; one Route per card")
-        XCTAssertTrue(card.contains("card.imageUrl ?? facts?.photoURL"))
+        XCTAssertTrue(card.contains("NativeExamplePhoto.choice(for: venue, imageURL: card.imageUrl, googleURL: facts?.photoURL)"))
+        XCTAssertTrue(card.contains("NativeExamplePhotoTag()"), "an example photo says so")
         XCTAssertTrue(card.contains(".background(NativeVendorSurface())"))
         XCTAssertFalse(discover.contains("DEMO"))
     }

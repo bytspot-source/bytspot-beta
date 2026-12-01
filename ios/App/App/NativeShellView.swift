@@ -7701,7 +7701,7 @@ private struct NativeHomeDashboardView: View {
     @State private var showFreshAirSheet = false
     @State private var freshAirChoice: NativeVenueSummary?
     @State private var homePickPhoto: UIImage?
-    @State private var homePickPhotoURL: URL?
+    @State private var homePickPhotoChoice: NativeExamplePhoto.Choice?
     @State private var topCardVisitNow = Date()
     @Environment(\.accessibilityReduceMotion) private var topCardReduceMotion
     @Environment(\.accessibilityVoiceOverEnabled) private var topCardVoiceOver
@@ -7861,11 +7861,15 @@ private struct NativeHomeDashboardView: View {
         }
     }
 
-    /// A real pick leads Home only with a sharp photo of its own. Otherwise
-    /// the stock photo card leads and the pick follows as one line.
+    /// The pick's own photo, else an example for its kind, else Google's.
+    private var homePickChoice: NativeExamplePhoto.Choice? {
+        homePick.flatMap { NativeExamplePhoto.choice(for: $0.venue) }
+    }
+
+    /// A real pick leads Home only with a sharp photo. Otherwise the stock photo card leads.
     private var homePickLeads: Bool {
-        guard let url = homePick?.venue.imageUrl else { return false }
-        return homePickPhoto != nil && homePickPhotoURL == url
+        guard let choice = homePickChoice else { return false }
+        return homePickPhoto != nil && homePickPhotoChoice == choice
     }
 
     /// Reduce Motion and VoiceOver keep the card a visit chose rather than changing it on screen.
@@ -7896,16 +7900,19 @@ private struct NativeHomeDashboardView: View {
     }
 
     private func loadHomePickPhoto() async {
-        guard let url = homePick?.venue.imageUrl else {
+        guard let choice = homePickChoice else {
             homePickPhoto = nil
-            homePickPhotoURL = nil
+            homePickPhotoChoice = nil
             return
         }
-        if url == homePickPhotoURL, homePickPhoto != nil { return }
-        let image = await NativeHomePickPhoto.load(url)
+        if choice == homePickPhotoChoice, homePickPhoto != nil { return }
+        let image: UIImage?
+        if let asset = choice.assetName { image = UIImage(named: asset) }
+        else if let url = choice.url { image = await NativeHomePickPhoto.load(url) }
+        else { image = nil }
         guard !Task.isCancelled else { return }
         homePickPhoto = image
-        homePickPhotoURL = image == nil ? nil : url
+        homePickPhotoChoice = image == nil ? nil : choice
     }
 
     private var thingsToSee: [NativeRecommendedPlace] {
@@ -7988,7 +7995,7 @@ private struct NativeHomeDashboardView: View {
         .task { await refreshPresence() }
         .task(id: recommendationRequestKey) { await refreshRecommendations() }
         .task(id: musicRequestKey) { await refreshMusic() }
-        .task(id: homePick?.venue.imageUrl) { await loadHomePickPhoto() }
+        .task(id: homePickChoice.map { "\($0)" }) { await loadHomePickPhoto() }
         .task(id: serverRecommendations?.forYou.prefix(NativeLeadRotation.homePool).map(\.id) ?? []) {
             let picks = (serverRecommendations?.forYou ?? []).prefix(NativeLeadRotation.homePool).map(recommendedVenue)
             await openStatusStore.load(picks.map { NativeOpenStatusLine.placeID(id: $0.id, googlePlaceID: $0.googlePlaceID) })
@@ -8678,7 +8685,8 @@ private struct NativeHomeDashboardView: View {
                     secondaryCTATitle: Self.aiPickSecondaryCTA,
                     primaryAction: { routeToServerPick(lead.venue) },
                     secondaryAction: { aiPickDetailVenue = lead.venue },
-                    photo: homePickPhoto
+                    photo: homePickPhoto,
+                    photoIsExample: homePickPhotoChoice?.isExample == true
                 )
                 ForEach(Array(launchRecommendationPicks.dropFirst().prefix(2))) { pick in
                     Button {
@@ -8731,7 +8739,8 @@ private struct NativeHomeDashboardView: View {
                 secondaryCTATitle: Self.aiPickSecondaryCTA,
                 primaryAction: { triggerPrimaryAIPick(card: card, venue: venue) },
                 secondaryAction: { openAIPickDetails(card: card, venue: venue) },
-                photo: homePickPhoto
+                photo: homePickPhoto,
+                photoIsExample: homePickPhotoChoice?.isExample == true
             )
             .accessibilityIdentifier("native-home-ai-pick")
         } else if let plan = typicalHomePlan {
@@ -8750,7 +8759,8 @@ private struct NativeHomeDashboardView: View {
                 secondaryCTATitle: Self.aiPickSecondaryCTA,
                 primaryAction: { triggerTypicalPlan(plan, venue: venue) },
                 secondaryAction: { aiPickDetailVenue = venue },
-                photo: homePickPhoto
+                photo: homePickPhoto,
+                photoIsExample: homePickPhotoChoice?.isExample == true
             )
             .accessibilityIdentifier("native-home-typical-plan")
         }
@@ -9091,12 +9101,14 @@ private struct NativeHomeDashboardView: View {
                     let placeID = NativeOpenStatusLine.placeID(id: venue.id, googlePlaceID: venue.googlePlaceID)
                     let facts = cardFacts.facts(for: placeID)
                     let rating = (venue.rating ?? facts?.rating).map { "★ " + String(format: "%.1f", $0) }
+                    let photo = NativeExamplePhoto.choice(for: venue, googleURL: facts?.photoURL)
                     NativeMiniCard(eyebrow: venue.distance, title: venue.name,
                                    subtitle: [rating, venue.address.isEmpty ? nil : venue.address].compactMap { $0 }.joined(separator: " · "),
                                    iconText: categoryEmoji(venue.discoverType), accent: NativeTheme.cyan,
                                    action: { openOnMap(venue) },
                                    statusPlaceID: placeID,
-                                   photoURL: venue.imageUrl ?? facts?.photoURL)
+                                   photoURL: photo?.url,
+                                   photoAsset: photo?.assetName)
                         .accessibilityIdentifier("native-home-near-you-\(venue.id)")
                 }
             }
@@ -9828,6 +9840,7 @@ private struct NativeHomeHeroCard: View {
     let primaryAction: () -> Void
     let secondaryAction: () -> Void
     var photo: UIImage? = nil
+    var photoIsExample = false
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
@@ -9838,6 +9851,7 @@ private struct NativeHomeHeroCard: View {
                     // A filled photo is drawn past its frame; clipping alone does not stop it taking
                     // taps, so the overflow would swallow the Search bar above the card.
                     .overlay(Image(uiImage: photo).resizable().scaledToFill().allowsHitTesting(false).accessibilityHidden(true))
+                    .overlay(alignment: .bottomLeading) { if photoIsExample { NativeExamplePhotoTag() } }
                     .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
                     .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
             }
@@ -13990,7 +14004,9 @@ private struct NativeDiscoverFeatureCard: View {
 
     private var placeID: String? { NativeOpenStatusLine.placeID(id: venue.id, googlePlaceID: venue.googlePlaceID) }
     private var facts: NativePlaceCardFacts? { cardFacts.facts(for: placeID) }
-    private var photoURL: URL? { card.imageUrl ?? facts?.photoURL }
+    private var photoChoice: NativeExamplePhoto.Choice? {
+        NativeExamplePhoto.choice(for: venue, imageURL: card.imageUrl, googleURL: facts?.photoURL)
+    }
     private var canSave: Bool { card.nearbyParty == nil && card.offering == nil }
 
     /// "★ 4.6 · $$ · 0.8 mi", each part only when known.
@@ -14178,14 +14194,16 @@ private struct NativeDiscoverFeatureCard: View {
         .background(Color.white.opacity(0.08)).clipShape(Capsule())
     }
 
-    /// The place's own photo, else Google's, else its category emoji, so no card is blank.
+    /// The place's own photo, else an example for its kind, else Google's, else its category emoji.
     private var photo: some View {
         Color.white.opacity(0.07)
             .frame(maxWidth: .infinity)
             .frame(height: Self.heroHeight)
             .overlay(Text(NativeDiscoverFeatureCard.emoji(for: card.type)).font(.system(size: 96)).opacity(0.55))
             .overlay {
-                if let photoURL {
+                if let asset = photoChoice?.assetName {
+                    Color.clear.overlay(Image(asset).resizable().scaledToFill())
+                } else if let photoURL = photoChoice?.url {
                     GeometryReader { proxy in
                         AsyncImage(url: photoURL, transaction: Transaction(animation: nil)) { phase in
                             if let image = phase.image {
@@ -14197,6 +14215,7 @@ private struct NativeDiscoverFeatureCard: View {
                 }
             }
             .clipped()
+            .overlay(alignment: .bottomLeading) { if photoChoice?.isExample == true { NativeExamplePhotoTag() } }
             .allowsHitTesting(false)
             .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
             .padding(6)
@@ -23238,17 +23257,25 @@ private struct NativeMiniCard: View {
     var statusPlaceID: String? = nil
     /// A small photo of the place in place of its emoji.
     var photoURL: URL? = nil
+    /// A bundled example photo, used when the place has none of its own.
+    var photoAsset: String? = nil
     var body: some View {
         Button(action: action) {
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
-                    if let photoURL {
+                    if photoURL != nil || photoAsset != nil {
                         Color.white.opacity(0.06)
                             .frame(width: 40, height: 40)
                             .overlay(Text(iconText).font(.system(size: 18)))
-                            .overlay(AsyncImage(url: photoURL, transaction: Transaction(animation: nil)) { phase in
-                                if let image = phase.image { image.resizable().scaledToFill() } else { Color.clear }
-                            })
+                            .overlay {
+                                if let photoAsset {
+                                    Image(photoAsset).resizable().scaledToFill()
+                                } else if let photoURL {
+                                    AsyncImage(url: photoURL, transaction: Transaction(animation: nil)) { phase in
+                                        if let image = phase.image { image.resizable().scaledToFill() } else { Color.clear }
+                                    }
+                                }
+                            }
                             .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                             .allowsHitTesting(false)
                             .accessibilityHidden(true)
@@ -25385,6 +25412,77 @@ enum NativeHomeTimedCards {
 
 /// A small ✕ that hides a Home card until tomorrow.
 /// A real pick's own photo, used at the top of Home only when it is sharp at full width.
+/// Example photos for kinds of place whose Google photo is often wrong.
+/// The place's own Bytspot photo always wins; for these kinds an example
+/// photo comes before Google's, and the card says it is an example.
+/// Photos are under the Unsplash licence (unsplash.com/license), by
+/// images.unsplash.com id: caribbean-fish 1575950674322-3a1977724f2e,
+/// caribbean-plate 1746587021271-8de34530e438, african-jollof 1665332195309-9d75071138f0,
+/// african-egusi 1763048443535-1243379234e2, african-table 1665400808116-f0e6339b7e9a,
+/// seafood-fish 1665401015549-712c0dc5ef85, juice-splash 1583577612013-4fecf7bf8f13,
+/// juice-grapefruit 1777393622887-f3137f6984a5, juice-carafes 1603569283847-aa295f0d016a.
+enum NativeExamplePhoto {
+    enum Choice: Equatable {
+        case own(URL)
+        case example(String)
+        case google(URL)
+
+        var isExample: Bool { if case .example = self { return true } else { return false } }
+        var url: URL? {
+            switch self {
+            case .own(let url), .google(let url): return url
+            case .example: return nil
+            }
+        }
+        var assetName: String? { if case .example(let name) = self { return name } else { return nil } }
+    }
+
+    static let label = "Example photo"
+
+    /// First match wins, so a Caribbean fish shop is Caribbean, not seafood.
+    static let kinds: [(words: [String], photos: [String])] = [
+        (["juice", "smoothie"], ["ExamplePhotos/juice-splash", "ExamplePhotos/juice-grapefruit", "ExamplePhotos/juice-carafes"]),
+        (["caribbean", "jamaica", "trinidad", "haiti", "west indian", "jerk"], ["ExamplePhotos/caribbean-fish", "ExamplePhotos/caribbean-plate"]),
+        (["african", "nigeria", "ghana", "ethiopia", "eritrea", "senegal", "jollof", "suya", "somali", "liberia", "cameroon"],
+         ["ExamplePhotos/african-jollof", "ExamplePhotos/african-egusi", "ExamplePhotos/african-table"]),
+        (["seafood", "fish", "oyster", "crab", "shrimp", "lobster"], ["ExamplePhotos/seafood-fish"]),
+    ]
+
+    /// The example for a place's name and categories, the same one every time for the same place.
+    static func asset(id: String, name: String, categories: [String?]) -> String? {
+        let text = ([name] + categories.compactMap { $0 }).joined(separator: " ")
+            .lowercased().replacingOccurrences(of: "_", with: " ")
+        guard let kind = kinds.first(where: { $0.words.contains { text.contains($0) } }) else { return nil }
+        let seed = id.unicodeScalars.reduce(0) { ($0 &* 31 &+ Int($1.value)) & 0x7fffffff }
+        return kind.photos[seed % kind.photos.count]
+    }
+
+    /// Google's photos reach the app through the API's place photo proxy.
+    static func isGoogle(_ url: URL) -> Bool {
+        url.path.hasSuffix("/places/photo") || (url.host ?? "").hasSuffix("googleusercontent.com") || url.host == "maps.googleapis.com"
+    }
+
+    static func choice(for venue: NativeVenueSummary, imageURL: URL? = nil, googleURL: URL? = nil) -> Choice? {
+        let shown = imageURL ?? venue.imageUrl
+        if let url = shown, !isGoogle(url) { return .own(url) }
+        if let asset = asset(id: venue.id, name: venue.name, categories: [venue.category, venue.sourceCategory]) { return .example(asset) }
+        if let url = shown ?? googleURL { return .google(url) }
+        return nil
+    }
+}
+
+/// The small corner label on a card showing an example photo.
+struct NativeExamplePhotoTag: View {
+    var body: some View {
+        Text(NativeExamplePhoto.label)
+            .font(.system(size: 10.5, weight: .bold)).foregroundColor(.white)
+            .padding(.horizontal, 8).padding(.vertical, 4)
+            .background(Color.black.opacity(0.55)).clipShape(Capsule())
+            .padding(10)
+            .accessibilityIdentifier("native-example-photo-tag")
+    }
+}
+
 enum NativeHomePickPhoto {
     static let minimumPixelWidth: CGFloat = 800
 

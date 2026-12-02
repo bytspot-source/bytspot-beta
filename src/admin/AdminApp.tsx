@@ -729,6 +729,79 @@ function ControlledVenues() {
   );
 }
 
+/** Corrects a listed place's name or address, or removes one added by mistake. */
+function PlaceDetailsForm({ place, onDone, onCancel }: { place: ListedPlace; onDone: () => void; onCancel: () => void }) {
+  const [name, setName] = useState(place.name);
+  const [address, setAddress] = useState(place.address);
+  const [confirm, setConfirm] = useState('');
+  const [removing, setRemoving] = useState(false);
+  const [blockers, setBlockers] = useState<string[] | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const changed = name.trim() !== place.name || address.trim() !== place.address;
+  const ready = changed && name.trim().length >= 2 && address.trim().length >= 5;
+  const named = confirm.trim().toLowerCase() === place.name.trim().toLowerCase();
+
+  const save = async () => {
+    if (!ready) return;
+    setBusy(true); setError(null);
+    try {
+      await trpc.admin.places.updateDetails.mutate({ venueId: place.venueId, name: name.trim(), address: address.trim() });
+      onDone();
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const remove = async () => {
+    if (!named) return;
+    setBusy(true); setError(null);
+    try {
+      const result = await trpc.admin.places.remove.mutate({ venueId: place.venueId, confirmName: confirm.trim() });
+      if (result.deleted) onDone();
+      else setBlockers(result.blockers);
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="admin-form">
+      <p className="admin-strong">Name and address</p>
+      <input className={input} placeholder="Name guests see" value={name} onChange={(e) => setName(e.target.value)} />
+      <input className={input} placeholder="Street, or area and ZIP for a stay" value={address} onChange={(e) => setAddress(e.target.value)} />
+      <p className="admin-small">A new address is looked up on Google and moves the map pin. For a stay with a private address, an area and ZIP is enough.</p>
+      <div className="admin-inline">
+        <Button onClick={save} disabled={busy || !ready}>{busy && !removing ? 'Saving…' : 'Save'}</Button>
+        <Button kind="quiet" onClick={onCancel}>Cancel</Button>
+        {!removing && <Button kind="quiet" onClick={() => setRemoving(true)}>Remove place…</Button>}
+      </div>
+      {removing && (
+        <div className="admin-stack" style={{ gap: 8 }}>
+          <p className="admin-warn">Removes {place.name} for good. Only a place no guest has used can be removed; anything else is hidden instead.</p>
+          <input className={input} placeholder="Type the place name to confirm" value={confirm} onChange={(e) => setConfirm(e.target.value)} />
+          {blockers && blockers.length > 0 && (
+            <div>
+              <p className="admin-warn">It can't be removed, because guests have used it:</p>
+              <ul className="admin-small">{blockers.map((b) => <li key={b}>{b}</li>)}</ul>
+              <p className="admin-muted">Use Hide instead. Its numbers are kept.</p>
+            </div>
+          )}
+          <div className="admin-inline">
+            <Button onClick={remove} disabled={busy || !named}>{busy && removing ? 'Removing…' : 'Remove for good'}</Button>
+            <Button kind="quiet" onClick={() => { setRemoving(false); setConfirm(''); setBlockers(null); }}>Keep it</Button>
+          </div>
+        </div>
+      )}
+      {error && <p className="admin-warn">{error}</p>}
+    </div>
+  );
+}
+
 /** For a business Google has no listing for, such as one that only sells online. */
 function ManualPlaceForm({ onSaved, onCancel }: { onSaved: () => void; onCancel: () => void }) {
   const [name, setName] = useState('');
@@ -809,6 +882,7 @@ function PlacesTab() {
   const [places, setPlaces] = useState<ListedPlace[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [pitch, setPitch] = useState<{ venueId: string; url: string; message: string; copied: boolean } | null>(null);
+  const [details, setDetails] = useState<string | null>(null);
   const [filters, setFilters] = useState<PlaceFilters>(NO_PLACE_FILTERS);
   const [listQuery, setListQuery] = useState('');
   const searched = useDebounced(listQuery.trim());
@@ -998,11 +1072,15 @@ function PlacesTab() {
                     )}
                   </div>
                   <div className="admin-inline">
-                    {p.placeId && <Button kind="quiet" onClick={() => edit(p)}>Edit</Button>}
+                    {p.placeId && <Button kind="quiet" onClick={() => edit(p)}>Edit booking</Button>}
+                    <Button kind="quiet" onClick={() => setDetails(details === p.venueId ? null : p.venueId)}>Name &amp; address</Button>
                     <Button kind="quiet" onClick={() => setHidden(p, !p.hidden)}>{p.hidden ? 'Show' : 'Hide'}</Button>
                     <Button kind="quiet" onClick={() => makePitch(p)}>Pitch link</Button>
                   </div>
                 </div>
+                {details === p.venueId && (
+                  <PlaceDetailsForm place={p} onCancel={() => setDetails(null)} onDone={() => { setDetails(null); void load(); }} />
+                )}
                 {pitch?.venueId === p.venueId && (
                   <div className="admin-stack" style={{ gap: 8 }}>
                     <p className="admin-muted">{pitch.copied ? 'Message copied. Paste it into an email or DM to the business.' : 'Copy this message and send it to the business:'}</p>

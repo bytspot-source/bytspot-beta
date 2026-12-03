@@ -9858,7 +9858,10 @@ final class NativeMapReportsTests: XCTestCase {
 
     func testServerReportsBecomeMapReports() throws {
         let origin = CLLocationCoordinate2D(latitude: 33.7810, longitude: -84.3880)
-        let live = try XCTUnwrap(NativeCommunityReport.live(report(lat: 33.7955, mine: true), from: origin))
+        // Fixed clock: the report is created 4 minutes before `now`. Reading
+        // minutes from the live clock drifts to 3 on a slow test Mac.
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let live = try XCTUnwrap(NativeCommunityReport.live(report(lat: 33.7955, mine: true, created: now.addingTimeInterval(-4 * 60)), from: origin, now: now))
         XCTAssertEqual(live.category, .police)
         XCTAssertEqual(live.title, "Police reported")
         XCTAssertEqual(live.distance, "1.0 mi")

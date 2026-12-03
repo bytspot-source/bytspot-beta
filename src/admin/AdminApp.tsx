@@ -811,10 +811,13 @@ function ManualPlaceForm({ onSaved, onCancel }: { onSaved: () => void; onCancel:
   const [online, setOnline] = useState(true);
   const [note, setNote] = useState('');
   const [verified, setVerified] = useState(false);
+  const [provider, setProvider] = useState<Provider | 'none'>('none');
+  const [bookingUrl, setBookingUrl] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const websiteOk = /^https:\/\/[^\s/]+\.[^\s]+$/i.test(website.trim());
-  const ready = name.trim().length >= 2 && address.trim().length >= 5 && websiteOk && note.trim().length >= 10 && verified;
+  const bookingProblem = provider === 'none' ? null : linkProblem(provider, bookingUrl);
+  const ready = name.trim().length >= 2 && address.trim().length >= 5 && websiteOk && note.trim().length >= 10 && verified && !bookingProblem;
 
   const save = async () => {
     if (!ready) return;
@@ -822,6 +825,7 @@ function ManualPlaceForm({ onSaved, onCancel }: { onSaved: () => void; onCancel:
     try {
       await trpc.admin.places.saveManual.mutate({
         name: name.trim(), address: address.trim(), website: website.trim(), category, online, note: note.trim(), verified: true,
+        ...(provider === 'none' ? {} : { provider, url: bookingUrl.trim() }),
       });
       onSaved();
     } catch (err) {
@@ -834,7 +838,7 @@ function ManualPlaceForm({ onSaved, onCancel }: { onSaved: () => void; onCancel:
   return (
     <div className="admin-form">
       <p className="admin-strong">Add without Google</p>
-      <p className="admin-muted">For a real business Google has no listing for. Check it yourself first, and say how.</p>
+      <p className="admin-muted">For a real business Google has no listing for, or a stay like an Airbnb that hides its address. Check it yourself first, and say how.</p>
       <input className={input} placeholder="Business name" value={name} onChange={(e) => setName(e.target.value)} />
       <input className={input} placeholder="Registered or street address" value={address} onChange={(e) => setAddress(e.target.value)} />
       <input className={input} placeholder="https://their-website.com" value={website} onChange={(e) => setWebsite(e.target.value)} />
@@ -858,6 +862,21 @@ function ManualPlaceForm({ onSaved, onCancel }: { onSaved: () => void; onCancel:
           ? 'Guests see the name, website and offers, never the address. No map pin, directions or check-in. The address only places it in the right city.'
           : 'Guests see the address, a map pin, directions and check-in, like any listed place.'}
       </p>
+      <label className="admin-muted">
+        Booking site{' '}
+        <select className="admin-select" value={provider} onChange={(e) => { setProvider(e.target.value as Provider | 'none'); setBookingUrl(''); }}>
+          <option value="none">No booking link</option>
+          {BOOKING_PROVIDER_IDS.map((id) => <option key={id} value={id}>{BOOKING_PROVIDERS[id].label}</option>)}
+        </select>
+      </label>
+      {provider !== 'none' && (
+        <>
+          <input className={input} placeholder={BOOKING_PROVIDERS[provider].example} value={bookingUrl} onChange={(e) => setBookingUrl(e.target.value)} />
+          {bookingUrl && bookingProblem && <p className="admin-warn">{bookingProblem}</p>}
+          {!bookingProblem && <a href={bookingUrl.trim()} target="_blank" rel="noopener noreferrer" className="admin-link">Open the link to check it ↗</a>}
+          <p className="admin-small">Guests see Book ↗ and go to {BOOKING_PROVIDERS[provider].label} to book.</p>
+        </>
+      )}
       <textarea className={input} rows={3} maxLength={1000} placeholder="What you checked, e.g. Georgia SOS registration active, website live, owner confirmed by phone"
         value={note} onChange={(e) => setNote(e.target.value)} />
       <label className="admin-check">

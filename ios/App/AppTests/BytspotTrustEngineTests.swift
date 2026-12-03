@@ -7029,6 +7029,29 @@ final class NativeAuthLaunchInputTests: XCTestCase {
         )
     }
 
+    func testExamplePhotosReplaceGoogleForTheirKindButNeverAnOwnPhoto() throws {
+        func place(_ id: String, _ name: String, _ category: String, image: String?) -> NativeVenueSummary {
+            NativeVenueSummary(id: id, name: name, category: category, address: "", distance: "", rating: nil, latitude: 33.7, longitude: -84.4,
+                               crowd: nil, parking: NativeParkingSummary(totalAvailable: 0, priceLabel: "", isKnown: false),
+                               verifiedPatchId: nil, imageUrl: image.flatMap(URL.init(string:)))
+        }
+        let google = "https://api.bytspot.app/places/photo?name=places%2Fx%2Fphotos%2Fy&w=800&exp=1&sig=s"
+        let sunrise = place("gp:sunrise", "Sunrise Caribbean Fish, Meat & Grocery", "grocery_store", image: google)
+        let choice = try XCTUnwrap(NativeExamplePhoto.choice(for: sunrise))
+        XCTAssertTrue(choice.isExample, "a Caribbean shop's Google photo gives way to a Caribbean example")
+        XCTAssertTrue(choice.assetName?.hasPrefix("ExamplePhotos/caribbean-") == true, "Caribbean before seafood")
+        XCTAssertEqual(NativeExamplePhoto.choice(for: sunrise), choice, "the same place keeps the same example")
+
+        let own = place("c1", "Island Kitchen Jerk", "dining", image: "https://cdn.bytspot.app/v/1.jpg")
+        XCTAssertEqual(NativeExamplePhoto.choice(for: own), .own(URL(string: "https://cdn.bytspot.app/v/1.jpg")!))
+        XCTAssertTrue(NativeExamplePhoto.choice(for: place("gp:j", "Pressed", "juice_shop", image: nil))?.assetName?.hasPrefix("ExamplePhotos/juice-") == true)
+        XCTAssertEqual(NativeExamplePhoto.choice(for: place("gp:n", "Jollof House", "restaurant", image: nil))?.isExample, true)
+        XCTAssertEqual(NativeExamplePhoto.choice(for: place("gp:p", "Corner Pizza", "pizza_restaurant", image: google)), .google(URL(string: google)!),
+                       "other kinds keep Google's photo")
+        XCTAssertNil(NativeExamplePhoto.choice(for: place("gp:q", "Corner Pizza", "pizza_restaurant", image: nil)))
+        for kind in NativeExamplePhoto.kinds { for asset in kind.photos { XCTAssertNotNil(UIImage(named: asset), asset) } }
+    }
+
     func testLeadCardsTakeTurnsByPartOfDayAndHoldStillWithinOne() {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(identifier: "America/New_York")!

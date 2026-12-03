@@ -3,12 +3,18 @@ name: iOS → TestFlight
 on:
   push:
     branches: [main]
+    # src/ holds both the iPhone app and the Admin website. Admin changes
+    # (src/admin/**) never change the app, so they must not start a build.
+    # paths-ignore wins over paths, so an Admin-only push is skipped while a
+    # push that also touches the app still builds.
     paths:
       - 'src/**'
       - 'ios/**'
       - 'capacitor.config.ts'
       - 'package.json'
       - '.github/workflows/ios-testflight.yml'
+    paths-ignore:
+      - 'src/admin/**'
   workflow_dispatch:
     inputs:
       preflight_only:

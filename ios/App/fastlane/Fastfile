@@ -2,7 +2,7 @@ require "shellwords"
 require "spaceship"
 
 APP_IDENTIFIER = "com.bytspot.app"
-DEFAULT_IOS_RELEASE_NOTES = "Caribbean, African, seafood and juice spots without a photo of their own now show a fitting example photo, labelled as one, so a place never shows the wrong picture. A place's own photos always come first."
+DEFAULT_IOS_RELEASE_NOTES = "Hosted parties now show their own cover photo on Discover, the same one you see when you open them. Creating an account is now better protected against fake and automated sign-ups."
 
 def required_env!(name)
   value = ENV[name].to_s.strip

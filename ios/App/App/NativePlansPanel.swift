@@ -517,6 +517,40 @@ struct NativePlanAPI: NativeDiscoverPlanAdding {
         let payload = try await client.trpcQueryPayload(path: "/trpc/plans.itinerary", input: ["planId": planID])
         return try JSONDecoder().decode(NativePlanItinerary.self, from: JSONSerialization.data(withJSONObject: payload))
     }
+
+    func stopDetails(_ planID: String) async throws -> NativePlanStopDetails {
+        let payload = try await client.trpcQueryPayload(path: "/trpc/plans.stopDetails", input: ["planId": planID])
+        return try JSONDecoder().decode(NativePlanStopDetails.self, from: JSONSerialization.data(withJSONObject: payload))
+    }
+}
+
+/// What a group sees about each place on a Plan: photo, rating, price,
+/// whether it is open at the stop's time, and how to book it outside Bytspot.
+struct NativePlanStopDetails: Decodable, Equatable {
+    struct OpenAtStop: Decodable, Equatable {
+        let at: String
+        /// Nil when Google lists no hours for the place.
+        let open: Bool?
+    }
+    struct Booking: Decodable, Equatable {
+        let kind: String
+        let label: String
+        let url: String
+        var provider: String? = nil
+    }
+    struct Stop: Decodable, Equatable {
+        let itemId: String
+        let placeId: String
+        let photoUrl: String?
+        let rating: Double?
+        let price: String?
+        let openAtStop: OpenAtStop?
+        let booking: Booking?
+    }
+    let stops: [Stop]
+    var timeZone: String? = nil
+
+    var byItem: [String: Stop] { Dictionary(stops.map { ($0.itemId, $0) }, uniquingKeysWith: { first, _ in first }) }
 }
 
 /// The wire shape of a Plan write, kept in its own namespace so a test can pin
@@ -810,6 +844,56 @@ enum NativePlanDisplay {
         return NativeVenueDetailsDTO.tableBooking(["provider": booking.provider, "url": booking.url])
     }
 
+    /// A way to book a stop outside Bytspot, re-checked before it becomes a
+    /// button: a provider link only on that provider's own host, a website only
+    /// over https, a phone only as digits.
+    struct StopBookingAction: Equatable {
+        let url: URL
+        let title: String
+        /// A booking provider page, which the creator can then mark booked.
+        let isProvider: Bool
+    }
+
+    static func stopBooking(_ item: NativePlan.Item, details: NativePlanStopDetails.Stop?) -> StopBookingAction? {
+        guard item.status != "cancelled" else { return nil }
+        if let booking = details?.booking {
+            switch booking.kind {
+            case "provider":
+                if let provider = booking.provider, let checked = NativeVenueDetailsDTO.tableBooking(["provider": provider, "url": booking.url]) {
+                    return StopBookingAction(url: checked.url, title: "Book on \(checked.label)", isProvider: true)
+                }
+            case "website":
+                if let url = NativeVenueDetailsDTO.safeHTTPSURL(booking.url) {
+                    return StopBookingAction(url: url, title: "Visit website", isProvider: false)
+                }
+            case "phone":
+                let digits = booking.url.replacingOccurrences(of: "tel:", with: "")
+                if digits.range(of: "^\\+?[0-9]{7,15}$", options: .regularExpression) != nil, let url = URL(string: "tel:\(digits)") {
+                    return StopBookingAction(url: url, title: "Call", isProvider: false)
+                }
+            default: break
+            }
+        }
+        if let listed = tableBooking(item) { return StopBookingAction(url: listed.url, title: "Book on \(listed.label)", isProvider: true) }
+        return nil
+    }
+
+    /// "★ 4.6 · $$ · Open at 8:00 PM", each part only when known. Times read in the Plan's zone.
+    static func stopFacts(_ details: NativePlanStopDetails.Stop?, timeZone: String?) -> String? {
+        guard let details else { return nil }
+        var parts: [String] = []
+        if let rating = details.rating { parts.append("★ " + String(format: "%.1f", rating)) }
+        if let price = details.price { parts.append(price) }
+        if let stop = details.openAtStop, let open = stop.open, let date = ISO8601DateFormatter.partyControlDate(from: stop.at) {
+            let formatter = DateFormatter()
+            formatter.locale = Locale(identifier: "en_US_POSIX")
+            formatter.dateFormat = "h:mm a"
+            if let zone = timeZone.flatMap(TimeZone.init(identifier:)) { formatter.timeZone = zone }
+            parts.append("\(open ? "Open" : "Closed") at \(formatter.string(from: date))")
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
     static func guestBookingTimeLabel(_ item: NativePlan.Item) -> String? {
         guard item.booked != true, let raw = item.guestBooking?.bookedFor,
               let date = ISO8601DateFormatter.partyControlDate(from: raw) else { return nil }
@@ -882,12 +966,12 @@ enum NativePlanDisplay {
 
     /// A Bytspot booking can be cancelled; an outside place can be booked there,
     /// marked booked, or removed. Anything booked stays until its booking is cancelled.
-    static func itemOptions(_ item: NativePlan.Item, isCreator: Bool, canEdit: Bool) -> [ItemOption] {
+    static func itemOptions(_ item: NativePlan.Item, isCreator: Bool, canEdit: Bool, details: NativePlanStopDetails.Stop? = nil) -> [ItemOption] {
         guard isCreator, item.status != "cancelled" else { return [] }
         if item.offerId != nil, item.status == "booked" || item.booked == true { return [.cancelBooking] }
         var options: [ItemOption] = []
-        if let booking = tableBooking(item), item.guestBooking == nil {
-            options += [.book(booking.label), .markBooked]
+        if let booking = stopBooking(item, details: details), booking.isProvider, item.guestBooking == nil {
+            options += [.book(booking.title), .markBooked]
         }
         if canEdit, item.booked != true, item.status != "booked" { options.append(.remove) }
         return options
@@ -2122,6 +2206,8 @@ struct NativePlanDetailSheet: View {
     @State private var feasibility: NativePlanFeasibility?
     /// The suggested timeline. Cleared on reload like the Quick check.
     @State private var itinerary: NativePlanItinerary?
+    /// Photo, hours at the stop's time and how to book each place. Info only.
+    @State private var stopDetails: NativePlanStopDetails?
     /// Typical summaries for stops that already name a venue. Info only.
     @State private var bestTimeSummaries: [String: String] = [:]
     /// Identifies the newest reload so an older one that finishes later is
@@ -2246,18 +2332,49 @@ struct NativePlanDetailSheet: View {
                     Rectangle().fill(NativeTheme.cyan.opacity(0.35)).frame(width: 1.5).frame(maxHeight: .infinity)
                 }
             }
+            let details = stopDetails?.byItem[item.id]
+            let facts = NativePlanDisplay.stopFacts(details, timeZone: stopDetails?.timeZone)
+            let booking = NativePlanDisplay.stopBooking(item, details: details)
             VStack(alignment: .leading, spacing: 3) {
-                Text(item.title).font(.body.weight(.bold)).foregroundColor(NativeTheme.textPrimary)
-                    .fixedSize(horizontal: false, vertical: true)
-                Text(NativePlanDisplay.stopDetail(item)).font(.footnote.weight(.semibold)).foregroundColor(NativeTheme.textSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
+                HStack(alignment: .top, spacing: 10) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(item.title).font(.body.weight(.bold)).foregroundColor(NativeTheme.textPrimary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Text(NativePlanDisplay.stopDetail(item)).font(.footnote.weight(.semibold)).foregroundColor(NativeTheme.textSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        if let facts {
+                            Text(facts).font(.footnote.weight(.semibold)).foregroundColor(NativeTheme.textSecondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .accessibilityIdentifier("native-plan-stop-facts-\(item.id)")
+                        }
+                    }
+                    Spacer(minLength: 0)
+                    if let photo = details?.photoUrl.flatMap(NativeVenueDetailsDTO.safeHTTPSURL) {
+                        AsyncImage(url: photo, transaction: Transaction(animation: nil)) { phase in
+                            if let image = phase.image { image.resizable().scaledToFill() } else { Color.white.opacity(0.06) }
+                        }
+                        .frame(width: 56, height: 56)
+                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .accessibilityHidden(true)
+                    }
+                }
+                if let booking {
+                    Button { openTableBooking(item) } label: {
+                        Text(booking.isProvider ? "\(booking.title) · outside Bytspot ↗" : "\(booking.title) ↗")
+                            .font(.footnote.weight(.bold)).foregroundColor(NativeTheme.cyan)
+                            .frame(minHeight: 44, alignment: .leading)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("native-plan-stop-book-\(item.id)")
+                }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.top, 3)
             .padding(.bottom, isLast ? 0 : 20)
-            Spacer(minLength: 0)
         }
         .fixedSize(horizontal: false, vertical: true)
-        .accessibilityElement(children: .ignore)
+        .accessibilityElement(children: .contain)
         .accessibilityLabel("\(number): \(item.title), \(NativePlanDisplay.stopDetail(item))")
         .accessibilityIdentifier("native-plan-stop-\(item.id)")
     }
@@ -2477,7 +2594,7 @@ struct NativePlanDetailSheet: View {
     }
 
     @ViewBuilder private func itemChip(_ item: NativePlan.Item, plan: NativePlan) -> some View {
-        let options = NativePlanDisplay.itemOptions(item, isCreator: isCreator, canEdit: NativePlanDisplay.canAddBookables(plan, userID: sessionStore.authenticatedUserID))
+        let options = NativePlanDisplay.itemOptions(item, isCreator: isCreator, canEdit: NativePlanDisplay.canAddBookables(plan, userID: sessionStore.authenticatedUserID), details: stopDetails?.byItem[item.id])
         if options.isEmpty {
             NativePlanItemChip(title: NativePlanDisplay.capabilityLabel(item.capability), editable: false)
         } else {
@@ -2485,7 +2602,7 @@ struct NativePlanDetailSheet: View {
                 ForEach(options, id: \.self) { option in
                     switch option {
                     case .book(let label):
-                        Button { openTableBooking(item) } label: { Label("Book on \(label) ↗", systemImage: "arrow.up.right") }
+                        Button { openTableBooking(item) } label: { Label("\(label) ↗", systemImage: "arrow.up.right") }
                     case .markBooked:
                         Button { recordingBooking = item } label: { Label("I booked it", systemImage: "checkmark") }
                     case .cancelBooking:
@@ -2507,8 +2624,8 @@ struct NativePlanDetailSheet: View {
     }
 
     private func openTableBooking(_ item: NativePlan.Item) {
-        guard let booking = NativePlanDisplay.tableBooking(item) else { return }
-        if isCreator { leftForTableBooking = item }
+        guard let booking = NativePlanDisplay.stopBooking(item, details: stopDetails?.byItem[item.id]) else { return }
+        if isCreator && booking.isProvider { leftForTableBooking = item }
         if let placeID = item.placeId {
             let client = authorizedClient()
             Task { await NativeTableBookingTapAPI(client: client).record(placeID: placeID, surface: .plan) }
@@ -3111,6 +3228,8 @@ struct NativePlanDetailSheet: View {
         guard loadGeneration == token else { return }
         await loadItinerary(token)
         guard loadGeneration == token else { return }
+        await loadStopDetails(token)
+        guard loadGeneration == token else { return }
         await loadBestTimeSummaries(token)
         guard loadGeneration == token else { return }
         await loadAsks()
@@ -3141,6 +3260,14 @@ struct NativePlanDetailSheet: View {
         let fetched = try? await api().itinerary(planID)
         guard loadGeneration == token else { return }
         itinerary = fetched
+    }
+
+    /// Kept from the last load until the new one answers, so photos do not
+    /// flash out on every refresh. A failure keeps what was shown.
+    private func loadStopDetails(_ token: [redacted]]) async {
+        guard sessionStore.canAttachBearerToken, let plan, plan.items.contains(where: { $0.placeId != nil }) else { stopDetails = nil; return }
+        guard let fetched = try? await api().stopDetails(planID), loadGeneration == token else { return }
+        stopDetails = fetched
     }
 
     /// The summary sits under an arrival time the timeline already shows.

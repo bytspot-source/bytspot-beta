@@ -8,6 +8,20 @@ final class NativeDiscoverBookablePolicyTests: XCTestCase {
               title: "Premium Live Confirmed", subtitle: nil, capability: capability)
     }
 
+    func testCatalogPartyCardDrawsTheHostCoverFromTheServerRow() throws {
+        func decode(_ cover: String?) throws -> NativePlanBookableOffering {
+            var row: [String: Any] = ["id": "party:p1", "sourceKind": "party", "sourceId": "p1", "category": "dining",
+                                      "title": "Sunday Brunch", "capability": "book"]
+            if let cover { row["coverURL"] = cover }
+            return try JSONDecoder().decode(NativePlanBookableOffering.self, from: JSONSerialization.data(withJSONObject: row))
+        }
+        let covered = try decode("https://api.bytspot.app/media/parties/media-cover-1")
+        XCTAssertEqual(NativeDiscoverBrowsePolicy.coverURL(offering: covered)?.absoluteString,
+                       "https://api.bytspot.app/media/parties/media-cover-1")
+        XCTAssertNil(NativeDiscoverBrowsePolicy.coverURL(offering: try decode(nil)), "an older API without covers still decodes")
+        XCTAssertNil(NativeDiscoverBrowsePolicy.coverURL(offering: try decode("http://api.bytspot.app/media/parties/x")))
+    }
+
     func testCapabilityIsSupplyDrivenNotCategoryOrMarketing() {
         for category in NativeDiscoverBookablePresentation.railTokens {
             let card = NativeDiscoverBookablePresentation(offering: offering("details", category: category))

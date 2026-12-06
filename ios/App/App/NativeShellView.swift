@@ -12369,6 +12369,11 @@ enum NativeDiscoverBrowsePolicy {
         NativeDiscoverBookablePresentation.referenceRail(type: type, sourceCategory: sourceCategory) != nil
     }
 
+    /// A catalog row's cover. Only https is drawn; anything else keeps the placeholder.
+    static func coverURL(offering: NativePlanBookableOffering) -> URL? {
+        offering.coverURL.flatMap { $0.scheme?.lowercased() == "https" ? $0 : nil }
+    }
+
     static func categoryLabel(_ category: String) -> String {
         guard let rail = NativeDiscoverBookablePresentation.rail(category: category),
               let index = NativeDiscoverBookablePresentation.railTokens.firstIndex(of: rail) else { return "Other" }
@@ -13275,7 +13280,7 @@ private struct NativeDiscoverView: View {
         // unplaced one silently earns none.
         return DiscoverCardSpec(id: offering.selection.id, type: offering.category, title: offering.title,
             subtitle: offering.venueName ?? offering.subtitle ?? "", distance: "", rating: "", icon: "square.grid.2x2",
-            verified: false, entryType: "", cta: "Add to Plan", imageUrl: nil,
+            verified: false, entryType: "", cta: "Add to Plan", imageUrl: NativeDiscoverBrowsePolicy.coverURL(offering: offering),
             categoryLabel: NativeDiscoverBrowsePolicy.categoryLabel(rail), badgeText: "", metadataLine: "",
             features: [], vibeScore: 0, availability: "",
             membershipRequired: (offering.requiredMembershipTier?.isEmpty == false),

@@ -3264,7 +3264,7 @@ struct NativePlanDetailSheet: View {
 
     /// Kept from the last load until the new one answers, so photos do not
     /// flash out on every refresh. A failure keeps what was shown.
-    private func loadStopDetails(_ token: [redacted]]) async {
+    private func loadStopDetails(_ token: UUID) async {
         guard sessionStore.canAttachBearerToken, let plan, plan.items.contains(where: { $0.placeId != nil }) else { stopDetails = nil; return }
         guard let fetched = try? await api().stopDetails(planID), loadGeneration == token else { return }
         stopDetails = fetched

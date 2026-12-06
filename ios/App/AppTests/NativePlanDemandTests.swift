@@ -168,7 +168,7 @@ final class NativePlanDemandTests: XCTestCase {
 
         var outside = base
         outside.tableBooking = NativePlan.TableBooking(provider: "resy", label: "Resy", url: "https://resy.com/cities/atl/lucian")
-        XCTAssertEqual(NativePlanDisplay.itemOptions(outside, isCreator: true, canEdit: true), [.book("Resy"), .markBooked, .remove])
+        XCTAssertEqual(NativePlanDisplay.itemOptions(outside, isCreator: true, canEdit: true), [.book("Book on Resy"), .markBooked, .remove])
 
         var bytspot = NativePlan.Item(id: "i2", needKind: "dining", title: "Tribe & Spice", partyId: nil, coffeeReservationId: nil,
                                       capability: "book", status: "booked", reservation: nil)
@@ -185,6 +185,35 @@ final class NativePlanDemandTests: XCTestCase {
         var heldParty = base
         heldParty.booked = true
         XCTAssertEqual(NativePlanDisplay.itemOptions(heldParty, isCreator: true, canEdit: true), [], "booked outside the vendor rail stays")
+    }
+
+    func testEachPlaceOnAPlanShowsItsFactsAndAWayToBookThatIsReChecked() throws {
+        let json = #"{"timeZone":"America/New_York","stops":[{"itemId":"i1","placeId":"ChIJ_a","photoUrl":"https://api.bytspot.app/places/photo?p=a","rating":4.6,"price":"$$","openAtStop":{"at":"2026-12-12T01:00:00.000Z","open":true},"booking":{"kind":"provider","provider":"resy","label":"Book on Resy","url":"https://resy.com/cities/atl/grill?seats=4&date=2026-12-11"}},{"itemId":"i2","placeId":"ChIJ_b","photoUrl":null,"rating":null,"price":null,"openAtStop":null,"booking":{"kind":"phone","label":"Call","url":"tel:+14045550100"}}]}"#
+        let details = try JSONDecoder().decode(NativePlanStopDetails.self, from: Data(json.utf8))
+        let item = NativePlan.Item(id: "i1", needKind: "dining", title: "Grill", partyId: nil, coffeeReservationId: nil,
+                                   capability: "details", status: "available", reservation: nil)
+        let grill = details.byItem["i1"]
+        XCTAssertEqual(NativePlanDisplay.stopFacts(grill, timeZone: details.timeZone), "★ 4.6 · $$ · Open at 8:00 PM")
+        XCTAssertEqual(NativePlanDisplay.stopBooking(item, details: grill),
+                       NativePlanDisplay.StopBookingAction(url: URL(string: "https://resy.com/cities/atl/grill?seats=4&date=2026-12-11")!, title: "Book on Resy", isProvider: true))
+        XCTAssertEqual(NativePlanDisplay.itemOptions(item, isCreator: true, canEdit: true, details: grill), [.book("Book on Resy"), .markBooked, .remove])
+
+        let call = NativePlanDisplay.stopBooking(item, details: details.byItem["i2"])
+        XCTAssertEqual(call?.url.absoluteString, "tel:+14045550100")
+        XCTAssertEqual(call?.isProvider, false)
+        XCTAssertEqual(NativePlanDisplay.itemOptions(item, isCreator: true, canEdit: true, details: details.byItem["i2"]), [.remove],
+                       "a phone call cannot be marked booked")
+        XCTAssertNil(NativePlanDisplay.stopFacts(details.byItem["i2"], timeZone: details.timeZone))
+
+        // A link that is not on its provider's own host, or not https, never becomes a button.
+        for (kind, provider, url) in [("provider", "resy", "https://resy.com.evil.example/x"), ("website", "", "http://grill.example"), ("phone", "", "tel:call-us")] {
+            let stop = NativePlanStopDetails.Stop(itemId: "i1", placeId: "p", photoUrl: nil, rating: nil, price: nil, openAtStop: nil,
+                                                  booking: .init(kind: kind, label: "x", url: url, provider: provider.isEmpty ? nil : provider))
+            XCTAssertNil(NativePlanDisplay.stopBooking(item, details: stop), url)
+        }
+        let cancelled = NativePlan.Item(id: "i1", needKind: "dining", title: "Grill", partyId: nil, coffeeReservationId: nil,
+                                        capability: "details", status: "cancelled", reservation: nil)
+        XCTAssertNil(NativePlanDisplay.stopBooking(cancelled, details: grill))
     }
 
     // MARK: - Contract with the server

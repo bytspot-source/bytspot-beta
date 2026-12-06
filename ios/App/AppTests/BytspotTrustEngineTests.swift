@@ -9861,7 +9861,7 @@ final class NativeMapReportsTests: XCTestCase {
         // Fixed clock: the report is created 4 minutes before `now`. Reading
         // minutes from the live clock drifts to 3 on a slow test Mac.
         let now = Date(timeIntervalSince1970: 1_800_000_000)
-        let live = try XCTUnwrap(NativeCommunityReport.live(report(lat: 33.7955, mine: true, created: now.addingTimeInterval(-4 * 60)), from: origin, now: now))
+        let live = try XCTUnwrap(NativeCommunityReport.live(report(lat: 33.7955, created: now.addingTimeInterval(-4 * 60), expires: now.addingTimeInterval(26 * 60), mine: true), from: origin, now: now))
         XCTAssertEqual(live.category, .police)
         XCTAssertEqual(live.title, "Police reported")
         XCTAssertEqual(live.distance, "1.0 mi")

@@ -6757,6 +6757,19 @@ final class NativeAuthLaunchInputTests: XCTestCase {
         XCTAssertEqual(login["password"] as? String, "pw")
     }
 
+    func testSignupCarriesAnAppAttestProofOnlyWhenTheDeviceMadeOne() {
+        let attestation = Data([0xA3, 0x01, 0x02])
+        let proof = NativeAppAttest.input(keyID: "a2V5", attestation: attestation, challenge: "123.abc.sig")
+        XCTAssertEqual(proof, ["keyId": "a2V5", "attestation": attestation.base64EncodedString(), "challenge": "123.abc.sig"])
+        let attested = NativeAuthDataAPI.signupInput(email: "member@example.com", password: "signup-test-pass-1", name: "Ama", ref: nil, appAttest: proof)
+        XCTAssertEqual(attested["appAttest"] as? [String: String], proof)
+        let plain = NativeAuthDataAPI.signupInput(email: "member@example.com", password: "signup-test-pass-1", name: "Ama", ref: nil)
+        XCTAssertNil(plain["appAttest"], "a device that cannot attest still signs up")
+        // The server hashes the challenge's UTF-8 bytes the same way.
+        XCTAssertEqual(NativeAppAttest.clientDataHash(for: "abc").map { String(format: "%02x", $0) }.joined(),
+                       "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+    }
+
     func testMutationBodyMatchesTheWorkingWebClient() throws {
         let body = try BytspotAPIClient.trpcMutationBody(["email": "member@example.com", "name": "Avery"])
         let root = try XCTUnwrap(JSONSerialization.jsonObject(with: body) as? [String: Any])

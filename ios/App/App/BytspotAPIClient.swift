@@ -1,3 +1,5 @@
+import CryptoKit
+import DeviceCheck
 import Foundation
 import MapKit
 
@@ -3366,6 +3368,35 @@ struct NativeAccountEmailsAPI {
     }
 }
 
+/// App Attest proof for auth.signup: the server checks the attestation comes
+/// from this app on a real Apple device. Any failure (simulator, older device,
+/// Apple unreachable) signs up without it rather than blocking the member.
+enum NativeAppAttest {
+    static let challengePath = "/trpc/auth.attestChallenge"
+
+    static func signupAttestation(client: BytspotAPIClient) async -> [String: String]? {
+        let service = DCAppAttestService.shared
+        guard service.isSupported else { return nil }
+        do {
+            let payload = try await client.trpcPayload(path: challengePath, method: "POST", input: [:])
+            guard let challenge = (payload as? [String: Any])?["challenge"] as? String, !challenge.isEmpty else { return nil }
+            let keyID = try await service.generateKey()
+            let attestation = try await service.attestKey(keyID, clientDataHash: clientDataHash(for: challenge))
+            return input(keyID: keyID, attestation: attestation, challenge: challenge)
+        } catch {
+            return nil
+        }
+    }
+
+    static func clientDataHash(for challenge: String) -> Data {
+        Data(SHA256.hash(data: Data(challenge.utf8)))
+    }
+
+    static func input(keyID: String, attestation: Data, challenge: String) -> [String: String] {
+        ["keyId": keyID, "attestation": attestation.base64EncodedString(), "challenge": challenge]
+    }
+}
+
 enum NativeAuthRouteContract {
     static let routes = ["auth.signup", "auth.login", "auth.googleSignIn", "auth.appleSignIn"]
     static let storageKeys = ["bytspot_auth_token", "bytspot_user", "bytspot_user_name"]
@@ -3451,7 +3482,7 @@ struct NativeAuthDataAPI {
     }
 
     func signup(email: String, password: String, name: String, ref: String?) async throws -> NativeAuthResponse {
-        try await client.trpcDecode(NativeAuthResponse.self, path: "/trpc/auth.signup", method: "POST", input: Self.signupInput(email: email, password: password, name: name, ref: ref))
+        try await client.trpcDecode(NativeAuthResponse.self, path: "/trpc/auth.signup", method: "POST", input: Self.signupInput(email: email, password: password, name: name, ref: ref, appAttest: await NativeAppAttest.signupAttestation(client: client)))
     }
 
     func login(email: String, password: String) async throws -> NativeAuthResponse {
@@ -3549,9 +3580,10 @@ struct NativeAuthDataAPI {
         return fallback
     }
 
-    static func signupInput(email: String, password: String, name: String, ref: String?) -> [String: Any] {
+    static func signupInput(email: String, password: String, name: String, ref: String?, appAttest: [String: String]? = nil) -> [String: Any] {
         var input: [String: Any] = ["email": email.trimmingCharacters(in: .whitespacesAndNewlines), "password": password, "name": name.trimmingCharacters(in: .whitespacesAndNewlines)]
         if let ref = ref?.trimmingCharacters(in: .whitespacesAndNewlines).uppercased(), !ref.isEmpty { input["ref"] = ref }
+        if let appAttest { input["appAttest"] = appAttest }
         return input
     }
 

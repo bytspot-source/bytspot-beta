@@ -170,12 +170,14 @@ struct NativePlanBookableOffering: Codable, Equatable, Identifiable {
     let venueName: String?
     let latitude: Double?
     let longitude: Double?
+    /// The party's own cover, the same one its details show.
+    let coverURL: URL?
 
     init(id: String, sourceKind: NativePlanBookableSelection.SourceKind, sourceId: String,
          category: String, title: String, subtitle: String?, capability: String,
          startsAt: String? = nil, endsAt: String? = nil, capacity: Int? = nil,
          spacesRemaining: Int? = nil, requiredMembershipTier: String? = nil,
-         venueName: String? = nil, latitude: Double? = nil, longitude: Double? = nil) {
+         venueName: String? = nil, latitude: Double? = nil, longitude: Double? = nil, coverURL: URL? = nil) {
         self.id = id
         self.sourceKind = sourceKind
         self.sourceId = sourceId
@@ -191,6 +193,7 @@ struct NativePlanBookableOffering: Codable, Equatable, Identifiable {
         self.venueName = venueName
         self.latitude = latitude
         self.longitude = longitude
+        self.coverURL = coverURL
     }
     var selection: NativePlanBookableSelection { .init(sourceKind: sourceKind, sourceId: sourceId) }
 }

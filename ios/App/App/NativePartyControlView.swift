@@ -323,7 +323,7 @@ struct NativePartyControlView: View {
         }
         .sheet(isPresented: $scanning) {
             NativePartyQRScanner(
-                onCode: { value in passText = value; scanning = false },
+                onCode: { value in passText = value; scanning = false; Task { await checkIn(value) } },
                 onUnavailable: { reason in message = reason; scanning = false },
                 onCancel: { scanning = false }
             )
@@ -485,7 +485,7 @@ struct NativePartyControlView: View {
     }
 
     private func metric(_ label: String, _ value: String) -> some View { VStack(alignment: .leading, spacing: 3) { Text(value).font(.system(size: 20, weight: .black)); Text(label.uppercased()).font(.system(size: 8.5, weight: .black)).foregroundColor(.white.opacity(0.52)) }.frame(maxWidth: .infinity, alignment: .leading) }
-    private var doorMode: some View { VStack(alignment: .leading, spacing: 10) { Text("DOOR MODE").partyControlLabel(); Text("Scan a personal attendee QR. A checked-in pass cannot be used again.").font(.system(size: 11, weight: .semibold)).foregroundColor(.white.opacity(0.55)); HStack { TextField("Paste attendee QR pass", text: $passText).textInputAutocapitalization(.never).autocorrectionDisabled(); Button(action: { scanning = true }) { Image(systemName: "qrcode.viewfinder") }.accessibilityLabel("Scan attendee QR pass") }.padding(12).partyControlSurface(); Button(isCheckingIn ? "Checking in…" : "Check in attendee") { Task { await checkIn(passText) } }.disabled(isCheckingIn).controlButton(color: NativeTheme.emerald) }.padding(14).partyControlSurface() }
+    private var doorMode: some View { VStack(alignment: .leading, spacing: 10) { Text("DOOR MODE").partyControlLabel(); Text("Scan a guest's pass QR to check them in. A checked-in pass cannot be used again.").font(.system(size: 11, weight: .semibold)).foregroundColor(.white.opacity(0.55)); HStack { TextField("Paste attendee QR pass", text: $passText).textInputAutocapitalization(.never).autocorrectionDisabled(); Button(action: { scanning = true }) { Image(systemName: "qrcode.viewfinder") }.accessibilityLabel("Scan attendee QR pass") }.padding(12).partyControlSurface(); Button(isCheckingIn ? "Checking in…" : "Check in attendee") { Task { await checkIn(passText) } }.disabled(isCheckingIn).controlButton(color: NativeTheme.emerald) }.padding(14).partyControlSurface() }
     private var pendingGuests: some View { let pending = guests.filter { $0.status == "pending" }; return Group { if !pending.isEmpty { VStack(alignment: .leading, spacing: 10) { Text("PENDING APPROVAL · \(pending.count)").partyControlLabel(); ForEach(pending) { guest in HStack { Text(guest.person.name).font(.system(size: 13, weight: .bold)); Spacer(); Button("Decline") { Task { await decide(guest, false) } }.foregroundColor(NativeTheme.orange); Button("Approve") { Task { await decide(guest, true) } }.foregroundColor(NativeTheme.emerald) } } }.padding(14).partyControlSurface() } } }
     /// Separated from the main list because it answers a different question:
     /// not who is coming, but who has paid. Silent when nobody has, so a free
@@ -653,7 +653,7 @@ struct NativePartyControlView: View {
     @MainActor private func checkIn(_ value: String) async {
         guard !isCheckingIn, let token = sessionStore.token else { return }
         guard let attendeeCredential = NativePartyDoorPassInput.normalized(value) else {
-            message = "Scan or paste a valid attendee QR pass."
+            message = "That code isn't a Bytspot party pass. Ask the guest to open their pass in Bytspot and show the QR."
             return
         }
         isCheckingIn = true
@@ -704,33 +704,52 @@ private struct NativePartyQRScanner: UIViewControllerRepresentable {
         controller.view.addSubview(cancel)
         NSLayoutConstraint.activate([cancel.topAnchor.constraint(equalTo: controller.view.safeAreaLayoutGuide.topAnchor, constant: 14), cancel.trailingAnchor.constraint(equalTo: controller.view.safeAreaLayoutGuide.trailingAnchor, constant: -18)])
 
-        guard AVCaptureDevice.authorizationStatus(for: .video) != .denied,
-              let device = AVCaptureDevice.default(for: .video),
+        let coordinator = context.coordinator
+        switch AVCaptureDevice.authorizationStatus(for: .video) {
+        case .authorized:
+            Self.startCamera(in: controller, coordinator: coordinator, onUnavailable: onUnavailable)
+        case .notDetermined:
+            // Ask before building the session, or the first scan opens on a black camera.
+            AVCaptureDevice.requestAccess(for: .video) { granted in
+                DispatchQueue.main.async {
+                    if granted { Self.startCamera(in: controller, coordinator: coordinator, onUnavailable: onUnavailable) }
+                    else { onUnavailable(Self.cameraOffMessage) }
+                }
+            }
+        default:
+            DispatchQueue.main.async { onUnavailable(Self.cameraOffMessage) }
+        }
+        return controller
+    }
+
+    static let cameraOffMessage = "Bytspot can't use the camera. Turn on Camera for Bytspot in Settings, or paste the attendee QR pass instead."
+
+    private static func startCamera(in controller: UIViewController, coordinator: Coordinator, onUnavailable: @escaping (String) -> Void) {
+        guard let device = AVCaptureDevice.default(for: .video),
               let input = try? AVCaptureDeviceInput(device: device) else {
-            DispatchQueue.main.async { onUnavailable("Camera scanning is unavailable. Paste the attendee QR pass instead.") }
-            return controller
+            onUnavailable("Camera scanning is unavailable. Paste the attendee QR pass instead.")
+            return
         }
         let session = AVCaptureSession()
         guard session.canAddInput(input) else {
-            DispatchQueue.main.async { onUnavailable("Camera scanning is unavailable. Paste the attendee QR pass instead.") }
-            return controller
+            onUnavailable("Camera scanning is unavailable. Paste the attendee QR pass instead.")
+            return
         }
         session.addInput(input)
         let output = AVCaptureMetadataOutput()
         guard session.canAddOutput(output) else {
-            DispatchQueue.main.async { onUnavailable("Camera scanning is unavailable. Paste the attendee QR pass instead.") }
-            return controller
+            onUnavailable("Camera scanning is unavailable. Paste the attendee QR pass instead.")
+            return
         }
         session.addOutput(output)
-        output.setMetadataObjectsDelegate(context.coordinator, queue: .main)
+        output.setMetadataObjectsDelegate(coordinator, queue: .main)
         output.metadataObjectTypes = [.qr]
         let preview = AVCaptureVideoPreviewLayer(session: session)
         preview.videoGravity = .resizeAspectFill
-        preview.frame = UIScreen.main.bounds
+        preview.frame = controller.view.bounds.isEmpty ? UIScreen.main.bounds : controller.view.bounds
         controller.view.layer.insertSublayer(preview, at: 0)
-        context.coordinator.session = session
-        context.coordinator.captureQueue.async { session.startRunning() }
-        return controller
+        coordinator.session = session
+        coordinator.captureQueue.async { session.startRunning() }
     }
     func updateUIViewController(_ uiViewController: UIViewController, context: Context) {}
     static func dismantleUIViewController(_ uiViewController: UIViewController, coordinator: Coordinator) {
@@ -743,9 +762,11 @@ private struct NativePartyQRScanner: UIViewControllerRepresentable {
         var session: AVCaptureSession?
         let captureQueue = DispatchQueue(label: "com.bytspot.party-door-scanner")
         let onCode: (String) -> Void
+        private var delivered = false
         init(onCode: @escaping (String) -> Void) { self.onCode = onCode }
         func metadataOutput(_ output: AVCaptureMetadataOutput, didOutput metadataObjects: [AVMetadataObject], from connection: AVCaptureConnection) {
-            guard let code = metadataObjects.first as? AVMetadataMachineReadableCodeObject, let value = code.stringValue else { return }
+            guard !delivered, let code = metadataObjects.first as? AVMetadataMachineReadableCodeObject, let value = code.stringValue else { return }
+            delivered = true
             let session = self.session
             captureQueue.async { session?.stopRunning() }
             onCode(value)

@@ -5018,6 +5018,19 @@ final class NativeProfileDataAPITests: XCTestCase {
         XCTAssertNil(NativePartyDoorPassInput.normalized(String(repeating: "A", count: 44)))
     }
 
+    func testDoorModeChecksInOnScanAndAsksForTheCameraFirst() throws {
+        let path = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("App/NativePartyControlView.swift")
+        let control = try String(contentsOf: path, encoding: .utf8)
+        // A scan checks the guest in; it does not only fill the text box.
+        XCTAssertTrue(control.contains("onCode: { value in passText = value; scanning = false; Task { await checkIn(value) } }"))
+        // Permission is asked before the session is built, and a refusal says where to fix it.
+        XCTAssertTrue(control.contains("AVCaptureDevice.requestAccess(for: .video)"))
+        XCTAssertTrue(control.contains("Turn on Camera for Bytspot in Settings"))
+        // One QR is delivered once, so a held phone does not check in twice.
+        XCTAssertTrue(control.contains("guard !delivered,"))
+    }
+
     func testNativePartyPassInviteFailsClosedForMissingLocationDisclosure() async throws {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [NativePartyURLProtocolStub.self]

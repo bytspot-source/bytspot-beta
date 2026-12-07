@@ -2180,6 +2180,26 @@ final class BytspotTrustEngineTests: XCTestCase {
     }
 
     @MainActor
+    func testAPartnerKeepsItsOwnCardWhenGoogleListsTheSamePlace() {
+        var partner = venue(name: "Tribe & Spice", category: "dining", address: "Midtown")
+        partner.control = .bytspot
+        let listed = venue(name: "Lucian", category: "dining", address: "Buckhead")
+        func google(_ title: String) -> NativeDiscoverSummary {
+            NativeDiscoverSummary(id: "place-\(title)", type: "dining", title: title, subtitle: "Near you", distance: "0.4 mi", rating: "4.6",
+                                  icon: "fork.knife", verified: false, entryType: "free", cta: "Open details", imageUrl: nil, categoryLabel: "Dining",
+                                  badgeText: "GOOGLE PLACES", metadataLine: "", features: [], vibeScore: 6, availability: "Open", membershipRequired: false,
+                                  latitude: 33.7866, longitude: -84.3833)
+        }
+        let location = NativeLocationCoordinate(latitude: 33.7866, longitude: -84.3833, isFallback: false)
+        let ids = NativeTabContentStore.liveDiscoverCards(apiCards: [], venues: [partner, listed],
+                                                          placeCards: [google("Tribe & Spice"), google("Lucian")], location: location).map(\.id)
+        XCTAssertTrue(ids.contains("venue-\(partner.id)"), "the partner's own card, which carries the badge")
+        XCTAssertFalse(ids.contains("place-Tribe & Spice"), "not a second card for the same place")
+        XCTAssertTrue(ids.contains("place-Lucian"), "a place that is not a partner keeps Google's card, as before")
+        XCTAssertFalse(ids.contains("venue-\(listed.id)"))
+    }
+
+    @MainActor
     func testACabinIsAStayAndARetreatShowsOnStayAndWellness() throws {
         let cabin = venue(name: "Blue Ridge Cabin", category: "cabin", address: "Ellijay")
         let retreat = venue(name: "Serenbe Retreat", category: "retreat", address: "Chattahoochee Hills")

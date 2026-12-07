@@ -613,9 +613,9 @@ struct NativePlanFlightsAPI {
 enum NativePlanFlightDisplay {
     static let trackingOffNote = "Flight tracking isn't switched on yet. Check back soon."
 
-    /// Getting there (Move in Discover) is the need a flight answers. Parking also files under Move but is not one.
+    /// A flight is added only from the Flight need the Plan chose.
     static func offersFlight(forNeed need: String) -> Bool {
-        need == "mobility"
+        need == "flight"
     }
 
     /// "DL 1234" for "DL1234".
@@ -1131,11 +1131,11 @@ enum NativePlanDisplay {
     /// caller's own checklist line, not a promise Bytspot will fill it -
     /// `needsFootnote` says that out loud, because coffee is the only one with
     /// an attach path today.
-    static let selectableNeeds = ["coffee", "dining", "nightlife", "parking", "mobility", "stay"]
+    static let selectableNeeds = ["coffee", "dining", "nightlife", "parking", "mobility", "stay", "flight"]
 
     /// Says plainly which needs Bytspot can act on. Without this the chips
     /// would read as six things the app is about to arrange.
-    static let needsFootnote = "Bytspot can ask local businesses for Coffee, Dinner, Nightlife and Somewhere to stay. Parking and Getting there stay your own checklist."
+    static let needsFootnote = "Bytspot can ask local businesses for Coffee, Dinner, Nightlife and Somewhere to stay. Parking and Ride stay your own checklist. Pick Flight to add your flight and be told when to leave."
     static let businessesFootnote = "Free to ask. When you accept an offer, it's added to this Plan. Pay at the venue."
     static let businessesAfterSaveNote = "Once the Plan is saved, local businesses you can ask show here too."
     static let businessesNeedPlaceNote = "Add a place to this Plan to see local businesses you can ask."
@@ -1146,9 +1146,24 @@ enum NativePlanDisplay {
         case "dining": return "Dinner"
         case "nightlife": return "Nightlife"
         case "parking": return "Parking"
-        case "mobility": return "Getting there"
+        case "mobility": return "Ride"
         case "stay": return "Somewhere to stay"
+        case "flight": return "Flight"
         default: return need.capitalized
+        }
+    }
+
+    /// The stock photo on a need's chip. It stands for the kind of thing, never a particular place.
+    static func needImage(_ need: String) -> String? {
+        switch need {
+        case "coffee": return "HomeServices/morning-coffee"
+        case "dining": return "HomeServices/dinner"
+        case "nightlife": return "PlanRails/nightlife"
+        case "parking": return "NeedChips/parking"
+        case "mobility": return "PlanRails/move"
+        case "stay": return "PlanRails/stay"
+        case "flight": return "NeedChips/flight"
+        default: return nil
         }
     }
 
@@ -2804,14 +2819,12 @@ struct NativePlanDetailSheet: View {
     }
 
     @ViewBuilder private var flightsSection: some View {
+        // Added flights are listed here; a flight is added from the Plan's Flight need.
         let list = flights?.flights ?? []
-        // One Add your flight per Plan: under Getting there when the Plan still needs it, otherwise here.
-        let addsHere = isLive && !(plan?.openNeeds ?? []).contains(where: NativePlanFlightDisplay.offersFlight(forNeed:))
-        if !list.isEmpty || addsHere {
+        if !list.isEmpty {
             sectionHeader("Flights")
             VStack(alignment: .leading, spacing: 8) {
                 ForEach(list) { flight in flightRow(flight) }
-                if addsHere { addFlightButton(id: "native-plan-add-flight") }
             }
             .accessibilityIdentifier("native-plan-flights")
         }
@@ -2924,7 +2937,6 @@ struct NativePlanDetailSheet: View {
                         // Only the creator may ask: the request is raised in
                         // their name and counts against their open limit.
                         if isCreator { askRow(plan: plan, need: need) }
-                        // Getting there is Move in Discover; a flight is how many members get there.
                         if isLive && NativePlanFlightDisplay.offersFlight(forNeed: need) {
                             addFlightButton(id: "native-plan-need-add-flight")
                         }
@@ -4426,29 +4438,50 @@ struct NativePlanCreateSheet: View {
     private var needsRow: some View {
         VStack(alignment: .leading, spacing: 8) {
             sectionHeader("What it still needs")
-            ForEach(NativePlanDisplay.selectableNeeds, id: \.self) { need in
-                Button(action: { if needs.contains(need) { needs.remove(need) } else { needs.insert(need) } }) {
-                    HStack {
-                        Text(NativePlanDisplay.needLabel(need))
-                            .font(.system(size: 13, weight: .semibold)).foregroundColor(NativeTheme.textPrimary)
-                        Spacer()
-                        if needs.contains(need) {
-                            Image(systemName: "checkmark").font(.system(size: 12, weight: .black)).foregroundColor(NativeTheme.purple)
-                        }
-                    }
-                    .padding(12)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(needs.contains(need) ? NativeTheme.purple.opacity(0.22) : planRowBackground)
-                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("native-plan-create-need-\(need)")
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+                ForEach(NativePlanDisplay.selectableNeeds, id: \.self) { need in needChip(need) }
             }
-            // Six chips would otherwise read as six things the app is about to
+            // Seven chips would otherwise read as seven things the app is about to
             // arrange; only the ones local businesses can answer have a supply path.
             Text(NativePlanDisplay.needsFootnote)
                 .font(.system(size: 11, weight: .semibold)).foregroundColor(NativeTheme.textTertiary)
         }
+    }
+
+    private func needChip(_ need: String) -> some View {
+        let chosen = needs.contains(need)
+        return Button(action: { if chosen { needs.remove(need) } else { needs.insert(need) } }) {
+            Color.white.opacity(0.06)
+                .frame(height: 84)
+                .overlay {
+                    if let image = NativePlanDisplay.needImage(need) {
+                        Image(image).resizable().scaledToFill().allowsHitTesting(false)
+                    }
+                }
+                .overlay(LinearGradient(colors: [.clear, Color.black.opacity(0.78)], startPoint: .top, endPoint: .bottom))
+                .overlay(alignment: .bottomLeading) {
+                    Text(NativePlanDisplay.needLabel(need))
+                        .font(.system(size: 14, weight: .black)).foregroundColor(.white)
+                        .lineLimit(1).minimumScaleFactor(0.8)
+                        .padding(10)
+                }
+                .overlay(alignment: .topTrailing) {
+                    if chosen {
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.system(size: 20, weight: .bold)).foregroundColor(NativeTheme.purple)
+                            .background(Circle().fill(Color.white).padding(3))
+                            .padding(8)
+                    }
+                }
+                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .stroke(chosen ? NativeTheme.purple : Color.white.opacity(0.10), lineWidth: chosen ? 2.5 : 1))
+                .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(NativePlanDisplay.needLabel(need))
+        .accessibilityAddTraits(chosen ? .isSelected : [])
+        .accessibilityIdentifier("native-plan-create-need-\(need)")
     }
 
     private var submitButton: some View {

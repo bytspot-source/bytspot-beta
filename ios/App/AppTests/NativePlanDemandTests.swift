@@ -1,5 +1,6 @@
 import XCTest
 import CoreLocation
+import UIKit
 @testable import App
 
 /// Asking venues to fill a gap in a Plan.
@@ -238,9 +239,17 @@ final class NativePlanDemandTests: XCTestCase {
                        "the date the member picked on their own calendar")
     }
 
-    func testGettingThereIsWhereAFlightIsAdded() {
-        XCTAssertTrue(NativePlanFlightDisplay.offersFlight(forNeed: "mobility"), "Getting there, filed under Move")
-        for need in ["coffee", "dining", "nightlife", "stay", "parking"] { XCTAssertFalse(NativePlanFlightDisplay.offersFlight(forNeed: need), need) }
+    func testAFlightIsAddedOnlyFromTheFlightNeed() {
+        XCTAssertTrue(NativePlanFlightDisplay.offersFlight(forNeed: "flight"))
+        for need in ["coffee", "dining", "nightlife", "stay", "parking", "mobility"] { XCTAssertFalse(NativePlanFlightDisplay.offersFlight(forNeed: need), need) }
+        XCTAssertNil(NativePlanDemandCategory.pairs["flight"], "no venue is asked for a flight")
+    }
+
+    func testEveryNeedChipHasAStockPhotoInTheApp() {
+        for need in NativePlanDisplay.selectableNeeds {
+            let name = try? XCTUnwrap(NativePlanDisplay.needImage(need), need)
+            XCTAssertNotNil(name.flatMap { UIImage(named: $0) }, "\(need) has no photo in Assets.xcassets")
+        }
     }
 
     // MARK: - Contract with the server

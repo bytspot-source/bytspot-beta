@@ -8678,14 +8678,14 @@ final class NativePlanCreateTests: XCTestCase {
     }
 
     func testPlanNeedChipsSayWhichOnesBytspotCanAskFor() {
-        // Six selectable needs; only some reach local businesses. The footnotes
-        // are the only thing stopping the chips from reading as six pending
+        // Seven selectable needs; only some reach local businesses. The footnotes
+        // are the only thing stopping the chips from reading as seven pending
         // arrangements.
-        XCTAssertEqual(NativePlanDisplay.selectableNeeds.count, 6)
+        XCTAssertEqual(NativePlanDisplay.selectableNeeds.count, 7)
         XCTAssertTrue(NativePlanDisplay.selectableNeeds.contains("coffee"))
         XCTAssertEqual(
             NativePlanDisplay.needsFootnote,
-            "Bytspot can ask local businesses for Coffee, Dinner, Nightlife and Somewhere to stay. Parking and Getting there stay your own checklist."
+            "Bytspot can ask local businesses for Coffee, Dinner, Nightlife and Somewhere to stay. Parking and Ride stay your own checklist. Pick Flight to add your flight and be told when to leave."
         )
         // The durable surface says nothing is booked by asking. The create
         // sheet's footnote is gone by the time anyone reads "Still open".
@@ -8699,11 +8699,12 @@ final class NativePlanCreateTests: XCTestCase {
     }
 
     func testPlanNeedLabelIsTheSameWordOnEveryScreen() {
-        // The create sheet offers "Dinner" and "Getting there". Neither the
+        // The create sheet offers "Dinner" and "Ride". Neither the
         // detail's "Still open" list nor its attached-item rows may rename
         // them to "Dining" and "Mobility" — all three call this one helper.
         XCTAssertEqual(NativePlanDisplay.needLabel("dining"), "Dinner")
-        XCTAssertEqual(NativePlanDisplay.needLabel("mobility"), "Getting there")
+        XCTAssertEqual(NativePlanDisplay.needLabel("mobility"), "Ride")
+        XCTAssertEqual(NativePlanDisplay.needLabel("flight"), "Flight")
         XCTAssertEqual(NativePlanDisplay.needLabel("stay"), "Somewhere to stay")
         // A need the server knows and this build does not still prints.
         XCTAssertEqual(NativePlanDisplay.needLabel("brunch"), "Brunch")

@@ -374,7 +374,7 @@ enum NativeArrivalNotifications {
             let content = UNMutableNotificationContent()
             content.title = arrival.title
             content.body = arrival.body
-            content.sound = .default
+            content.sound = UNNotificationSound(named: UNNotificationSoundName("bytspot-reminder.wav"))
             content.userInfo = ["url": arrival.url, "type": "arrival"]
             content.threadIdentifier = arrival.threadIdentifier
             content.interruptionLevel = .timeSensitive

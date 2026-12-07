@@ -6214,9 +6214,15 @@ final class NativeTabContentStore: ObservableObject {
         // shorter deck instead of an empty shelf claiming supply that does not
         // exist.
         appendUnique(parties, to: &merged)
+        // A Bytspot partner keeps its own card. Google's card for the same place
+        // shares its name, so merged first it would replace the partner's and
+        // the partner badge would never show.
+        let venueCards = venueDiscoverCards(from: venues)
+        let partnerCardIDs = Set(venues.filter { $0.control == .bytspot }.map { "venue-\($0.id)" })
+        appendUnique(venueCards.filter { partnerCardIDs.contains($0.id) }, to: &merged)
         appendUnique(placeCards, to: &merged)
         appendUnique(apiCards, to: &merged)
-        appendUnique(venueDiscoverCards(from: venues), to: &merged)
+        appendUnique(venueCards, to: &merged)
         appendUnique(categoryCompanionCards(from: venues), to: &merged)
         appendUnique(eventDiscoverCards(from: events), to: &merged)
         appendUnique(nightlifeEventDiscoverCards(from: events), to: &merged)

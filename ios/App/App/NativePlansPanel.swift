@@ -2805,11 +2805,13 @@ struct NativePlanDetailSheet: View {
 
     @ViewBuilder private var flightsSection: some View {
         let list = flights?.flights ?? []
-        if !list.isEmpty || isLive {
+        // One Add your flight per Plan: under Getting there when the Plan still needs it, otherwise here.
+        let addsHere = isLive && !(plan?.openNeeds ?? []).contains(where: NativePlanFlightDisplay.offersFlight(forNeed:))
+        if !list.isEmpty || addsHere {
             sectionHeader("Flights")
             VStack(alignment: .leading, spacing: 8) {
                 ForEach(list) { flight in flightRow(flight) }
-                if isLive { addFlightButton(id: "native-plan-add-flight") }
+                if addsHere { addFlightButton(id: "native-plan-add-flight") }
             }
             .accessibilityIdentifier("native-plan-flights")
         }

@@ -102,6 +102,17 @@ const checks = [
   ['Clip iPhone is portrait-only; iPad keeps the App orientation set', sameStrings(plistArray('UISupportedInterfaceOrientations'), ['UIInterfaceOrientationPortrait']) && sameStrings(plistArray('UISupportedInterfaceOrientations~ipad'), ['UIInterfaceOrientationPortrait', 'UIInterfaceOrientationPortraitUpsideDown', 'UIInterfaceOrientationLandscapeLeft', 'UIInterfaceOrientationLandscapeRight'])],
 ];
 
+// ITMS-90865: an App Clip's thinned main bundle must stay under Apple's limit (10 MB below iOS 16).
+// The Clip shows no app photography, so it carries its own catalog with only its icon and splash.
+const clipCatalog = path.join(root, 'ios/App/Clip/ClipAssets.xcassets');
+const folderBytes = (dir) => fs.readdirSync(dir, { withFileTypes: true })
+  .reduce((sum, entry) => sum + (entry.isDirectory() ? folderBytes(path.join(dir, entry.name)) : fs.statSync(path.join(dir, entry.name)).size), 0);
+checks.push(
+  ['Clip bundles its own asset catalog, never the App catalog of photos', /\/\* ClipAssets\.xcassets in Resources \*\/ = \{isa = PBXBuildFile/.test(project)
+    && (project.match(/\/\* Assets\.xcassets in Resources \*\/ = \{isa = PBXBuildFile/g) ?? []).length === 1],
+  ['Clip asset catalog stays under 3 MB', fs.existsSync(clipCatalog) && folderBytes(clipCatalog) < 3 * 1024 * 1024],
+);
+
 const failed = checks.filter(([, ok]) => !ok).map(([name]) => name);
 if (failed.length) {
   console.error('[ios-app-clip-packaging] FAIL');

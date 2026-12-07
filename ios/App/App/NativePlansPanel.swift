@@ -553,6 +553,132 @@ struct NativePlanStopDetails: Decodable, Equatable {
     var byItem: [String: Stop] { Dictionary(stops.map { ($0.itemId, $0) }, uniquingKeysWith: { first, _ in first }) }
 }
 
+/// A flight one member takes around a Plan, kept current from FlightAware.
+/// A friend's flight shows only while its owner shares it, and never its gate.
+struct NativePlanFlight: Decodable, Equatable, Identifiable {
+    struct Airport: Decodable, Equatable { let iata: String; let name: String?; let timeZone: String? }
+    struct Reach: Decodable, Equatable { let reachAt: String }
+    struct Leave: Decodable, Equatable { let leaveBy: String }
+    let id: String
+    let mine: Bool
+    let ownerName: String?
+    let ident: String
+    let airline: String?
+    let origin: Airport
+    let destination: Airport
+    let departsAt: String
+    let arrivesAt: String
+    let departureDelayMins: Int
+    let arrivalDelayMins: Int
+    let status: String?
+    let cancelled: Bool
+    let landed: Bool
+    let gate: String?
+    let terminal: String?
+    let leaveBy: String?
+    let sharedWithPlan: Bool
+    let checkedAt: String?
+    let landsAfterPlanStarts: Reach?
+    let leavesBeforePlanEnds: Leave?
+}
+
+struct NativePlanFlights: Decodable, Equatable {
+    let tracking: Bool
+    let flights: [NativePlanFlight]
+}
+
+struct NativePlanFlightsAPI {
+    let client: BytspotAPIClient
+
+    func list(_ planID: String) async throws -> NativePlanFlights {
+        let payload = try await client.trpcQueryPayload(path: "/trpc/planFlights.list", input: ["planId": planID])
+        return try JSONDecoder().decode(NativePlanFlights.self, from: JSONSerialization.data(withJSONObject: payload))
+    }
+
+    func add(planID: String, flight: String, date: String, share: Bool) async throws -> NativePlanFlight {
+        let payload = try await client.trpcPayload(path: "/trpc/planFlights.add", method: "POST",
+                                                   input: ["planId": planID, "flight": flight, "date": date, "share": share])
+        return try JSONDecoder().decode(NativePlanFlight.self, from: JSONSerialization.data(withJSONObject: payload))
+    }
+
+    func setSharing(_ flightID: String, shared: Bool) async throws {
+        _ = try await client.trpcPayload(path: "/trpc/planFlights.setSharing", method: "POST", input: ["flightId": flightID, "shared": shared])
+    }
+
+    func remove(_ flightID: String) async throws {
+        _ = try await client.trpcPayload(path: "/trpc/planFlights.remove", method: "POST", input: ["flightId": flightID])
+    }
+}
+
+enum NativePlanFlightDisplay {
+    /// "DL 1234" for "DL1234".
+    static func spokenIdent(_ ident: String) -> String {
+        guard let range = ident.range(of: "^([A-Z]{3}|[A-Z0-9]{2})(?=[0-9])", options: .regularExpression) else { return ident }
+        return String(ident[range]) + " " + String(ident[range.upperBound...])
+    }
+
+    /// "4:10 PM" at the airport's own clock, so a time zone hop never shifts what the ticket says.
+    static func clock(_ iso: String, timeZone: String?) -> String? {
+        guard let date = ISO8601DateFormatter.partyControlDate(from: iso) else { return nil }
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "EEE h:mm a"
+        if let zone = timeZone.flatMap(TimeZone.init(identifier:)) { formatter.timeZone = zone }
+        return formatter.string(from: date)
+    }
+
+    static func title(_ flight: NativePlanFlight) -> String {
+        let name = spokenIdent(flight.ident)
+        return flight.mine ? "\(name) · \(flight.origin.iata) → \(flight.destination.iata)"
+            : "\(flight.ownerName ?? "A friend")'s flight · \(name) · \(flight.origin.iata) → \(flight.destination.iata)"
+    }
+
+    /// "Leaves Sat 4:10 PM · Lands Sat 6:40 PM", the landing first once in the air.
+    static func times(_ flight: NativePlanFlight) -> String {
+        let out = clock(flight.departsAt, timeZone: flight.origin.timeZone).map { "Leaves \($0)" }
+        let inbound = clock(flight.arrivesAt, timeZone: flight.destination.timeZone).map { (flight.landed ? "Landed " : "Lands ") + $0 }
+        return [out, inbound].compactMap { $0 }.joined(separator: " · ")
+    }
+
+    /// Cancelled, landed, the delay, or on time. Delays under five minutes read as on time.
+    static func status(_ flight: NativePlanFlight) -> String {
+        if flight.cancelled { return "Cancelled" }
+        if flight.landed { return "Landed" }
+        let delay = flight.departureDelayMins
+        if delay >= 5 { return "Delayed \(delay) min" }
+        if delay <= -5 { return "Early" }
+        return flight.checkedAt == nil ? "Scheduled" : "On time"
+    }
+
+    /// Only the owner's own flight carries these.
+    static func ownerLines(_ flight: NativePlanFlight) -> [String] {
+        guard flight.mine else { return [] }
+        var lines: [String] = []
+        if let leave = flight.leaveBy, let time = clock(leave, timeZone: flight.origin.timeZone) { lines.append("Leave for \(flight.origin.iata) by \(time)") }
+        if let gate = flight.gate { lines.append(["Gate \(gate)", flight.terminal.map { "Terminal \($0)" }].compactMap { $0 }.joined(separator: " · ")) }
+        return lines
+    }
+
+    /// What the flight does to the Plan, said once, for everyone who can see it.
+    static func warning(_ flight: NativePlanFlight) -> String? {
+        if let reach = flight.landsAfterPlanStarts, let time = clock(reach.reachAt, timeZone: flight.destination.timeZone) {
+            return flight.mine ? "You'd reach the Plan around \(time), after it starts. You may want to move the table."
+                : "\(flight.ownerName ?? "They") would reach the Plan around \(time), after it starts."
+        }
+        if let leave = flight.leavesBeforePlanEnds, let time = clock(leave.leaveBy, timeZone: flight.origin.timeZone) {
+            return flight.mine ? "You'd need to leave by \(time), before the Plan ends."
+                : "\(flight.ownerName ?? "They") will need to leave by \(time), before the Plan ends."
+        }
+        return nil
+    }
+
+    /// YYYY-MM-DD as the member picked it on their own calendar.
+    static func dayString(_ date: Date, calendar: Calendar = .current) -> String {
+        let parts = calendar.dateComponents([.year, .month, .day], from: date)
+        return String(format: "%04d-%02d-%02d", parts.year ?? 0, parts.month ?? 0, parts.day ?? 0)
+    }
+}
+
 /// The wire shape of a Plan write, kept in its own namespace so a test can pin
 /// it without a client, matching `NativeCoffeeContract` next door.
 enum NativePlanContract {
@@ -2208,6 +2334,9 @@ struct NativePlanDetailSheet: View {
     @State private var itinerary: NativePlanItinerary?
     /// Photo, hours at the stop's time and how to book each place. Info only.
     @State private var stopDetails: NativePlanStopDetails?
+    /// The member's own flights, and friends' shared ones.
+    @State private var flights: NativePlanFlights?
+    @State private var showAddFlight = false
     /// Typical summaries for stops that already name a venue. Info only.
     @State private var bestTimeSummaries: [String: String] = [:]
     /// Identifies the newest reload so an older one that finishes later is
@@ -2478,6 +2607,9 @@ struct NativePlanDetailSheet: View {
         .sheet(item: $showingOffers) { ask in
             NativePlanOffersSheet(ask: ask, accept: { offer in await take(offer, from: ask) })
         }
+        .sheet(isPresented: $showAddFlight, onDismiss: { Task { await reload() } }) {
+            NativePlanAddFlightSheet(planID: planID, api: NativePlanFlightsAPI(client: authorizedClient()))
+        }
         .sheet(isPresented: $showEdit) {
             if let plan {
                 NativePlanEditSheet(plan: plan) { input in await saveEdit(input) }
@@ -2664,6 +2796,66 @@ struct NativePlanDetailSheet: View {
         NativePlanDisplay.visibleParticipants(plan.participants).firstIndex { $0.userId == seat.userId } ?? 0
     }
 
+    @ViewBuilder private var flightsSection: some View {
+        let list = flights?.flights ?? []
+        if !list.isEmpty || (isLive && flights?.tracking == true) {
+            sectionHeader("Flights")
+            VStack(alignment: .leading, spacing: 8) {
+                ForEach(list) { flight in flightRow(flight) }
+                if isLive && flights?.tracking == true {
+                    Button { showAddFlight = true } label: {
+                        Label("Add your flight", systemImage: "airplane")
+                            .font(.subheadline.weight(.bold)).foregroundColor(NativeTheme.cyan)
+                            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain).disabled(busy)
+                    .accessibilityIdentifier("native-plan-add-flight")
+                }
+            }
+            .accessibilityIdentifier("native-plan-flights")
+        }
+    }
+
+    private func flightRow(_ flight: NativePlanFlight) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(NativePlanFlightDisplay.title(flight)).font(.subheadline.weight(.bold)).foregroundColor(NativeTheme.textPrimary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 8)
+                Text(NativePlanFlightDisplay.status(flight)).font(.caption.weight(.bold))
+                    .foregroundColor(flight.cancelled || flight.departureDelayMins >= 5 ? NativeTheme.orange : NativeTheme.textSecondary)
+            }
+            Text(NativePlanFlightDisplay.times(flight)).font(.footnote.weight(.semibold)).foregroundColor(NativeTheme.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+            ForEach(NativePlanFlightDisplay.ownerLines(flight), id: \.self) { line in
+                Text(line).font(.footnote.weight(.semibold)).foregroundColor(NativeTheme.textPrimary)
+            }
+            if let warning = NativePlanFlightDisplay.warning(flight) {
+                Text(warning).font(.footnote.weight(.semibold)).foregroundColor(NativeTheme.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("native-plan-flight-warning-\(flight.id)")
+            }
+            if flight.mine {
+                Toggle(isOn: Binding(get: { flight.sharedWithPlan }, set: { shared in Task { await setFlightSharing(flight, shared) } })) {
+                    Text("Share with the Plan").font(.footnote.weight(.semibold)).foregroundColor(NativeTheme.textSecondary)
+                }
+                .tint(NativeTheme.cyan).frame(minHeight: 44).disabled(busy)
+                .accessibilityHint("Friends on this Plan see the flight's times and delays, never your gate.")
+                .accessibilityIdentifier("native-plan-flight-share-\(flight.id)")
+                Button(role: .destructive) { Task { await removeFlight(flight) } } label: {
+                    Text("Remove flight").font(.footnote.weight(.semibold)).frame(minHeight: 44, alignment: .leading)
+                }
+                .buttonStyle(.plain).foregroundColor(NativeTheme.orange).disabled(busy)
+                .accessibilityIdentifier("native-plan-flight-remove-\(flight.id)")
+            }
+        }
+        .padding(12)
+        .background(planRowBackground)
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .accessibilityIdentifier("native-plan-flight-\(flight.id)")
+    }
+
     @ViewBuilder private func content(for plan: NativePlan) -> some View {
         planCard(plan)
 
@@ -2700,6 +2892,8 @@ struct NativePlanDetailSheet: View {
             sectionHeader("Timeline")
             NativePlanTimelineView(itinerary: itinerary, points: NativePlanDisplay.timelinePoints(plan.items), bestTimeSummaries: bestTimeSummaries)
         }
+
+        flightsSection
 
         if !plan.openNeeds.isEmpty {
             sectionHeader("Still open")
@@ -3230,6 +3424,8 @@ struct NativePlanDetailSheet: View {
         guard loadGeneration == token else { return }
         await loadStopDetails(token)
         guard loadGeneration == token else { return }
+        await loadFlights(token)
+        guard loadGeneration == token else { return }
         await loadBestTimeSummaries(token)
         guard loadGeneration == token else { return }
         await loadAsks()
@@ -3268,6 +3464,31 @@ struct NativePlanDetailSheet: View {
         guard sessionStore.canAttachBearerToken, let plan, plan.items.contains(where: { $0.placeId != nil }) else { stopDetails = nil; return }
         guard let fetched = try? await api().stopDetails(planID), loadGeneration == token else { return }
         stopDetails = fetched
+    }
+
+    /// Kept on failure, like stop details, so a dropped request does not hide a flight.
+    private func loadFlights(_ token: UUID) async {
+        guard sessionStore.canAttachBearerToken else { flights = nil; return }
+        guard let fetched = try? await NativePlanFlightsAPI(client: authorizedClient()).list(planID), loadGeneration == token else { return }
+        flights = fetched
+    }
+
+    private func setFlightSharing(_ flight: NativePlanFlight, _ shared: Bool) async {
+        do {
+            try await NativePlanFlightsAPI(client: authorizedClient()).setSharing(flight.id, shared: shared)
+            await reload()
+        } catch {
+            errorMessage = NativePlanDemandFailure.message(for: error)
+        }
+    }
+
+    private func removeFlight(_ flight: NativePlanFlight) async {
+        do {
+            try await NativePlanFlightsAPI(client: authorizedClient()).remove(flight.id)
+            await reload()
+        } catch {
+            errorMessage = NativePlanDemandFailure.message(for: error)
+        }
     }
 
     /// The summary sits under an arrival time the timeline already shows.
@@ -4394,5 +4615,62 @@ struct NativePlanNeedsPlaceView: View {
         .padding(18)
         .background(NativeDeepSpaceGround())
         .preferredColorScheme(.dark)
+    }
+}
+
+
+/// Adds the member's own flight from the number and date on their ticket.
+struct NativePlanAddFlightSheet: View {
+    let planID: String
+    let api: NativePlanFlightsAPI
+    @Environment(\.dismiss) private var dismiss
+    @State private var number = ""
+    @State private var day = Date()
+    @State private var share = false
+    @State private var saving = false
+    @State private var message: String?
+
+    private var trimmed: String { number.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    var body: some View {
+        NavigationView {
+            Form {
+                Section(footer: Text("Use the flight number and date on your ticket. Bytspot follows it on FlightAware and tells you when to leave, about delays and about gate changes.")) {
+                    TextField("Flight number, e.g. DL 1234", text: $number)
+                        .textInputAutocapitalization(.characters).autocorrectionDisabled()
+                        .accessibilityIdentifier("native-plan-flight-number")
+                    DatePicker("Departure date", selection: $day, in: Calendar.current.startOfDay(for: Date())..., displayedComponents: .date)
+                        .accessibilityIdentifier("native-plan-flight-date")
+                }
+                Section(footer: Text("Off: only you see it and get its reminders. On: friends on this Plan see its times and delays, never your gate.")) {
+                    Toggle("Share with the Plan", isOn: $share).tint(NativeTheme.cyan)
+                        .accessibilityIdentifier("native-plan-flight-share")
+                }
+                if let message {
+                    Text(message).foregroundColor(NativeTheme.orange).accessibilityIdentifier("native-plan-flight-error")
+                }
+            }
+            .navigationTitle("Add your flight")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(saving ? "Finding…" : "Add") { Task { await save() } }
+                        .disabled(saving || trimmed.count < 3)
+                        .accessibilityIdentifier("native-plan-flight-save")
+                }
+            }
+        }
+    }
+
+    @MainActor private func save() async {
+        saving = true
+        defer { saving = false }
+        do {
+            _ = try await api.add(planID: planID, flight: trimmed, date: NativePlanFlightDisplay.dayString(day), share: share)
+            dismiss()
+        } catch {
+            message = NativePlanDemandFailure.message(for: error)
+        }
     }
 }

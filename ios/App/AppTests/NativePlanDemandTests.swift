@@ -216,6 +216,28 @@ final class NativePlanDemandTests: XCTestCase {
         XCTAssertNil(NativePlanDisplay.stopBooking(cancelled, details: grill))
     }
 
+    func testAFlightReadsInTheAirportsOwnTimeAndAFriendsShowsNoGate() throws {
+        let json = #"{"tracking":true,"flights":[{"id":"f1","mine":true,"ownerName":null,"ident":"DL1234","airline":"Delta","origin":{"iata":"ATL","name":"Hartsfield","timeZone":"America/New_York"},"destination":{"iata":"LAX","name":"LAX","timeZone":"America/Los_Angeles"},"departsAt":"2026-12-12T21:40:00.000Z","arrivesAt":"2026-12-13T02:10:00.000Z","departureDelayMins":40,"arrivalDelayMins":35,"status":"Scheduled","cancelled":false,"landed":false,"gate":"B12","terminal":"S","leaveBy":"2026-12-12T18:55:00.000Z","sharedWithPlan":false,"checkedAt":"2026-12-12T15:00:00.000Z","landsAfterPlanStarts":null,"leavesBeforePlanEnds":null},{"id":"f2","mine":false,"ownerName":"Ama","ident":"UA88","airline":null,"origin":{"iata":"EWR","name":null,"timeZone":"America/New_York"},"destination":{"iata":"ATL","name":null,"timeZone":"America/New_York"},"departsAt":"2026-12-12T20:00:00.000Z","arrivesAt":"2026-12-12T23:30:00.000Z","departureDelayMins":0,"arrivalDelayMins":0,"status":null,"cancelled":false,"landed":false,"gate":null,"terminal":null,"leaveBy":null,"sharedWithPlan":true,"checkedAt":null,"landsAfterPlanStarts":{"reachAt":"2026-12-13T00:40:00.000Z"},"leavesBeforePlanEnds":null}]}"#
+        let decoded = try JSONDecoder().decode(NativePlanFlights.self, from: Data(json.utf8))
+        let mine = decoded.flights[0]
+        XCTAssertEqual(NativePlanFlightDisplay.title(mine), "DL 1234 · ATL → LAX")
+        XCTAssertEqual(NativePlanFlightDisplay.times(mine), "Leaves Sat 4:40 PM · Lands Sat 6:10 PM", "each end at its own airport's clock")
+        XCTAssertEqual(NativePlanFlightDisplay.status(mine), "Delayed 40 min")
+        XCTAssertEqual(NativePlanFlightDisplay.ownerLines(mine), ["Leave for ATL by Sat 1:55 PM", "Gate B12 · Terminal S"])
+
+        let friend = decoded.flights[1]
+        XCTAssertEqual(NativePlanFlightDisplay.title(friend), "Ama's flight · UA 88 · EWR → ATL")
+        XCTAssertEqual(NativePlanFlightDisplay.status(friend), "Scheduled", "not yet checked live")
+        XCTAssertEqual(NativePlanFlightDisplay.ownerLines(friend), [], "no leave-by or gate for someone else's flight")
+        XCTAssertEqual(NativePlanFlightDisplay.warning(friend), "Ama would reach the Plan around Sat 7:40 PM, after it starts.")
+        XCTAssertNil(NativePlanFlightDisplay.warning(mine))
+
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "America/Los_Angeles")!
+        XCTAssertEqual(NativePlanFlightDisplay.dayString(ISO8601DateFormatter().date(from: "2026-12-13T05:00:00Z")!, calendar: calendar), "2026-12-12",
+                       "the date the member picked on their own calendar")
+    }
+
     // MARK: - Contract with the server
 
     func testTheClientDoesNotDecideWhichNeedsCanBeAsked() throws {

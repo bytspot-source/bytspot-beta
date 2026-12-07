@@ -7754,7 +7754,7 @@ private struct NativeHomeDashboardView: View {
 
     private var launchRecommendationPicks: [LaunchRecommendationPick] {
         if let picks = serverRecommendations?.forYou, !picks.isEmpty {
-            return picks.prefix(3).map { LaunchRecommendationPick(recommended: $0, venue: recommendedVenue($0)) }
+            return serverPickOrder(picks).map { LaunchRecommendationPick(recommended: $0, venue: recommendedVenue($0)) }
         }
         return Self.rankedLaunchPicks(from: regionalSnapshot, location: locationStore.coordinate, intent: launchIntent, walk: launchWalkPreference, crew: launchCrewPreference, preferences: preferenceFilter)
     }
@@ -7853,6 +7853,13 @@ private struct NativeHomeDashboardView: View {
         return nil
     }
 
+    /// The rotated lead first, then the next two, so the card's name, reason and
+    /// photo are all the lead's and the two rows under it are other places.
+    private func serverPickOrder(_ picks: [NativeRecommendedPlace]) -> [NativeRecommendedPlace] {
+        let lead = rotatedServerPick?.id
+        return NativeLeadRotation.leadFirst(Array(picks.prefix(NativeLeadRotation.homePool)), isLead: { recommendedVenue($0).id == lead })
+    }
+
     /// The server's picks take turns by part of the day; a closed one sits out.
     private var rotatedServerPick: NativeVenueSummary? {
         let venues = (serverRecommendations?.forYou ?? []).prefix(NativeLeadRotation.homePool).map(recommendedVenue)
@@ -7864,6 +7871,11 @@ private struct NativeHomeDashboardView: View {
     /// The pick's own photo, else an example for its kind, else Google's.
     private var homePickChoice: NativeExamplePhoto.Choice? {
         homePick.flatMap { NativeExamplePhoto.choice(for: $0.venue) }
+    }
+
+    /// The photo only while it is the named pick's own, so a new pick never wears the last one's photo while its own loads.
+    private var currentHomePickPhoto: UIImage? {
+        homePickPhotoChoice == homePickChoice ? homePickPhoto : nil
     }
 
     /// A real pick leads Home only with a sharp photo. Otherwise the stock photo card leads.
@@ -8676,7 +8688,7 @@ private struct NativeHomeDashboardView: View {
                     eyebrow: Self.aiPickEyebrow,
                     eyebrowIcon: "sparkles",
                     eyebrowColor: NativeTheme.purple,
-                    reason: serverRecommendations?.forYou.first.map(NativeHomeRegionPresentation.serverPickReason) ?? NativeHomeRegionPresentation.serverRecommendationsWhy,
+                    reason: serverPickOrder(serverRecommendations?.forYou ?? []).first.map(NativeHomeRegionPresentation.serverPickReason) ?? NativeHomeRegionPresentation.serverRecommendationsWhy,
                     crowdEmoji: crowdEmoji(lead.venue.crowd),
                     crowdLabel: lead.badge,
                     categoryEmoji: categoryEmoji(lead.venue.discoverType),
@@ -8685,7 +8697,7 @@ private struct NativeHomeDashboardView: View {
                     secondaryCTATitle: Self.aiPickSecondaryCTA,
                     primaryAction: { routeToServerPick(lead.venue) },
                     secondaryAction: { aiPickDetailVenue = lead.venue },
-                    photo: homePickPhoto,
+                    photo: currentHomePickPhoto,
                     photoIsExample: homePickPhotoChoice?.isExample == true
                 )
                 ForEach(Array(launchRecommendationPicks.dropFirst().prefix(2))) { pick in
@@ -8739,7 +8751,7 @@ private struct NativeHomeDashboardView: View {
                 secondaryCTATitle: Self.aiPickSecondaryCTA,
                 primaryAction: { triggerPrimaryAIPick(card: card, venue: venue) },
                 secondaryAction: { openAIPickDetails(card: card, venue: venue) },
-                photo: homePickPhoto,
+                photo: currentHomePickPhoto,
                 photoIsExample: homePickPhotoChoice?.isExample == true
             )
             .accessibilityIdentifier("native-home-ai-pick")
@@ -8759,7 +8771,7 @@ private struct NativeHomeDashboardView: View {
                 secondaryCTATitle: Self.aiPickSecondaryCTA,
                 primaryAction: { triggerTypicalPlan(plan, venue: venue) },
                 secondaryAction: { aiPickDetailVenue = venue },
-                photo: homePickPhoto,
+                photo: currentHomePickPhoto,
                 photoIsExample: homePickPhotoChoice?.isExample == true
             )
             .accessibilityIdentifier("native-home-typical-plan")
@@ -25633,6 +25645,14 @@ enum NativeLeadRotation {
     }
 
     /// Places that suit the part of the day go first; closed places drop out.
+    /// The lead, then the rest in their own order, three at most. Without a lead the order is unchanged.
+    static func leadFirst<T>(_ items: [T], isLead: (T) -> Bool, count: Int = 3) -> [T] {
+        guard let index = items.firstIndex(where: isLead) else { return Array(items.prefix(count)) }
+        var ordered = items
+        let lead = ordered.remove(at: index)
+        return Array(([lead] + ordered).prefix(count))
+    }
+
     static func homeChoice<T>(_ items: [T], moment: NativeHomeMoment, type: (T) -> String, isClosed: (T) -> Bool) -> T? {
         let open = items.prefix(homePool).filter { !isClosed($0) }
         let pool = open.isEmpty ? Array(items.prefix(1)) : open

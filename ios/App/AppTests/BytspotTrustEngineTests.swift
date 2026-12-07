@@ -7130,6 +7130,16 @@ final class NativeAuthLaunchInputTests: XCTestCase {
         XCTAssertNotEqual(NativeLeadRotation.homeChoice(picks, moment: moment(28, 8), type: \.type, isClosed: \.closed)?.id, "bar", "no bar leads the morning")
     }
 
+    func testTheHomePickCardNamesThePlaceWhosePhotoItShows() {
+        let picks = ["a", "b", "c", "d", "e"]
+        // The rotated lead is named first, so its name, reason and photo agree, and the two rows under it are other places.
+        XCTAssertEqual(NativeLeadRotation.leadFirst(picks, isLead: { $0 == "c" }), ["c", "a", "b"])
+        XCTAssertEqual(NativeLeadRotation.leadFirst(picks, isLead: { $0 == "a" }), ["a", "b", "c"])
+        XCTAssertEqual(NativeLeadRotation.leadFirst(picks, isLead: { $0 == "e" }), ["e", "a", "b"])
+        XCTAssertEqual(NativeLeadRotation.leadFirst(picks, isLead: { _ in false }), ["a", "b", "c"], "no lead keeps the server's order")
+        XCTAssertEqual(NativeLeadRotation.leadFirst(["a"], isLead: { $0 == "a" }), ["a"])
+    }
+
     func testHomeFeaturedServiceAndPaceFollowTheClock() {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(identifier: "America/New_York")!

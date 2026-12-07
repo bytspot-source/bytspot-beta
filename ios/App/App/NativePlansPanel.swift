@@ -611,6 +611,13 @@ struct NativePlanFlightsAPI {
 }
 
 enum NativePlanFlightDisplay {
+    static let trackingOffNote = "Flight tracking isn't switched on yet. Check back soon."
+
+    /// Getting there (Move in Discover) is the need a flight answers. Parking also files under Move but is not one.
+    static func offersFlight(forNeed need: String) -> Bool {
+        need == "mobility"
+    }
+
     /// "DL 1234" for "DL1234".
     static func spokenIdent(_ ident: String) -> String {
         guard let range = ident.range(of: "^([A-Z]{3}|[A-Z0-9]{2})(?=[0-9])", options: .regularExpression) else { return ident }
@@ -2798,22 +2805,33 @@ struct NativePlanDetailSheet: View {
 
     @ViewBuilder private var flightsSection: some View {
         let list = flights?.flights ?? []
-        if !list.isEmpty || (isLive && flights?.tracking == true) {
+        if !list.isEmpty || isLive {
             sectionHeader("Flights")
             VStack(alignment: .leading, spacing: 8) {
                 ForEach(list) { flight in flightRow(flight) }
-                if isLive && flights?.tracking == true {
-                    Button { showAddFlight = true } label: {
-                        Label("Add your flight", systemImage: "airplane")
-                            .font(.subheadline.weight(.bold)).foregroundColor(NativeTheme.cyan)
-                            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain).disabled(busy)
-                    .accessibilityIdentifier("native-plan-add-flight")
-                }
+                if isLive { addFlightButton(id: "native-plan-add-flight") }
             }
             .accessibilityIdentifier("native-plan-flights")
+        }
+    }
+
+    /// Always where a member looks for it. While flight tracking is off it says so rather than disappearing.
+    @ViewBuilder private func addFlightButton(id: String) -> some View {
+        let tracking = flights?.tracking != false
+        VStack(alignment: .leading, spacing: 2) {
+            Button { showAddFlight = true } label: {
+                Label("Add your flight", systemImage: "airplane")
+                    .font(.subheadline.weight(.bold)).foregroundColor(tracking ? NativeTheme.cyan : NativeTheme.textTertiary)
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain).disabled(busy || !tracking)
+            .accessibilityIdentifier(id)
+            if !tracking {
+                Text(NativePlanFlightDisplay.trackingOffNote)
+                    .font(.footnote.weight(.semibold)).foregroundColor(NativeTheme.textTertiary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
     }
 
@@ -2904,6 +2922,10 @@ struct NativePlanDetailSheet: View {
                         // Only the creator may ask: the request is raised in
                         // their name and counts against their open limit.
                         if isCreator { askRow(plan: plan, need: need) }
+                        // Getting there is Move in Discover; a flight is how many members get there.
+                        if isLive && NativePlanFlightDisplay.offersFlight(forNeed: need) {
+                            addFlightButton(id: "native-plan-need-add-flight")
+                        }
                     }
                 }
                 // Without this the list reads as outstanding arrangements

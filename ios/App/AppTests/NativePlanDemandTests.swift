@@ -238,6 +238,11 @@ final class NativePlanDemandTests: XCTestCase {
                        "the date the member picked on their own calendar")
     }
 
+    func testGettingThereIsWhereAFlightIsAdded() {
+        XCTAssertTrue(NativePlanFlightDisplay.offersFlight(forNeed: "mobility"), "Getting there, filed under Move")
+        for need in ["coffee", "dining", "nightlife", "stay", "parking"] { XCTAssertFalse(NativePlanFlightDisplay.offersFlight(forNeed: need), need) }
+    }
+
     // MARK: - Contract with the server
 
     func testTheClientDoesNotDecideWhichNeedsCanBeAsked() throws {

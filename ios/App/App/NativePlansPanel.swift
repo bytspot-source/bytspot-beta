@@ -1154,6 +1154,8 @@ enum NativePlanDisplay {
     }
 
     /// The stock photo on a need's chip. It stands for the kind of thing, never a particular place.
+    /// NeedChips photos are under the Unsplash licence (unsplash.com/license), by images.unsplash.com id:
+    /// parking 1637970067784-927e66e07e36, flight 1721934175045-54856f1087cf.
     static func needImage(_ need: String) -> String? {
         switch need {
         case "coffee": return "HomeServices/morning-coffee"

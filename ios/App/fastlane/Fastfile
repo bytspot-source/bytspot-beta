@@ -2,7 +2,7 @@ require "shellwords"
 require "spaceship"
 
 APP_IDENTIFIER = "com.bytspot.app"
-DEFAULT_IOS_RELEASE_NOTES = "Hosted parties now show their own cover photo on Discover, the same one you see when you open them. Creating an account is now better protected against fake and automated sign-ups."
+DEFAULT_IOS_RELEASE_NOTES = "Plan with friends more easily. Every place on a Plan now shows its photo, rating and whether it's open at your time, with a button to book, visit the website or call. Choose what your Plan still needs from new photo tiles, including Flight: add your flight and Bytspot tells you when to leave, about delays and gate changes, and warns you if a late landing would make you miss the Plan. Bytspot partners now show a partner badge on Discover, hosted parties show their own cover photo, and the top card on Home always shows the place it names. Notifications now play the Bytspot tone. Party check-in at the door is faster, and sign-up is better protected against fake accounts. Spots without a photo of their own show a fitting example photo, labelled as one."
 
 def required_env!(name)
   value = ENV[name].to_s.strip

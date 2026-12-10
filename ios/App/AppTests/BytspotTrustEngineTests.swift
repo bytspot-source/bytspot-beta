@@ -7729,8 +7729,9 @@ final class NativePlanBookablesContractTests: XCTestCase {
         var booked = item
         booked.booked = true
         XCTAssertEqual(NativePlanDisplay.stopDetail(booked), "Dinner · Booked")
-        XCTAssertEqual(NativePlanDisplay.emptyStopsLabel(isCreator: true), "What would you like to do?")
-        XCTAssertEqual(NativePlanDisplay.emptyStopsLabel(isCreator: false), "The host hasn’t added anything yet.")
+        XCTAssertEqual(NativePlanDisplay.emptyStopsLabel(canAddStop: true), "Add your first stop to start the itinerary.")
+        XCTAssertEqual(NativePlanDisplay.emptyStopsLabel(canAddStop: false), "No stops have been added to this Plan.",
+                       "A guest or the host of a closed Plan must not be told to use an unavailable action.")
     }
 
     func testPlanJoinAsksSignedOutHolderToSignInThenResumesTheJoin() {
@@ -8062,6 +8063,52 @@ final class NativePlanBookablesContractTests: XCTestCase {
         }
     }
 
+    func testPinnedPlanSubmissionDoesNotReplayARefusalUnderAnotherAccount() async throws {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [NativePartyURLProtocolStub.self]
+        let session = URLSession(configuration: configuration)
+        let previousRenewer = BytspotAPIClient.sessionRenewer
+        defer {
+            BytspotAPIClient.sessionRenewer = previousRenewer
+            NativePartyURLProtocolStub.handler = nil
+            session.invalidateAndCancel()
+        }
+        let credential = UUID().uuidString
+        let client = BytspotAPIClient(baseURL: URL(string: "https://party.test")!, urlSession: session).pinned(to: credential)
+        BytspotAPIClient.sessionRenewer = { _ in XCTFail("A pinned write must not ask for a different credential"); return nil }
+        var writes = 0
+        NativePartyURLProtocolStub.handler = { request in
+            writes += 1
+            XCTAssertTrue(BytspotAPIClient.bearerToken(in: request) == credential)
+            return (401, Data())
+        }
+        do {
+            _ = try await NativePlanAPI(client: client).create(create())
+            XCTFail("A refused create must not succeed")
+        } catch BytspotAPIClient.APIError.server(let status, _) { XCTAssertEqual(status, 401) }
+        XCTAssertEqual(writes, 1)
+    }
+
+    func testStopDetailsOptsIntoManualListings() async throws {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [NativePartyURLProtocolStub.self]
+        let session = URLSession(configuration: configuration)
+        defer { NativePartyURLProtocolStub.handler = nil; session.invalidateAndCancel() }
+        let api = NativePlanAPI(client: BytspotAPIClient(baseURL: URL(string: "https://party.test")!, urlSession: session))
+        NativePartyURLProtocolStub.handler = { request in
+            XCTAssertEqual(request.httpMethod, "GET")
+            XCTAssertEqual(request.url?.path, "/trpc/plans.stopDetails")
+            let components = try XCTUnwrap(URLComponents(url: try XCTUnwrap(request.url), resolvingAgainstBaseURL: false))
+            let input = try XCTUnwrap(components.queryItems?.first { $0.name == "input" }?.value)
+            let fields = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(input.utf8)) as? [String: Any])
+            XCTAssertEqual(fields["planId"] as? String, "itinerary")
+            XCTAssertEqual(fields["includeManualListings"] as? Bool, true)
+            return (200, Data(#"{"result":{"data":{"stops":[{"itemId":"inn","placeId":null,"booking":{"kind":"website","label":"Book here","url":"https://inn.example"}}]}}}"#.utf8))
+        }
+        let details = try await api.stopDetails("itinerary")
+        XCTAssertEqual(details.byItem["inn"]?.booking?.kind, "website")
+    }
+
     func testAPIQueriesCatalogAndOnlyUsesPlanMutationsForSelections() async throws {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [NativePartyURLProtocolStub.self]
@@ -8211,7 +8258,8 @@ final class NativePlanInviteRegressionTests: XCTestCase {
         XCTAssertTrue(sheet.contains("if let failure = await onInvite(person.id)"))
         XCTAssertTrue(sheet.contains("guard busyID == nil"))
         XCTAssertTrue(sheet.contains("participantIDs.contains(person.id)"))
-        XCTAssertTrue(source.contains("Button(action: { showInvite = true })"))
+        XCTAssertTrue(source.contains("showInvite = true"))
+        XCTAssertTrue(source.contains(".accessibilityIdentifier(\"native-plan-invite\")"))
         XCTAssertTrue(source.contains(".sheet(isPresented: $showInvite)"))
         XCTAssertTrue(source.contains(".task(id: sessionStore.authenticatedUserID) { await loadConnections() }"))
         XCTAssertFalse(source.contains("await reload(); await loadConnections()"), "Prime Path must not delay connection loading.")
@@ -8848,16 +8896,19 @@ final class NativePlanCreateTests: XCTestCase {
         XCTAssertEqual(NativePlanDisplay.actionFailureMessage(for: URLError(.notConnectedToInternet)), "We couldn't connect. Check your internet and try again.")
     }
 
-    func testAPlanSaysWhenItCloses() {
-        let now = Date()
+    func testAPlanSaysWhenItClosesAndWhoCanFinalizeIt() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let deadline = now.addingTimeInterval(3_600)
+        let when = deadline.formatted(date: .abbreviated, time: .shortened)
         let iso = ISO8601DateFormatter()
         var proposed = editablePlan()
-        proposed.expiresAt = iso.string(from: now.addingTimeInterval(3_600))
-        XCTAssertTrue(NativePlanDisplay.closesLabel(proposed, now: now)?.hasPrefix("Confirm by") == true)
+        proposed.expiresAt = iso.string(from: deadline)
+        XCTAssertEqual(NativePlanDisplay.closesLabel(proposed, isCreator: true, now: now), "Finalize the itinerary by \(when) or this Plan expires.")
+        XCTAssertEqual(NativePlanDisplay.closesLabel(proposed, isCreator: false, now: now), "This Plan expires \(when) unless the host finalizes the itinerary.")
         proposed.expiresAt = iso.string(from: now.addingTimeInterval(-60))
-        XCTAssertNil(NativePlanDisplay.closesLabel(proposed, now: now), "A deadline already past is the Expired state, not a warning.")
+        XCTAssertNil(NativePlanDisplay.closesLabel(proposed, isCreator: true, now: now), "A deadline already past is the Expired state, not a warning.")
         proposed.expiresAt = nil
-        XCTAssertNil(NativePlanDisplay.closesLabel(proposed, now: now))
+        XCTAssertNil(NativePlanDisplay.closesLabel(proposed, isCreator: false, now: now))
     }
 
     func testAJoinFailureIsOnlyAClosedLinkWhenTheServerSaysSo() {

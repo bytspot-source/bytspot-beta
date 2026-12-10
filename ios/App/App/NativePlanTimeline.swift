@@ -141,18 +141,24 @@ enum NativePlanTimelineDisplay {
 
     /// "7:00 PM – 8:30 PM", or "About 7:00 PM – 8:30 PM" when Bytspot placed it.
     static func timeLabel(_ stop: NativePlanItinerary.Stop, timeZone: TimeZone = .current) -> String? {
-        guard let arrive = date(stop.arriveAt) else { return nil }
-        var range = clock(arrive, timeZone: timeZone)
-        if let leave = date(stop.leaveAt) { range += " – " + clock(leave, timeZone: timeZone) }
+        guard let range = clockRange(stop, timeZone: timeZone) else { return nil }
         return stop.time == "set" ? range : "About " + range
     }
 
-    static func timeSourceLabel(_ stop: NativePlanItinerary.Stop) -> String? {
+    /// The card labels the estimate separately from the clock range.
+    static func clockRange(_ stop: NativePlanItinerary.Stop, timeZone: TimeZone) -> String? {
+        guard let arrive = date(stop.arriveAt) else { return nil }
+        var range = clock(arrive, timeZone: timeZone)
+        if let leave = date(stop.leaveAt) { range += " – " + clock(leave, timeZone: timeZone) }
+        return range
+    }
+
+    static func timeSourceLabel(_ stop: NativePlanItinerary.Stop, isCreator: Bool = true) -> String? {
         guard stop.time == "set" else { return nil }
         switch stop.timeSource {
         case "offer": return "Time set by the booking"
         case "party": return "Party start time"
-        case "guestBooking": return "The time you booked"
+        case "guestBooking": return isCreator ? "The time you reported" : "Time reported by the host"
         default: return nil
         }
     }
@@ -225,20 +231,23 @@ enum NativePlanTimelineETA {
     static func legs(
         for itinerary: NativePlanItinerary,
         points: [String: CLLocationCoordinate2D],
+        origin: CLLocationCoordinate2D? = nil,
         now: Date = Date(),
         estimator: Estimator = NativePlanTimelineETA.appleMaps
     ) async -> [String: NativePlanTimelineLeg] {
         var legs: [String: NativePlanTimelineLeg] = [:]
         var asked = 0
-        for (previous, stop) in zip(itinerary.stops, itinerary.stops.dropFirst()) {
-            guard asked < maxLegs, let from = points[previous.itemId], let to = points[stop.itemId] else { continue }
+        for (index, stop) in itinerary.stops.enumerated() {
+            let previous = index > 0 ? itinerary.stops[index - 1] : nil
+            let source = index == 0 ? origin : previous.flatMap { points[$0.itemId] }
+            guard asked < maxLegs, let from = source, let to = points[stop.itemId] else { continue }
             if Task.isCancelled { break }
             asked += 1
             let meters = stop.travel?.meters
                 ?? CLLocation(latitude: from.latitude, longitude: from.longitude)
                     .distance(from: CLLocation(latitude: to.latitude, longitude: to.longitude))
             let mode = NativePlanTimelineDisplay.mode(forMeters: meters)
-            let departure = NativePlanTimelineDisplay.date(previous.leaveAt).flatMap { $0 > now ? $0 : nil }
+            let departure = NativePlanTimelineDisplay.date(previous?.leaveAt).flatMap { $0 > now ? $0 : nil }
             guard let seconds = await estimator(from, to, mode, departure), seconds.isFinite, seconds >= 0 else { continue }
             legs[stop.itemId] = NativePlanTimelineLeg(minutes: Int((seconds / 60).rounded(.up)), mode: mode)
         }
@@ -262,110 +271,40 @@ enum NativePlanTimelineETA {
     }
 }
 
-/// The Timeline section in the Plan detail sheet.
-struct NativePlanTimelineView: View {
-    let itinerary: NativePlanItinerary
-    let points: [String: CLLocationCoordinate2D]
-    /// Typical summaries keyed by stop id. Empty leaves the arrival clock as it was.
-    var bestTimeSummaries: [String: String] = [:]
-    var estimator: NativePlanTimelineETA.Estimator = NativePlanTimelineETA.appleMaps
-    @State private var legs: [String: NativePlanTimelineLeg] = [:]
+/// Timing belongs to the item it describes, not to a second list of stops.
+struct NativePlanStopTiming: View {
+    let stop: NativePlanItinerary.Stop
+    let apple: NativePlanTimelineLeg?
+    let bestTime: String?
+    let fromPlanLocation: Bool
+    let isCreator: Bool
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            if itinerary.status == "needsStart" {
-                Text("Add a start time to see when each stop happens.")
-                    .font(.footnote.weight(.semibold)).foregroundColor(NativeTheme.textSecondary)
-                    .accessibilityIdentifier("native-plan-timeline-needs-start")
-            } else if let note = NativePlanTimeZone.note(NativePlanTimeZone.zone(itinerary.timeZone)) {
-                Text(note).font(.footnote.weight(.semibold)).foregroundColor(NativeTheme.textSecondary)
-                    .accessibilityIdentifier("native-plan-timeline-time-zone")
+        VStack(alignment: .leading, spacing: 4) {
+            if let bestTime {
+                Text(bestTime).accessibilityIdentifier("native-plan-best-time-\(stop.itemId)")
             }
-            ForEach(Array(itinerary.stops.enumerated()), id: \.element.id) { index, stop in
-                if index > 0 { travelRow(stop) }
-                stopRow(stop, number: index + 1)
+            if let source = NativePlanTimelineDisplay.timeSourceLabel(stop, isCreator: isCreator) { Text(source) }
+            if stop.lengthMins > 0 { Text(NativePlanTimelineDisplay.lengthLabel(stop)) }
+            if let wait = NativePlanTimelineDisplay.waitLabel(stop) { Text(wait) }
+            travelRow
+            ForEach(stop.issues, id: \.self) { issue in
+                Label(issue, systemImage: "exclamationmark.triangle.fill").foregroundColor(NativeTheme.amber)
             }
-            if let order = NativePlanTimelineDisplay.suggestedOrderLabel(itinerary) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Shorter order").font(.system(size: 12, weight: .bold)).foregroundColor(NativeTheme.textPrimary)
-                    Text(order).font(.footnote).foregroundColor(NativeTheme.textSecondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .padding(10)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(NativeTheme.cyan.opacity(0.10)))
-                .accessibilityElement(children: .combine)
-                .accessibilityIdentifier("native-plan-timeline-suggested-order")
-            }
-            if let skipped = NativePlanTimelineDisplay.skippedLabel(itinerary) {
-                Text(skipped).font(.system(size: 11, weight: .semibold)).foregroundColor(NativeTheme.textTertiary)
-            }
-            Text("Times starting with About are estimates. Nothing is booked from this timeline.")
-                .font(.system(size: 11, weight: .semibold)).foregroundColor(NativeTheme.textTertiary)
-                .fixedSize(horizontal: false, vertical: true)
         }
-        .padding(14)
-        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color.white.opacity(0.06)))
-        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Color.white.opacity(0.10)))
-        .accessibilityIdentifier("native-plan-timeline")
-        .task(id: itinerary) {
-            legs = [:]
-            let fetched = await NativePlanTimelineETA.legs(for: itinerary, points: points, estimator: estimator)
-            if !Task.isCancelled { legs = fetched }
-        }
+        .font(.footnote).foregroundColor(NativeTheme.textSecondary)
+        .fixedSize(horizontal: false, vertical: true)
     }
 
-    @ViewBuilder private func stopRow(_ stop: NativePlanItinerary.Stop, number: Int) -> some View {
-        HStack(alignment: .top, spacing: 10) {
-            Text("\(number)")
-                .font(.system(size: 12, weight: .black)).foregroundColor(NativeTheme.textPrimary)
-                .frame(width: 22, height: 22)
-                .background(Circle().fill(NativeTheme.purple.opacity(0.35)))
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(stop.title).font(.system(size: 13, weight: .bold)).foregroundColor(NativeTheme.textPrimary)
-                if let time = NativePlanTimelineDisplay.timeLabel(stop, timeZone: NativePlanTimeZone.zone(itinerary.timeZone) ?? .current) {
-                    Text(time).font(.system(size: 12, weight: .semibold)).foregroundColor(NativeTheme.textPrimary)
-                    if let summary = bestTimeSummaries[stop.itemId], !summary.isEmpty {
-                        Text(summary)
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundColor(NativeTheme.textSecondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .accessibilityIdentifier("native-plan-best-time-\(stop.itemId)")
-                    }
-                }
-                Text(NativePlanTimelineDisplay.lengthLabel(stop)).font(.system(size: 11, weight: .semibold)).foregroundColor(NativeTheme.textSecondary)
-                if let source = NativePlanTimelineDisplay.timeSourceLabel(stop) {
-                    Text(source).font(.system(size: 11, weight: .semibold)).foregroundColor(NativeTheme.textTertiary)
-                }
-                if let wait = NativePlanTimelineDisplay.waitLabel(stop) {
-                    Text(wait).font(.system(size: 11, weight: .semibold)).foregroundColor(NativeTheme.textTertiary)
-                }
-                ForEach(stop.issues, id: \.self) { issue in
-                    Label(issue, systemImage: "exclamationmark.triangle.fill")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundColor(NativeTheme.amber)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-        }
-        .accessibilityElement(children: .combine)
-        .accessibilityIdentifier("native-plan-timeline-stop-\(stop.itemId)")
-    }
-
-    @ViewBuilder private func travelRow(_ stop: NativePlanItinerary.Stop) -> some View {
-        let apple = legs[stop.itemId]
+    @ViewBuilder private var travelRow: some View {
         if let label = NativePlanTimelineDisplay.travelLabel(stop.travel, apple: apple) {
             VStack(alignment: .leading, spacing: 2) {
-                Label(label, systemImage: (apple?.mode ?? NativePlanTimelineDisplay.mode(forMeters: stop.travel?.meters ?? 0)) == .walking ? "figure.walk" : "car.fill")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundColor(NativeTheme.textSecondary)
-                if let warning = NativePlanTimelineDisplay.travelWarning(stop.travel, apple: apple) {
-                    Text(warning).font(.system(size: 11, weight: .semibold)).foregroundColor(NativeTheme.amber)
+                Label(fromPlanLocation ? "From Plan location: \(label)" : label, systemImage: (apple?.mode ?? NativePlanTimelineDisplay.mode(forMeters: stop.travel?.meters ?? 0)) == .walking ? "figure.walk" : "car.fill")
+                if !fromPlanLocation, let warning = NativePlanTimelineDisplay.travelWarning(stop.travel, apple: apple) {
+                    Text(warning).foregroundColor(NativeTheme.amber)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
-            .padding(.leading, 32)
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier("native-plan-timeline-travel-\(stop.itemId)")
         }

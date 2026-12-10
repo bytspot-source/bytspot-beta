@@ -479,7 +479,7 @@ struct BytspotNativeShellView: View {
             VStack(spacing: 0) {
                 // A sibling row reserves space even while the tab scrolls.
                 // Only the background, not controls/content, ignores safe areas.
-                shellNavigationRow
+                if !isShowingPlanComposer { shellNavigationRow }
                 ZStack {
                     // Tabs stay alive once opened, so going back to one shows
                     // what was loaded, and where you were, instead of rebuilding it.
@@ -537,7 +537,7 @@ struct BytspotNativeShellView: View {
                 .onChange(of: selectedTab) { keepAlive($0) }
                 // Another account must not inherit kept screens.
                 .onChange(of: sessionStore.authenticatedUserID) { _ in keptAliveTabs = [] }
-                if Self.tabBarIsVisible(for: selectedTab) {
+                if showsShellTabBar {
                     BytspotNativeBottomTabBar(selectedTab: plainTabSelectionBinding, tier: activeTier)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -550,7 +550,7 @@ struct BytspotNativeShellView: View {
                     Spacer()
                     NativeReminderPermissionCard(pushService: pushService)
                         .padding(.horizontal, 16)
-                        .padding(.bottom, Self.tabBarIsVisible(for: selectedTab) ? 96 : 16)
+                        .padding(.bottom, showsShellTabBar ? 96 : 16)
                 }
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             }
@@ -827,7 +827,9 @@ struct BytspotNativeShellView: View {
     private func keptAliveTab<Content: View>(_ tab: BytspotNativeTab, @ViewBuilder content: () -> Content) -> some View {
         let active = selectedTab == tab
         return content()
-            .id(sessionStore.authenticatedUserID ?? "signed-out")
+            // Plan handles the one explicit guest-draft sign-in continuation
+            // itself. Other tabs, as before, rebuild for every account change.
+            .id(tab == .plan ? "plan-composer" : (sessionStore.authenticatedUserID ?? "signed-out"))
             .environment(\.nativeTabIsActive, active)
             .opacity(active ? 1 : 0)
             .allowsHitTesting(active)
@@ -1082,8 +1084,12 @@ struct BytspotNativeShellView: View {
         selectedTab = tab
     }
 
-    /// The bar is the way out of every tab, so Map — which has no bar — is the
-    /// only surface that needs a back control.
+    // Start Plan is a focused composer in a kept-alive tab. Its own Back and
+    // Close replace shell navigation without unmounting the draft for sign-in.
+    private var isShowingPlanComposer: Bool { selectedTab == .plan }
+    private var showsShellTabBar: Bool { !isShowingPlanComposer && Self.tabBarIsVisible(for: selectedTab) }
+
+    /// Outside a focused flow, Map needs its own way back.
     /// Host owns focused wizard chrome in both tab and sheet presentations.
     /// Other consumer tabs retain their existing Map and Profile shortcuts.
     @ViewBuilder private var shellNavigationRow: some View {
@@ -14355,7 +14361,7 @@ private enum NativeVenueGuestPromptAction: Equatable {
     case checkIn
 }
 
-private extension Notification.Name {
+extension Notification.Name {
     static let nativeAuthenticationCancelled = Notification.Name("bytspot.nativeAuthenticationCancelled")
 }
 

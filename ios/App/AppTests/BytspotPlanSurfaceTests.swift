@@ -7,6 +7,58 @@ import Testing
 /// say typical or estimated, and never live.
 @MainActor
 struct BytspotPlanSurfaceTests {
+    @Test func composerSwitchesSuggestionsButPreservesCustomTextAndAnEmptiedChecklist() throws {
+        let coffee = try #require(NativePlanDisplay.planTemplate(id: "coffee"))
+        var draft = NativePlanCreateSheet.IdeaDraft(template: coffee, tile: .eatDrink)
+        draft.choose(.eatDrink)
+        #expect(draft.name == coffee.title)
+        #expect(draft.needs == ["coffee"])
+        // A custom name can even match a later suggestion; that does not make it replaceable.
+        draft.name = NativePlanRailTile.stay.template.title
+        draft.toggleNeed("coffee")
+        draft.choose(.stay)
+        #expect(draft.idea == NativePlanRailTile.stay.template.intent)
+        #expect(draft.featuredTiles == [.explore, .eatDrink, .stay])
+        draft.idea = "Meet after the show."
+        draft.choose(.celebrate)
+        #expect(draft.name == NativePlanRailTile.stay.template.title)
+        #expect(draft.idea == "Meet after the show.")
+        #expect(draft.needs.isEmpty)
+    }
+
+    @Test func composerOnlyKeepsAnAnonymousDraftAcrossItsOwnSignIn() {
+        var draft = NativePlanTabView.DraftSession()
+        let guestID = draft.id
+        draft.beginSignIn(from: nil)
+        draft.accountChanged(to: "member")
+        #expect(draft.id == guestID)
+        draft.accountChanged(to: "another-member")
+        #expect(draft.id != guestID)
+        let memberID = draft.id
+        draft.accountChanged(to: nil)
+        #expect(draft.id != memberID)
+        let cancelledID = draft.id
+        draft.beginSignIn(from: nil)
+        draft.cancelSignIn()
+        draft.accountChanged(to: "member")
+        #expect(draft.id != cancelledID)
+    }
+
+    @Test func composerExplainsMissingFieldsAndClampsTypedTextToTheWireLimits() {
+        var draft = NativePlanCreateSheet.IdeaDraft()
+        draft.name = " "
+        #expect(draft.missingFieldsHint == "Add a plan name to continue.")
+        draft.idea = "\n"
+        #expect(draft.missingFieldsHint == "Add a plan name and a one-line idea to continue.")
+        let emoji = String(repeating: "🎨", count: 200)
+        draft.name = emoji
+        #expect(draft.missingFieldsHint == "Add a one-line idea to continue.")
+        draft.idea = emoji
+        #expect(draft.name.utf16.count == 80)
+        #expect(draft.idea.utf16.count == 280)
+        #expect(draft.missingFieldsHint == nil)
+    }
+
     @Test func planLinkOpensThePlanAndDiscoverOpensDiscover() throws {
         let planURL = try #require(BytspotSurfaceLink.plan(id: "plan-1"))
         #expect(!planURL.absoluteString.contains("t="))

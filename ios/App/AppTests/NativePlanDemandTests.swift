@@ -169,12 +169,21 @@ final class NativePlanDemandTests: XCTestCase {
 
         var outside = base
         outside.tableBooking = NativePlan.TableBooking(provider: "resy", label: "Resy", url: "https://resy.com/cities/atl/lucian")
-        XCTAssertEqual(NativePlanDisplay.itemOptions(outside, isCreator: true, canEdit: true), [.book("Book on Resy"), .markBooked, .remove])
+        XCTAssertEqual(NativePlanDisplay.stopBooking(outside, details: nil)?.title, "Book on Resy")
+        XCTAssertEqual(NativePlanDisplay.itemOptions(outside, isCreator: true, canEdit: true), [.markBooked, .remove])
+        XCTAssertEqual(NativePlanDisplay.itemOptions(outside, isCreator: true, canEdit: false), [])
+        outside.guestBooking = .init(reportedAt: "2026-12-11T19:00:00Z", bookedFor: nil)
+        XCTAssertNil(NativePlanDisplay.stopBooking(outside, details: nil), "do not invite the host to book twice")
+        XCTAssertEqual(NativePlanDisplay.itemStatusLabel(outside, isCreator: false), "Booked (reported by host)")
+        XCTAssertEqual(NativePlanDisplay.itemOptions(outside, isCreator: true, canEdit: true), [.clearReportedBooking, .remove])
+        XCTAssertTrue(NativePlanDisplay.itemOptions(outside, isCreator: false, canEdit: true).isEmpty)
 
         var bytspot = NativePlan.Item(id: "i2", needKind: "dining", title: "Tribe & Spice", partyId: nil, coffeeReservationId: nil,
                                       capability: "book", status: "booked", reservation: nil)
         bytspot.offerId = "offer-1"
         bytspot.booked = true
+        bytspot.tableBooking = outside.tableBooking
+        XCTAssertNil(NativePlanDisplay.stopBooking(bytspot, details: nil), "a real booking has a cancellation action, not another handoff")
         XCTAssertEqual(NativePlanDisplay.itemOptions(bytspot, isCreator: true, canEdit: true), [.cancelBooking],
                        "a booking is cancelled, never just removed")
 
@@ -196,18 +205,22 @@ final class NativePlanDemandTests: XCTestCase {
         let grill = details.byItem["i1"]
         XCTAssertEqual(NativePlanDisplay.stopFacts(grill, timeZone: details.timeZone), "★ 4.6 · $$ · Open at 8:00 PM")
         XCTAssertEqual(NativePlanDisplay.stopBooking(item, details: grill),
-                       NativePlanDisplay.StopBookingAction(url: URL(string: "https://resy.com/cities/atl/grill?seats=4&date=2026-12-11")!, title: "Book on Resy", isProvider: true))
-        XCTAssertEqual(NativePlanDisplay.itemOptions(item, isCreator: true, canEdit: true, details: grill), [.book("Book on Resy"), .markBooked, .remove])
+                       NativePlanDisplay.StopBookingAction(url: URL(string: "https://resy.com/cities/atl/grill?seats=4&date=2026-12-11")!, site: "Resy"))
+        XCTAssertEqual(NativePlanDisplay.itemOptions(item, isCreator: true, canEdit: true, details: grill), [.markBooked, .remove])
 
-        let call = NativePlanDisplay.stopBooking(item, details: details.byItem["i2"])
+        let cafe = NativePlan.Item(id: "i2", needKind: "coffee", title: "Cafe", partyId: nil, coffeeReservationId: nil,
+                                   capability: "details", status: "available", reservation: nil)
+        XCTAssertNil(NativePlanDisplay.stopBooking(item, details: details.byItem["i2"]), "never hand off to a different stop")
+        let call = NativePlanDisplay.stopBooking(cafe, details: details.byItem["i2"])
         XCTAssertEqual(call?.url.absoluteString, "tel:+14045550100")
         XCTAssertEqual(call?.isProvider, false)
-        XCTAssertEqual(NativePlanDisplay.itemOptions(item, isCreator: true, canEdit: true, details: details.byItem["i2"]), [.remove],
+        XCTAssertEqual(call?.title, "Call")
+        XCTAssertEqual(NativePlanDisplay.itemOptions(cafe, isCreator: true, canEdit: true, details: details.byItem["i2"]), [.remove],
                        "a phone call cannot be marked booked")
         XCTAssertNil(NativePlanDisplay.stopFacts(details.byItem["i2"], timeZone: details.timeZone))
 
         // A link that is not on its provider's own host, or not https, never becomes a button.
-        for (kind, provider, url) in [("provider", "resy", "https://resy.com.evil.example/x"), ("website", "", "http://grill.example"), ("phone", "", "tel:call-us")] {
+        for (kind, provider, url) in [("provider", "resy", "https://resy.com.evil.example/x"), ("website", "", "http://grill.example"), ("phone", "", "tel:call-us"), ("phone", "", "123tel:4567890")] {
             let stop = NativePlanStopDetails.Stop(itemId: "i1", placeId: "p", photoUrl: nil, rating: nil, price: nil, openAtStop: nil,
                                                   booking: .init(kind: kind, label: "x", url: url, provider: provider.isEmpty ? nil : provider))
             XCTAssertNil(NativePlanDisplay.stopBooking(item, details: stop), url)
@@ -252,24 +265,45 @@ final class NativePlanDemandTests: XCTestCase {
         }
     }
 
-    // MARK: - Contract with the server
+    func testGapActionsRespectWhoCanAddAStopAndNeverSendFlightToBusinesses() {
+        for host in [true, false] {
+            XCTAssertEqual(NativePlanDisplay.gapAction("flight", canEdit: host, isLive: true), .flight)
+            XCTAssertEqual(NativePlanDisplay.gapAction("flight", canEdit: host, isLive: false), .checklist)
+        }
+        XCTAssertEqual(NativePlanDisplay.gapAction("stay", canEdit: true, isLive: true), .picker(category: "stay", title: "Find a stay"))
+        XCTAssertEqual(NativePlanDisplay.gapAction("stay", canEdit: false, isLive: true), .checklist)
+        XCTAssertEqual(NativePlanDisplay.gapAction("parking", canEdit: true, isLive: true), .explore)
+        let needs = ["flight", "dining", "stay", "coffee", "new-domain"]
+        let nearby: [NativeBookingType] = [.init(domain: "flight", count: 1), .init(domain: "stay", count: 2),
+                                           .init(domain: "dining", count: 0), .init(domain: "new-domain", count: 1)]
+        XCTAssertEqual(NativePlanDisplay.requestDomains(needs: needs, nearby: nearby), ["stay", "new-domain"])
+        XCTAssertTrue(NativePlanDisplay.requestDomains(needs: needs, nearby: []).isEmpty)
+    }
 
-    func testTheClientDoesNotDecideWhichNeedsCanBeAsked() throws {
-        // The vendor vocabulary is the server's to own. A second copy here
-        // would drift, so the client must not gate the button on its own map.
-        let source = try String(
-            contentsOf: URL(fileURLWithPath: #filePath)
-                .deletingLastPathComponent()
-                .deletingLastPathComponent()
-                .appendingPathComponent("App/NativePlansPanel.swift"),
-            encoding: .utf8,
-        )
-        let askRow = try XCTUnwrap(source.range(of: "private func askRow("))
-        let body = String(source[askRow.lowerBound...].prefix(2000))
-        XCTAssertFalse(
-            body.contains("NativePlanDemandCategory"),
-            "askRow must not gate on the client's copy of the vendor vocabulary",
-        )
+    func testItineraryJoinsByItemIDAndIncludesUntimedHistoryAndManualListedPlaces() throws {
+        let details = try JSONDecoder().decode(NativePlanStopDetails.self, from: Data(#"{"stops":[{"itemId":"s","placeId":null,"booking":{"kind":"website","label":"Book here","url":"https://inn.example"}},{"itemId":"old"}]}"#.utf8))
+        let itinerary = try JSONDecoder().decode(NativePlanItinerary.self, from: Data(#"{"status":"timed","stops":[{"itemId":"s","title":"Inn"}],"skipped":[{"itemId":"old","title":"Cancelled dinner"}]}"#.utf8))
+        let old = NativePlan.Item(id: "old", needKind: "dining", title: "Cancelled dinner", partyId: nil, coffeeReservationId: nil,
+                                  capability: "details", status: "cancelled", reservation: nil)
+        var inn = NativePlan.Item(id: "s", needKind: "stay", title: "Inn", partyId: nil, coffeeReservationId: nil,
+                                  capability: "details", status: "available", reservation: nil)
+        inn.selectionKey = "listedPlace:venue-9"
+        XCTAssertTrue(NativePlanDisplay.needsStopDetails(inn))
+        XCTAssertFalse(NativePlanDisplay.needsStopDetails(old))
+        let entries = NativePlanDisplay.itineraryEntries([old, inn], itinerary: itinerary, details: details)
+        XCTAssertEqual(entries.map(\.id), ["old", "s"])
+        XCTAssertEqual(entries.map(\.number), [1, 2])
+        XCTAssertEqual(entries.map { $0.timing?.itemId }, [nil, "s"])
+        XCTAssertEqual(entries.map { $0.details?.itemId }, ["old", "s"])
+        XCTAssertEqual(NativePlanDisplay.stopBooking(inn, details: entries[1].details)?.title, "Visit website")
+        inn.tableBooking = .init(provider: "bookingcom", label: "From the server", url: "https://www.booking.com/hotel/us/inn.html")
+        XCTAssertEqual(NativePlanDisplay.stopBooking(inn, details: entries[1].details)?.title, "Book on Booking.com",
+                       "a validated provider wins over the website fallback and supplies its own name")
+        inn.selectionKey = "listedPlace:"
+        XCTAssertFalse(NativePlanDisplay.needsStopDetails(inn))
+        inn.placeId = "google-place"
+        XCTAssertTrue(NativePlanDisplay.needsStopDetails(inn))
+        XCTAssertEqual(NativePlanDisplay.itineraryEntries([old, inn], itinerary: nil, details: nil).count, 2)
     }
 }
 
@@ -674,6 +708,39 @@ final class NativeWindowAskTests: XCTestCase {
         XCTAssertFalse(try listing(intent: "none").takesAsks)
     }
 
+    func testOnlyARealFittingLocalSlotEarnsAPlanRequestAction() throws {
+        let slot = try XCTUnwrap(NativePlanTimelineDisplay.date("2026-09-24T23:00:00Z"))
+        let now = slot.addingTimeInterval(-3600)
+        let end = slot.addingTimeInterval(90 * 60)
+        let card = try listing()
+        func eligible(_ card: NativeWindowListing, size: Int = 2, start: Date? = nil, until: Date? = nil, at date: Date? = nil) -> Bool {
+            NativePlanDisplay.WindowMatch(card, partySize: size, start: start, end: until, now: date ?? now) != nil
+        }
+        XCTAssertTrue(eligible(card, size: 3, start: now, until: end))
+        XCTAssertFalse(eligible(try listing(intent: "none")))
+        XCTAssertFalse(eligible(card, size: 4), "three seats left in this slot")
+        XCTAssertFalse(eligible(card, start: slot.addingTimeInterval(1)))
+        XCTAssertFalse(eligible(card, until: end.addingTimeInterval(-1)))
+        XCTAssertFalse(eligible(card, at: end), "this slot has already started")
+        XCTAssertFalse(eligible(card, start: slot.addingTimeInterval(-86400)), "a future slot on a different Plan day does not qualify")
+    }
+
+    func testPlanNeedCarriesOnlyQualifyingTimesAndRechecksTheSelectedTimeForItsWholeGroup() throws {
+        let early = "2026-09-24T17:00:00Z", small = "2026-09-24T18:00:00Z", fits = "2026-09-24T18:30:00Z"
+        let card = try listing(upcoming: [["startsAt": early, "remaining": 4], ["startsAt": small, "remaining": 2],
+                                         ["startsAt": fits, "remaining": 4], ["startsAt": "2026-09-24T19:00:00Z", "remaining": 4]])
+        let start = try XCTUnwrap(NativePlanTimelineDisplay.date(small))
+        let match = try XCTUnwrap(NativePlanDisplay.WindowMatch(card, partySize: 4, start: start, end: start.addingTimeInterval(7200), now: start))
+        XCTAssertEqual(match.partySize, 4)
+        XCTAssertEqual(match.slots.map(\.id), [fits])
+        XCTAssertNil(match.slot(for: early, guests: 4, now: start))
+        XCTAssertNil(match.slot(for: small, guests: 2, now: start))
+        XCTAssertNil(match.slot(for: fits, guests: 2, now: start))
+        XCTAssertEqual(match.slot(for: fits, guests: 4, now: start)?.id, fits)
+        XCTAssertNil(match.slot(for: fits, guests: 4, now: start.addingTimeInterval(1801)))
+        XCTAssertEqual(card.slots.count, 4, "Ordinary asks still get the whole listing")
+    }
+
     func testAnAskIsCheckedAgainstTheCardBeforeItIsSent() throws {
         let card = try listing(maxGuests: 4)
         let slot = card.slots[0]
@@ -827,6 +894,20 @@ final class NativePlanTimelineTests: XCTestCase {
         XCTAssertEqual(legs["b"], NativePlanTimelineLeg(minutes: 14, mode: .driving))
         XCTAssertNil(legs["c"])
         XCTAssertEqual(NativePlanTimelineDisplay.mode(forMeters: 300), .walking)
+    }
+
+    func testPlanOriginTimesOnlyTheFirstStopNotALegWhosePreviousPlaceIsHidden() async throws {
+        let itinerary = try decode(sample)
+        let origin = CLLocationCoordinate2D(latitude: 33.78, longitude: -84.38)
+        let points = ["a": CLLocationCoordinate2D(latitude: 33.79, longitude: -84.38), "c": origin]
+        var calls = 0
+        let legs = await NativePlanTimelineETA.legs(for: itinerary, points: points, origin: origin) { source, _, _, _ in
+            XCTAssertEqual(source.latitude, origin.latitude)
+            calls += 1
+            return 300
+        }
+        XCTAssertEqual(calls, 1)
+        XCTAssertEqual(legs.keys.sorted(), ["a"])
     }
 
     func testTimelinePointsComeOnlyFromSharedDestinations() throws {

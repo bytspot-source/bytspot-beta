@@ -13,6 +13,15 @@ struct BytspotAPIClient {
     var baseURL: URL = configuredBaseURL
     var tokenProvider: () -> String? = { nil }
     var urlSession: URLSession = .shared
+    /// A write bound to one credential must not replay a 401 with the next account's token.
+    private(set) var allowsSessionRenewal = true
+
+    func pinned(to credential: String) -> Self {
+        var copy = self
+        copy.tokenProvider = { credential }
+        copy.allowsSessionRenewal = false
+        return copy
+    }
 
     /// Installed at launch. Given a token the server refused, returns a renewed
     /// one to retry with, or nil when there is none.
@@ -51,7 +60,7 @@ struct BytspotAPIClient {
     func data(path: String, method: String = "GET", body: Data? = nil) async throws -> Data {
         let request = try makeRequest(path: path, method: method, body: body)
         let (data, http) = try await send(request)
-        if http.statusCode == 401, let renewer = Self.sessionRenewer, let refused = Self.bearerToken(in: request),
+        if allowsSessionRenewal, http.statusCode == 401, let renewer = Self.sessionRenewer, let refused = Self.bearerToken(in: request),
            let renewed = await renewer(refused), renewed != refused {
             var retry = request
             retry.setValue("Bearer \(renewed)", forHTTPHeaderField: "Authorization")

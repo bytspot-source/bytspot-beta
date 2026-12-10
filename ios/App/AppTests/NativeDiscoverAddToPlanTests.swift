@@ -1,8 +1,6 @@
 import XCTest
 @testable import App
 
-/// Kept separate from the existing NativeProfileDataAPITests class in
-/// BytspotTrustEngineTests.swift. Register this file in AppTests when integrating.
 @MainActor
 final class NativeDiscoverAddToPlanTests: XCTestCase {
     private func offering(capability: String = "request", sourceKind: NativePlanBookableSelection.SourceKind = .coffeeSpot) -> NativePlanBookableOffering {
@@ -48,6 +46,172 @@ final class NativeDiscoverAddToPlanTests: XCTestCase {
                                [["sourceKind": sourceKind.rawValue, "sourceId": "canonical-source"]])
             }
         }
+    }
+
+    func testListedCatalogDecodesAlongsideLegacyBookablesAndWritesOnlySourceIDs() throws {
+        let payload = Data(#"{"offerings":[{"id":"listedPlace:v","sourceKind":"listedPlace","sourceId":"v","category":"stay","title":"The Inn","subtitle":"Market Street","bookingProviderLabel":"Booking.com","coverURL":"https://example.com/inn.jpg","capability":"details"},{"id":"party:v","sourceKind":"party","sourceId":"v","category":"events","title":"Gathering","capability":"book"}]}"#.utf8)
+        let rows = try JSONDecoder().decode(NativePlanBookables.self, from: payload).offerings
+        XCTAssertEqual(rows.map(\.selection.id), ["listedPlace:v", "party:v"])
+        XCTAssertEqual(rows[0].listedStopMetadata, "Stay · Booking.com")
+        XCTAssertEqual(rows[0].subtitle, "Market Street")
+        XCTAssertEqual(rows[0].coverURL?.host, "example.com")
+        XCTAssertNil(rows[1].bookingProviderLabel)
+        let parent = NativePlanBookableDraft()
+        var staged = parent
+        staged.toggle(rows[0])
+        XCTAssertTrue(parent.selections.isEmpty)
+        let create = NativePlanContract.createRequest(idempotencyKey: "create", title: "Trip", intent: "Explore",
+                                                      startsAt: nil, partySize: nil, needs: [], bookableSelections: staged.selections)
+        XCTAssertEqual(create.path, "/trpc/plans.createWithBookables")
+        let expected = [["sourceKind": "listedPlace", "sourceId": "v"]]
+        XCTAssertEqual(create.input["bookableSelections"] as? [[String: String]], expected)
+        XCTAssertEqual(NativePlanContract.addRequest(planID: "p", selections: staged.selections).input["bookableSelections"] as? [[String: String]], expected)
+    }
+
+    func testListedBrowseHasNoInventedOriginAndSortsOnlyMeasuredDistances() throws {
+        let all = NativePlanListedStopQuery(query: "  ", category: .all, origin: nil)
+        XCTAssertEqual(all.input as? [String: String], ["category": "all"])
+        XCTAssertEqual(Set(NativePlanListedCategory.allCases.map(\.rawValue)), ["all", "dining", "stay", "coffee", "parking", "nightlife"])
+        let origin = try XCTUnwrap(NativePlanPlace(label: "Plan", latitude: 42, longitude: -83))
+        let near = NativePlanListedStopQuery(query: "  Market Street\n", category: .stay, origin: origin)
+        XCTAssertEqual(near.input["latitude"] as? Double, 42)
+        XCTAssertEqual(near.input["longitude"] as? Double, -83)
+        XCTAssertEqual(near.input["query"] as? String, "Market Street")
+        XCTAssertEqual(near.input["category"] as? String, "stay")
+        func row(_ id: String, _ lat: Double?, _ lng: Double?) -> NativePlanBookableOffering {
+            .init(id: "listedPlace:\(id)", sourceKind: .listedPlace, sourceId: id, category: "stay", title: "Inn", subtitle: nil,
+                  capability: "details", latitude: lat, longitude: lng)
+        }
+        let rows = [row("no-longitude", 42, nil), row("far", 37, -122), row("here", 42, -83), row("invalid", 0, 0)]
+        XCTAssertNil(all.miles(to: rows[2]))
+        XCTAssertEqual(all.ordered(rows), rows)
+        XCTAssertNil(near.miles(to: rows[0])); XCTAssertNil(near.miles(to: rows[3]))
+        XCTAssertEqual(near.ordered(rows).map(\.sourceId), ["here", "far", "no-longitude", "invalid"])
+    }
+
+    func testListedStopsGetsTheCatalogAndDoesNotTurnMalformedDataIntoEmptySupply() async throws {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [ListedStopsProtocol.self]
+        let session = URLSession(configuration: configuration)
+        defer { session.invalidateAndCancel() }
+        let base = try XCTUnwrap(URL(string: "https://example.test"))
+        let api = NativePlanAPI(client: BytspotAPIClient(baseURL: base, urlSession: session))
+        let rows = try await api.listedStops(.init(query: "Old Town", category: .dining, origin: nil))
+        XCTAssertEqual(rows.map(\.selection.id), ["listedPlace:v"])
+        XCTAssertNil(rows.first?.bookingProviderLabel)
+        let empty = try await api.listedStops(.init(query: "empty", category: .dining, origin: nil))
+        XCTAssertTrue(empty.isEmpty)
+        for query in ["bad envelope", "wrong identity"] {
+            do {
+                _ = try await api.listedStops(.init(query: query, category: .dining, origin: nil))
+                XCTFail("Malformed data should offer Retry, not an empty or selectable row")
+            } catch { /* Expected. */ }
+        }
+    }
+
+    func testSavedStopLostReplyReconcilesEveryFrozenSourceBeforeRetrying() async throws {
+        let api = DiscoverPlanAPIStub()
+        api.currentPlan = plan()
+        let model = NativePlanStopSubmission()
+        let selections = ["one", "two"].map { NativePlanBookableSelection(sourceKind: .listedPlace, sourceId: $0) }
+        api.failAdd = true
+        let first = await model.save(planID: "plan", userID: "member", selections: selections, api: api) { true }
+        XCTAssertFalse(first); XCTAssertFalse(model.allowsEdits)
+        XCTAssertEqual(api.writes.map(\.path), ["/trpc/plans.addBookables"])
+        let wrongAccount = await model.save(planID: "plan", userID: "other", selections: [], api: api) { true }
+        XCTAssertFalse(wrongAccount); XCTAssertEqual(api.getCount, 2)
+        let attached = selections.map { selection in
+            NativePlan.Item(id: selection.sourceId, needKind: "stay", title: "Inn", partyId: nil, coffeeReservationId: nil,
+                            selectionKey: selection.id, capability: "details", status: "available", reservation: nil)
+        }
+        // One stop present is not success; a replay must keep both original IDs.
+        api.currentPlan = plan(items: [attached[0]])
+        let partial = await model.save(planID: "plan", userID: "member", selections: [], api: api) { true }
+        XCTAssertFalse(partial)
+        XCTAssertEqual(api.writes.count, 2)
+        XCTAssertEqual(try canonical(api.writes[0]), try canonical(api.writes[1]))
+        api.currentPlan = plan(items: attached)
+        let complete = await model.save(planID: "plan", userID: "member", selections: [], api: api) { true }
+        XCTAssertTrue(complete); XCTAssertEqual(api.writes.count, 2)
+    }
+
+    func testSavedStopAcknowledgementIsNotProofOfTheRequestedActiveSources() async {
+        let selection = NativePlanBookableSelection(sourceKind: .listedPlace, sourceId: "inn")
+        func item(_ id: String, _ key: String?, _ status: String) -> NativePlan.Item {
+            .init(id: id, needKind: "stay", title: "Inn", partyId: nil, coffeeReservationId: nil,
+                  selectionKey: key, capability: "details", status: status, reservation: nil)
+        }
+        let cancelled = item("item", selection.id, "cancelled")
+        let active = item("live", selection.id, "available")
+        // Even the exact returned item ID is not proof if its source or status is wrong.
+        for notConfirmed in [[cancelled], [item("item", nil, "available")], [active, active], []] {
+            let api = DiscoverPlanAPIStub()
+            let model = NativePlanStopSubmission()
+            api.currentPlan = plan()
+            api.onAdd = { api.currentPlan = self.plan(items: notConfirmed) }
+            let first = await model.save(planID: "plan", userID: "member", selections: [selection], api: api) { true }
+            XCTAssertFalse(first); XCTAssertFalse(model.allowsEdits); XCTAssertNotNil(model.message)
+            XCTAssertEqual(api.getCount, 2)
+            // A delayed read now shows exactly one active source. No second write is needed.
+            api.currentPlan = plan(items: [cancelled, active])
+            let verified = await model.save(planID: "plan", userID: "member", selections: [], api: api) { true }
+            XCTAssertTrue(verified); XCTAssertEqual(api.writes.count, 1)
+        }
+    }
+
+    func testLostReplyCanBeConfirmedByTheImmediateReadButAReadRefusalNeverUnfreezes() async {
+        let selection = NativePlanBookableSelection(sourceKind: .listedPlace, sourceId: "inn")
+        let active = NativePlan.Item(id: "item", needKind: "stay", title: "Inn", partyId: nil, coffeeReservationId: nil,
+                                     selectionKey: selection.id, capability: "details", status: "available", reservation: nil)
+        for readFails in [false, true] {
+            let api = DiscoverPlanAPIStub()
+            let model = NativePlanStopSubmission()
+            api.currentPlan = plan()
+            api.failAdd = true
+            api.onAdd = {
+                api.currentPlan = self.plan(items: [active])
+                if readFails { api.getError = BytspotAPIClient.APIError.server(status: 404, body: "") }
+            }
+            let saved = await model.save(planID: "plan", userID: "member", selections: [selection], api: api) { true }
+            XCTAssertEqual(saved, !readFails); XCTAssertEqual(model.allowsEdits, !readFails)
+            api.getError = nil
+            let checked = await model.save(planID: "plan", userID: "member", selections: [selection], api: api) { true }
+            XCTAssertTrue(checked); XCTAssertEqual(api.writes.count, 1)
+        }
+    }
+
+    func testExplicitRefusalAllowsEditingOnlyBeforeAnyLostReply() async {
+        let selection = NativePlanBookableSelection(sourceKind: .listedPlace, sourceId: "removed")
+        let api = DiscoverPlanAPIStub()
+        api.currentPlan = plan()
+        let model = NativePlanStopSubmission()
+        api.addError = BytspotAPIClient.APIError.server(status: 404, body: "")
+        let refused = await model.save(planID: "plan", userID: "member", selections: [selection], api: api) { true }
+        XCTAssertFalse(refused); XCTAssertTrue(model.allowsEdits)
+        api.addError = URLError(.timedOut)
+        let unknown = await model.save(planID: "plan", userID: "member", selections: [selection], api: api) { true }
+        XCTAssertFalse(unknown); XCTAssertFalse(model.allowsEdits)
+        api.addError = BytspotAPIClient.APIError.server(status: 404, body: "")
+        let replay = await model.save(planID: "plan", userID: "member", selections: [], api: api) { true }
+        XCTAssertFalse(replay); XCTAssertFalse(model.allowsEdits)
+    }
+
+    func testSavedStopDeclinesStaleOrConflictingPreflightWithoutSending() async {
+        let api = DiscoverPlanAPIStub()
+        let model = NativePlanStopSubmission()
+        let selection = NativePlanBookableSelection(sourceKind: .listedPlace, sourceId: "one")
+        api.currentPlan = plan()
+        var current = true
+        api.onGet = { current = false }
+        let stale = await model.save(planID: "plan", userID: "member", selections: [selection], api: api) { current }
+        XCTAssertFalse(stale); XCTAssertTrue(model.allowsEdits)
+        api.onGet = nil
+        let item = NativePlan.Item(id: "history", needKind: "stay", title: "Inn", partyId: nil, coffeeReservationId: nil,
+                                   selectionKey: selection.id, capability: "details", status: "cancelled", reservation: nil)
+        api.currentPlan = plan(items: [item])
+        let conflict = await model.save(planID: "plan", userID: "member", selections: [selection], api: api) { true }
+        XCTAssertFalse(conflict); XCTAssertTrue(model.allowsEdits)
+        XCTAssertTrue(api.writes.isEmpty)
     }
 
     func testSelectionPresentationIdentityNeverTravelsToTheAPI() {
@@ -255,6 +419,34 @@ final class NativeDiscoverAddToPlanTests: XCTestCase {
         XCTAssertEqual(api.writes.map(\.path), ["/trpc/plans.create", "/trpc/plans.attach"])
     }
 
+    func testComposerDeliversSuccessOrFailureOnlyToItsSubmittingDraftAndAccount() async {
+        typealias Owner = NativePlanCreateSheet.SubmissionOwner
+        let owner = Owner(draftID: UUID(), userID: "member", credential: UUID().uuidString)
+        let replacements: [Owner?] = [nil, owner,
+            Owner(draftID: UUID(), userID: owner.userID, credential: owner.credential),
+            Owner(draftID: owner.draftID, userID: "other", credential: owner.credential),
+            Owner(draftID: owner.draftID, userID: owner.userID, credential: UUID().uuidString)]
+        let request = NativeDiscoverPlanSelection(title: "Coffee", needKind: "coffee").createRequest(idempotencyKey: "draft")
+        for replacement in replacements {
+            for fail in [false, true] {
+                var current: Owner? = owner
+                let api = DiscoverPlanAPIStub()
+                api.failCreate = fail
+                api.onCreate = { current = replacement }
+                var delivered = false
+                await owner.create(request, api: api, current: { current }) { result in
+                    delivered = true
+                    switch result {
+                    case .success(let id): XCTAssertFalse(fail); XCTAssertEqual(id, "created-plan")
+                    case .failure: XCTAssertTrue(fail)
+                    }
+                }
+                XCTAssertEqual(api.writes.count, 1)
+                XCTAssertEqual(delivered, replacement == owner)
+            }
+        }
+    }
+
     func testStaleCreateCompletionDoesNotStartReferenceAttachment() async {
         let api = DiscoverPlanAPIStub()
         let model = model()
@@ -335,6 +527,31 @@ final class NativeDiscoverAddToPlanTests: XCTestCase {
     }
 }
 
+/// Reject any route, verb or input shape other than the protected catalog query.
+private final class ListedStopsProtocol: URLProtocol {
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func stopLoading() { }
+    override func startLoading() {
+        guard let url = request.url, request.httpMethod == "GET", url.path == "/trpc/plans.listedStops",
+              let input = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "input" })?.value,
+              let fields = (try? JSONSerialization.jsonObject(with: Data(input.utf8))) as? [String: String],
+              fields.count == 2, fields["category"] == "dining", let query = fields["query"],
+              let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil) else {
+            client?.urlProtocol(self, didFailWithError: URLError(.unsupportedURL)); return
+        }
+        var row = ["id": "listedPlace:v", "sourceKind": "listedPlace", "sourceId": "v", "title": "Inn", "category": "dining", "capability": "details"]
+        if query == "wrong identity" { row["id"] = "v" }
+        let payload: [String: Any] = query == "bad envelope" ? [:] : ["offerings": query == "empty" ? [] : [row]]
+        do {
+            let data = try JSONSerialization.data(withJSONObject: ["result": ["data": payload]])
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: data)
+            client?.urlProtocolDidFinishLoading(self)
+        } catch { client?.urlProtocol(self, didFailWithError: error) }
+    }
+}
+
 @MainActor
 private final class DiscoverPlanAPIStub: NativeDiscoverPlanAdding {
     var rows: [NativePlan] = []
@@ -345,6 +562,9 @@ private final class DiscoverPlanAPIStub: NativeDiscoverPlanAdding {
     var failGet = false
     var failCreate = false
     var failAdd = false
+    var addError: Error?
+    var getError: Error?
+    var onAdd: (() -> Void)?
     var failAttach = false
     var onList: (() async -> Void)?
     var onGet: (() async -> Void)?
@@ -358,6 +578,7 @@ private final class DiscoverPlanAPIStub: NativeDiscoverPlanAdding {
     func get(_ planID: String) async throws -> NativePlan {
         getCount += 1
         await onGet?()
+        if let getError { throw getError }
         if failGet { throw URLError(.timedOut) }
         guard let currentPlan else { throw URLError(.badServerResponse) }
         return currentPlan
@@ -370,6 +591,9 @@ private final class DiscoverPlanAPIStub: NativeDiscoverPlanAdding {
     }
     func addBookables(_ request: NativePlanWriteRequest) async throws -> [String] {
         writes.append(request)
+        onAdd?()
+        onAdd = nil
+        if let addError { throw addError }
         if failAdd { throw URLError(.timedOut) }
         return ["item"]
     }

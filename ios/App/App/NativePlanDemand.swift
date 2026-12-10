@@ -985,6 +985,8 @@ struct NativeWindowAskSheet: View {
     /// Plans the guest may file this ask in; `fixedPlan` is the Plan the sheet was opened from.
     var planChoices: [NativeWindowAskPlanChoice] = []
     var fixedPlan: NativeWindowAskPlanChoice? = nil
+    /// Only a request opened from a matching Plan need restricts times and group size.
+    var planNeed: NativePlanDisplay.WindowMatch? = nil
     /// The scanned patch code that brought the guest here, credited by the server.
     var viaPatch: String? = nil
     /// A request already sent, opened to change its time, group size or note.
@@ -1078,12 +1080,13 @@ struct NativeWindowAskSheet: View {
                     .font(.system(size: 15, weight: .semibold))
                     .foregroundColor(NativeTheme.textPrimary)
             }
+            .disabled(planNeed?.partySize != nil)
 
             Text("When")
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundColor(NativeTheme.textSecondary)
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 110), spacing: 8)], alignment: .leading, spacing: 8) {
-                ForEach(listing.slots) { slot in
+                ForEach(planNeed?.slots ?? listing.slots) { slot in
                     let chosen = slotID == slot.id
                     Button(action: { slotID = slot.id }) {
                         Text(slot.when)
@@ -1214,7 +1217,8 @@ struct NativeWindowAskSheet: View {
             slotID = listing.slots.first { NativeWindowAskRules.sameInstant($0.startsAt, changing.earliest) }?.id
         }
         partySize = min(max(1, partySize), max(1, listing.maxGuests))
-        if slotID == nil { slotID = listing.slots.first?.id }
+        if let planNeed { partySize = planNeed.partySize ?? 1 }
+        if slotID == nil { slotID = (planNeed?.slots ?? listing.slots).first?.id }
         if let fixedPlan { planID = fixedPlan.id }
         if changing != nil { return }
         guard let mine = try? await demand.mine() else { return }
@@ -1234,7 +1238,18 @@ struct NativeWindowAskSheet: View {
     }
 
     private func send() async {
-        let slot = listing.slots.first { $0.id == slotID }
+        guard !sending else { return }
+        let slot: NativeWindowSlot?
+        if let planNeed {
+            guard planNeed.id == listing.windowId, let fixedPlan, planID == fixedPlan.id,
+                  let matching = planNeed.slot(for: slotID, guests: partySize) else {
+                problem = "Choose a time that still fits this Plan, or close to refresh its options."
+                return
+            }
+            slot = matching
+        } else {
+            slot = listing.slots.first { $0.id == slotID }
+        }
         if let issue = NativeWindowAskRules.problem(listing: listing, partySize: partySize, slot: slot, note: note) {
             problem = issue
             return

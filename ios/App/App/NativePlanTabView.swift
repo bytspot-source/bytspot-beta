@@ -13,8 +13,20 @@ struct NativePlanTabView: View {
     var handoff: NativePlanHandoff? = nil
     var consumeHandoff: () -> Void = {}
     @State private var createdPlan: CreatedPlan?
-    @State private var draftID = UUID()
+    @State private var draft = DraftSession()
     @State private var appliedHandoff: NativePlanHandoff?
+
+    struct DraftSession {
+        private(set) var id = UUID()
+        private var signingInFromGuestDraft = false
+
+        mutating func beginSignIn(from userID: String?) { signingInFromGuestDraft = userID == nil }
+        mutating func cancelSignIn() { signingInFromGuestDraft = false }
+        mutating func accountChanged(to userID: String?) {
+            if !signingInFromGuestDraft || userID == nil { id = UUID() }
+            signingInFromGuestDraft = false
+        }
+    }
 
     private struct CreatedPlan: Identifiable { let id: String }
 
@@ -24,26 +36,36 @@ struct NativePlanTabView: View {
             template: appliedHandoff?.template,
             railTile: appliedHandoff?.tile,
             isEmbedded: true,
+            currentDraftID: { [id = draft.id] in draft.id == id ? id : nil },
             onCancel: {
                 // The tab stays alive behind others, so cancelling starts the next Plan fresh.
                 appliedHandoff = nil
-                draftID = UUID()
+                draft = DraftSession()
                 onCancel()
             },
             onSavingChanged: onSavingChanged,
-            onSignIn: onSignIn,
+            onSignIn: {
+                draft.beginSignIn(from: sessionStore.authenticatedUserID)
+                onSignIn()
+            },
             onCreated: { createdPlan = CreatedPlan(id: $0) }
         )
-        .id(draftID)
+        .id(draft.id)
+        .onChange(of: draft.id) { _ in onSavingChanged(false) }
+        .onChange(of: sessionStore.authenticatedUserID) { userID in
+            let previousID = draft.id
+            draft.accountChanged(to: userID)
+            if draft.id != previousID { appliedHandoff = nil; createdPlan = nil }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .nativeAuthenticationCancelled)) { _ in draft.cancelSignIn() }
         .onAppear(perform: applyHandoff)
         .onChange(of: handoff) { _ in applyHandoff() }
-        .background(NativeDeepSpaceGround())
         .accessibilityIdentifier("native-start-plan-tab")
         .sheet(item: $createdPlan, onDismiss: {
             // A completed draft must never be submitted again. Dismissing its
             // detail returns to a fresh Idea, not the saved-plan list.
             appliedHandoff = nil
-            draftID = UUID()
+            draft = DraftSession()
         }) { plan in
             NativePlanDetailSheet(
                 planID: plan.id,
@@ -57,7 +79,7 @@ struct NativePlanTabView: View {
     private func applyHandoff() {
         guard let handoff else { return }
         appliedHandoff = handoff
-        draftID = UUID()
+        draft = DraftSession()
         consumeHandoff()
     }
 

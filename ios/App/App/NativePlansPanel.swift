@@ -144,7 +144,7 @@ struct NativePlansList: Codable { let plans: [NativePlan] }
 
 /// Catalog identity is a source reference, never a persisted BYT Bookable ID.
 struct NativePlanBookableSelection: Codable, Equatable, Hashable, Identifiable {
-    enum SourceKind: String, Codable { case coffeeSpot, party }
+    enum SourceKind: String, Codable { case coffeeSpot, party, listedPlace }
     let sourceKind: SourceKind
     let sourceId: String
     var id: String { "\(sourceKind.rawValue):\(sourceId)" }
@@ -170,14 +170,16 @@ struct NativePlanBookableOffering: Codable, Equatable, Identifiable {
     let venueName: String?
     let latitude: Double?
     let longitude: Double?
-    /// The party's own cover, the same one its details show.
+    /// The source's own cover. Neither this nor the provider label is a booking action.
     let coverURL: URL?
+    let bookingProviderLabel: String?
 
     init(id: String, sourceKind: NativePlanBookableSelection.SourceKind, sourceId: String,
          category: String, title: String, subtitle: String?, capability: String,
          startsAt: String? = nil, endsAt: String? = nil, capacity: Int? = nil,
          spacesRemaining: Int? = nil, requiredMembershipTier: String? = nil,
-         venueName: String? = nil, latitude: Double? = nil, longitude: Double? = nil, coverURL: URL? = nil) {
+         venueName: String? = nil, latitude: Double? = nil, longitude: Double? = nil, coverURL: URL? = nil,
+         bookingProviderLabel: String? = nil) {
         self.id = id
         self.sourceKind = sourceKind
         self.sourceId = sourceId
@@ -194,11 +196,71 @@ struct NativePlanBookableOffering: Codable, Equatable, Identifiable {
         self.latitude = latitude
         self.longitude = longitude
         self.coverURL = coverURL
+        self.bookingProviderLabel = bookingProviderLabel
     }
     var selection: NativePlanBookableSelection { .init(sourceKind: sourceKind, sourceId: sourceId) }
+
+    var listedStopMetadata: String {
+        let label = NativePlanListedCategory(rawValue: category)?.title ?? category.capitalized
+        return [label, bookingProviderLabel?.trimmingCharacters(in: .whitespacesAndNewlines)]
+            .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+    }
 }
 
 struct NativePlanBookables: Codable { let offerings: [NativePlanBookableOffering] }
+
+enum NativePlanListedCategory: String, CaseIterable {
+    case all, dining, stay, parking, coffee, nightlife
+
+    var title: String { self == .dining ? "Dinner" : rawValue.capitalized }
+    var icon: String {
+        switch self {
+        case .all: return "mappin"
+        case .dining: return "fork.knife"
+        case .stay: return "bed.double.fill"
+        case .parking: return "parkingsign.circle.fill"
+        case .coffee: return "cup.and.saucer.fill"
+        case .nightlife: return "music.note"
+        }
+    }
+}
+
+/// No implicit device location or default city. Coordinates always travel together.
+struct NativePlanListedStopQuery: Equatable {
+    let query: String
+    let category: NativePlanListedCategory
+    let origin: NativePlanPlace?
+
+    init(query: String, category: NativePlanListedCategory, origin: NativePlanPlace?) {
+        self.query = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.category = category
+        self.origin = origin
+    }
+
+    var input: [String: Any] {
+        var input: [String: Any] = ["category": category.rawValue]
+        if !query.isEmpty { input["query"] = query }
+        if let origin { input["latitude"] = origin.latitude; input["longitude"] = origin.longitude }
+        return input
+    }
+
+    func miles(to offering: NativePlanBookableOffering) -> Double? {
+        guard let origin, let lat = offering.latitude, let lng = offering.longitude,
+              NativeVenueSummary.hasValidMapCoordinate(latitude: lat, longitude: lng) else { return nil }
+        let coordinate = NativeLocationCoordinate(latitude: origin.latitude, longitude: origin.longitude, isFallback: false)
+        guard let miles = coordinate.distanceMiles(toLatitude: lat, longitude: lng), miles.isFinite else { return nil }
+        return miles
+    }
+
+    func ordered(_ rows: [NativePlanBookableOffering]) -> [NativePlanBookableOffering] {
+        guard origin != nil else { return rows }
+        // Unknown distances follow known ones; keep the API order for ties.
+        let ranked = rows.enumerated().map { index, row in
+            (index: index, row: row, distance: miles(to: row) ?? Double.infinity)
+        }
+        return ranked.sorted { ($0.distance, $0.index) < ($1.distance, $1.index) }.map { $0.row }
+    }
+}
 
 /// Presentation identity only; never sent as a supply ID or an idempotency key.
 /// Pass an offering only when Discover has its actual canonical association.
@@ -285,6 +347,91 @@ struct NativePlanWriteDraft {
     mutating func finish() { isSaving = false }
     /// A refusal that resending can never fix unfreezes the draft for editing.
     mutating func release() { request = nil }
+}
+
+/// A saved-plan Done is a single atomic selection write. After a lost reply,
+/// keep the exact account, destination and source IDs until a fresh read can
+/// establish success (or the same deduplicated request needs to be replayed).
+@MainActor
+final class NativePlanStopSubmission: ObservableObject {
+    private struct Attempt {
+        let planID: String
+        let userID: String
+        let selections: [NativePlanBookableSelection]
+        var request: NativePlanWriteRequest { NativePlanContract.addRequest(planID: planID, selections: selections) }
+    }
+
+    private enum Presence { case complete, missing, blocked }
+
+    @Published private(set) var isSaving = false
+    @Published private(set) var message: String?
+    private var pending: Attempt?
+    var allowsEdits: Bool { !isSaving && pending == nil }
+
+    func save(planID: String, userID: String, selections: [NativePlanBookableSelection],
+              api: NativeDiscoverPlanAdding, isCurrent: () -> Bool) async -> Bool {
+        guard !isSaving, isCurrent() else { return false }
+        let reconciling = pending != nil
+        let attempt = pending ?? Attempt(planID: planID, userID: userID, selections: selections)
+        guard attempt.planID == planID, attempt.userID == userID, !attempt.selections.isEmpty else { return false }
+        isSaving = true
+        message = nil
+        defer { isSaving = false }
+        func presence(in current: NativePlan) -> Presence {
+            guard current.id == planID, NativeDiscoverAddToPlanModel.isEditable(current, userID: userID) else {
+                message = "This plan is no longer editable by you. Close to see its latest itinerary."
+                return .blocked
+            }
+            var complete = true
+            for selection in attempt.selections {
+                let matches = current.items.filter { NativePlanDisplay.selectedSourceIDs(in: [$0]).contains(selection.id) }
+                let active = matches.filter { $0.status != "cancelled" }
+                guard active.count <= 1, matches.isEmpty || !active.isEmpty else {
+                    message = "This stop has conflicting or cancelled entries. Check the itinerary before adding it."
+                    return .blocked
+                }
+                if active.isEmpty { complete = false }
+            }
+            return complete ? .complete : .missing
+        }
+
+        do {
+            let before = try await api.get(planID)
+            guard isCurrent(), !Task.isCancelled else { return false }
+            switch presence(in: before) {
+            case .complete: pending = nil; return true
+            case .blocked: return false
+            case .missing: break
+            }
+            pending = attempt
+            do {
+                _ = try await api.addBookables(attempt.request)
+            } catch {
+                guard isCurrent(), !Task.isCancelled else { return false }
+                // Only the mutation itself can definitively refuse a first attempt.
+                if !reconciling, case let BytspotAPIClient.APIError.server(status, _) = error,
+                   [400, 403, 404, 409, 422].contains(status) {
+                    pending = nil
+                    message = "The plan didn’t accept these stops. Review your selections or close to refresh the itinerary."
+                    return false
+                }
+                // A lost reply may still have committed. Check exactly as for an acknowledgement.
+            }
+            guard isCurrent(), !Task.isCancelled else { return false }
+            let after = try await api.get(planID)
+            guard isCurrent(), !Task.isCancelled else { return false }
+            switch presence(in: after) {
+            case .complete: pending = nil; return true
+            case .blocked: return false
+            case .missing: break
+            }
+        } catch {
+            guard isCurrent(), !Task.isCancelled else { return false }
+        }
+        message = pending == nil ? "Couldn’t check the plan. Try Done again."
+            : "The stops may already be in your plan. Check save to verify them before retrying the same selections."
+        return false
+    }
 }
 
 /// Category metadata only. Templates are never projected into offerings.
@@ -461,6 +608,16 @@ struct NativePlanAPI: NativeDiscoverPlanAdding {
         return try JSONDecoder().decode(NativePlanBookables.self, from: JSONSerialization.data(withJSONObject: payload)).offerings
     }
 
+    func listedStops(_ query: NativePlanListedStopQuery) async throws -> [NativePlanBookableOffering] {
+        let payload = try await client.trpcQueryPayload(path: "/trpc/plans.listedStops", input: query.input)
+        guard let object = payload as? [String: Any] else { throw BytspotAPIClient.APIError.invalidResponse }
+        let rows = try JSONDecoder().decode(NativePlanBookables.self, from: JSONSerialization.data(withJSONObject: object)).offerings
+        guard rows.allSatisfy({ $0.sourceKind == .listedPlace && $0.capability == "details" && !$0.sourceId.isEmpty && $0.id == $0.selection.id }) else {
+            throw BytspotAPIClient.APIError.invalidResponse
+        }
+        return query.ordered(rows)
+    }
+
     /// The server must deduplicate by (planId, sourceKind, sourceId), including
     /// repeated requests after an ambiguous failure: add has no idempotency key.
     func addBookables(_ request: NativePlanWriteRequest) async throws -> [String] {
@@ -519,7 +676,7 @@ struct NativePlanAPI: NativeDiscoverPlanAdding {
     }
 
     func stopDetails(_ planID: String) async throws -> NativePlanStopDetails {
-        let payload = try await client.trpcQueryPayload(path: "/trpc/plans.stopDetails", input: ["planId": planID])
+        let payload = try await client.trpcQueryPayload(path: "/trpc/plans.stopDetails", input: ["planId": planID, "includeManualListings": true])
         return try JSONDecoder().decode(NativePlanStopDetails.self, from: JSONSerialization.data(withJSONObject: payload))
     }
 }
@@ -540,7 +697,7 @@ struct NativePlanStopDetails: Decodable, Equatable {
     }
     struct Stop: Decodable, Equatable {
         let itemId: String
-        let placeId: String
+        let placeId: String?
         let photoUrl: String?
         let rating: Double?
         let price: String?
@@ -963,10 +1120,11 @@ enum NativePlanDisplay {
         return plan.canDelete == true
     }
 
-    static func itemStatusLabel(_ item: NativePlan.Item) -> String {
-        if item.booked == true { return "Booked" }
+    static func itemStatusLabel(_ item: NativePlan.Item, isCreator: Bool = true) -> String {
+        if item.status == "cancelled" { return itemStatusLabel(item.status) }
+        if item.booked == true || item.status == "booked" { return "Booked" }
         // The guest's word, labelled as theirs so it never reads as Bytspot's.
-        if item.guestBooking != nil && item.status != "cancelled" { return "Booked (by you)" }
+        if item.guestBooking != nil { return isCreator ? "Booked (by you)" : "Booked (reported by host)" }
         return itemStatusLabel(item.status)
     }
 
@@ -982,32 +1140,33 @@ enum NativePlanDisplay {
     /// over https, a phone only as digits.
     struct StopBookingAction: Equatable {
         let url: URL
-        let title: String
-        /// A booking provider page, which the creator can then mark booked.
-        let isProvider: Bool
+        let site: String?
+        var isProvider: Bool { site != nil }
+        var title: String { site.map { "Book on \($0)" } ?? (url.scheme == "tel" ? "Call" : "Visit website") }
     }
 
     static func stopBooking(_ item: NativePlan.Item, details: NativePlanStopDetails.Stop?) -> StopBookingAction? {
-        guard item.status != "cancelled" else { return nil }
-        if let booking = details?.booking {
+        guard item.status == "available", item.booked != true, item.guestBooking == nil else { return nil }
+        let booking = details?.itemId == item.id ? details?.booking : nil
+        if let booking, booking.kind == "provider", let provider = booking.provider,
+           let checked = NativeVenueDetailsDTO.tableBooking(["provider": provider, "url": booking.url]) {
+            return StopBookingAction(url: checked.url, site: checked.label)
+        }
+        if let listed = tableBooking(item) { return StopBookingAction(url: listed.url, site: listed.label) }
+        if let booking {
             switch booking.kind {
-            case "provider":
-                if let provider = booking.provider, let checked = NativeVenueDetailsDTO.tableBooking(["provider": provider, "url": booking.url]) {
-                    return StopBookingAction(url: checked.url, title: "Book on \(checked.label)", isProvider: true)
-                }
             case "website":
                 if let url = NativeVenueDetailsDTO.safeHTTPSURL(booking.url) {
-                    return StopBookingAction(url: url, title: "Visit website", isProvider: false)
+                    return StopBookingAction(url: url, site: nil)
                 }
             case "phone":
-                let digits = booking.url.replacingOccurrences(of: "tel:", with: "")
-                if digits.range(of: "^\\+?[0-9]{7,15}$", options: .regularExpression) != nil, let url = URL(string: "tel:\(digits)") {
-                    return StopBookingAction(url: url, title: "Call", isProvider: false)
+                if booking.url.range(of: #"\Atel:\+?[0-9]{7,15}\z"#, options: .regularExpression) != nil,
+                   let url = URL(string: booking.url) {
+                    return StopBookingAction(url: url, site: nil)
                 }
             default: break
             }
         }
-        if let listed = tableBooking(item) { return StopBookingAction(url: listed.url, title: "Book on \(listed.label)", isProvider: true) }
         return nil
     }
 
@@ -1027,10 +1186,12 @@ enum NativePlanDisplay {
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
-    static func guestBookingTimeLabel(_ item: NativePlan.Item) -> String? {
-        guard item.booked != true, let raw = item.guestBooking?.bookedFor,
+    static func guestBookingTimeLabel(_ item: NativePlan.Item, timeZone: TimeZone = .current) -> String? {
+        guard item.status == "available", item.booked != true, let raw = item.guestBooking?.bookedFor,
               let date = ISO8601DateFormatter.partyControlDate(from: raw) else { return nil }
-        return "For " + date.formatted(date: .abbreviated, time: .shortened)
+        let formatter = DateFormatter()
+        formatter.dateStyle = .medium; formatter.timeStyle = .short; formatter.timeZone = timeZone
+        return "For " + formatter.string(from: date)
     }
 
     /// Where each item is, for Apple Maps times between timeline stops.
@@ -1091,8 +1252,8 @@ enum NativePlanDisplay {
 
     /// What tapping an item's chip offers the Plan's creator.
     enum ItemOption: Hashable {
-        case book(String)
         case markBooked
+        case clearReportedBooking
         case cancelBooking
         case remove
     }
@@ -1102,11 +1263,11 @@ enum NativePlanDisplay {
     static func itemOptions(_ item: NativePlan.Item, isCreator: Bool, canEdit: Bool, details: NativePlanStopDetails.Stop? = nil) -> [ItemOption] {
         guard isCreator, item.status != "cancelled" else { return [] }
         if item.offerId != nil, item.status == "booked" || item.booked == true { return [.cancelBooking] }
+        guard canEdit, item.booked != true, item.status != "booked" else { return [] }
         var options: [ItemOption] = []
-        if let booking = stopBooking(item, details: details), booking.isProvider, item.guestBooking == nil {
-            options += [.book(booking.title), .markBooked]
-        }
-        if canEdit, item.booked != true, item.status != "booked" { options.append(.remove) }
+        if item.guestBooking != nil { options.append(.clearReportedBooking) }
+        else if stopBooking(item, details: details)?.isProvider == true { options.append(.markBooked) }
+        options.append(.remove)
         return options
     }
 
@@ -1267,8 +1428,8 @@ enum NativePlanDisplay {
         "\(needLabel(item.needKind)) · \(itemStatusLabel(item))"
     }
 
-    static func emptyStopsLabel(isCreator: Bool) -> String {
-        isCreator ? "What would you like to do?" : "The host hasn’t added anything yet."
+    static func emptyStopsLabel(canAddStop: Bool) -> String {
+        canAddStop ? "Add your first stop to start the itinerary." : "No stops have been added to this Plan."
     }
 
     /// A participant's name for the People list. The caller is "You"; a known
@@ -1720,7 +1881,7 @@ private struct NativePlanBookableSelectionRows: View {
             HStack(alignment: .top, spacing: 12) {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(offering.title).font(.headline).foregroundColor(NativeTheme.textPrimary)
-                    Text("\(NativePlanDisplay.unbookedLabel) · \(NativePlanDisplay.capabilityLabel(offering.capability))")
+                    Text(offering.sourceKind == .listedPlace ? offering.listedStopMetadata : "\(NativePlanDisplay.unbookedLabel) · \(NativePlanDisplay.capabilityLabel(offering.capability))")
                         .font(.footnote).foregroundColor(NativeTheme.textSecondary)
                 }
                 Spacer(minLength: 0)
@@ -1739,240 +1900,315 @@ private struct NativePlanBookableSelectionRows: View {
     }
 }
 
-/// The SAME category/offering picker stages create-draft selections and adds
-/// to existing plans. Only its explicit Add to Plan action can perform a write.
+/// Both entry points edit a local value. Only Done on an existing plan writes.
+@MainActor
 private struct NativePlanBookablesPickerSheet: View {
     @ObservedObject var sessionStore: BytspotSessionStore
+    let initialDraft: NativePlanBookableDraft
     let planID: String?
     let existingSourceIDs: Set<String>
-    let plan: NativeWindowAskPlanChoice?
+    let planTitle: String?
     let planPlace: NativePlanPlace?
     let onSelected: (NativePlanBookableDraft) -> Void
     @Environment(\.dismiss) private var dismiss
+    @FocusState private var searchFocused: Bool
     @State private var draft: NativePlanBookableDraft
-    @State private var category = BookableDomainID.coffee.rawValue
+    @State private var category: NativePlanListedCategory
+    @State private var search = ""
     @State private var retryGeneration = UUID()
     @State private var catalog = NativePlanBookableLoadState()
-    @State private var submission = NativePlanWriteDraft()
-    @State private var errorMessage: String?
-    @State private var businesses: [NativeWindowListing] = []
-    @State private var asking: NativeWindowListing?
+    @State private var displayedLoad: LoadID?
+    @StateObject private var submission = NativePlanStopSubmission()
+    @State private var confirmDiscard = false
+    @State private var reviewExpanded = false
+    @State private var showLimit = false
+    @State private var visible = false
 
     init(sessionStore: BytspotSessionStore, initialDraft: NativePlanBookableDraft = .init(),
          planID: String? = nil, existingSourceIDs: Set<String> = [],
          plan: NativeWindowAskPlanChoice? = nil, planPlace: NativePlanPlace? = nil,
+         planTitle: String? = nil, initialCategory: String? = nil,
          onSelected: @escaping (NativePlanBookableDraft) -> Void) {
         self.sessionStore = sessionStore
+        self.initialDraft = initialDraft
         self.planID = planID
         self.existingSourceIDs = existingSourceIDs
-        self.plan = plan
+        self.planTitle = planTitle ?? plan?.title
         self.planPlace = planPlace
         self.onSelected = onSelected
         _draft = State(initialValue: initialDraft)
+        _category = State(initialValue: initialCategory.flatMap { NativePlanListedCategory(rawValue: $0.lowercased()) } ?? .all)
     }
 
-    private var loadID: String { "\(category):\(retryGeneration)" }
+    private struct LoadID: Equatable {
+        let search: NativePlanListedStopQuery
+        let userID: String?
+        let retry: UUID
+    }
+    private var loadID: LoadID {
+        LoadID(search: .init(query: search, category: category, origin: planPlace),
+               userID: sessionStore.canAttachBearerToken ? sessionStore.authenticatedUserID : nil, retry: retryGeneration)
+    }
+    private var contextTitle: String {
+        if let title = planTitle?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty { return "For \(title)" }
+        return planID == nil ? "For your new plan" : "For your plan"
+    }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                HStack {
-                    Text("Add Bookables").font(.title2.bold()).foregroundColor(NativeTheme.textPrimary)
-                    Spacer()
-                    Button(submission.allowsEdits ? "Cancel" : "Close") { dismiss() }
-                        .frame(minWidth: 44, minHeight: 44).disabled(submission.isSaving)
-                }
-                Text(NativePlanDisplay.bookablesFootnote).font(.subheadline).foregroundColor(NativeTheme.textSecondary)
-                VStack(alignment: .leading, spacing: 12) {
-                    Text("Selected · \(draft.offerings.count)/\(NativePlanBookableDraft.limit)")
-                        .font(.headline).foregroundColor(NativeTheme.textPrimary)
-                    NativePlanBookableSelectionRows(draft: $draft, allowsRemoval: submission.allowsEdits)
-                    categoryRail
-                    catalogContent
+        VStack(alignment: .leading, spacing: 0) {
+            header
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 14) {
+                        Text("Add a stop").font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
+                        Text(planPlace == nil ? "Find a place for your plan." : "Find places around your plan’s location.")
+                            .foregroundColor(NativeTheme.textSecondary)
+                        searchField.id("stop-search")
+                        categoryRail
+                        catalogContent
+                        if !draft.offerings.isEmpty {
+                            DisclosureGroup(isExpanded: $reviewExpanded) {
+                                NativePlanBookableSelectionRows(draft: $draft, allowsRemoval: submission.allowsEdits)
+                            } label: { Text("Review selected stops (\(draft.offerings.count))").font(.subheadline.bold()) }
+                            .padding(.vertical, 6)
+                        }
+                        Divider().background(NativePolish.softBorder)
+                        Text("Not seeing the place you want?").font(.subheadline).foregroundColor(NativeTheme.textSecondary)
+                        Button {
+                            search = ""; category = .all
+                            proxy.scrollTo("stop-search", anchor: .top)
+                            searchFocused = true
+                        } label: { Label("Search another area", systemImage: "magnifyingglass").frame(minHeight: 44) }
+                        .font(.subheadline.bold())
+                        Text(planID == nil ? "Done keeps your choices for when you create the plan. Nothing is booked." : "Done adds your choices to the itinerary. Nothing is booked.")
+                            .font(.footnote).foregroundColor(NativeTheme.textSecondary)
+                    }
+                    .padding(.horizontal, NativePolish.screenPadding).padding(.vertical, 12)
                 }
                 .disabled(!submission.allowsEdits)
-                businessesSection
-                if let errorMessage {
-                    Text(errorMessage).font(.subheadline).foregroundColor(NativeTheme.orange)
-                }
             }
-            .padding(20)
         }
-        .background(NativeDeepSpaceGround())
-        .safeAreaInset(edge: .bottom) {
-            Button(action: save) {
-                Text(submission.isSaving ? "Saving…" : !submission.allowsEdits ? "Retry same selections" : planID == nil ? "Done" : "Add to Plan")
-                    .font(.headline).foregroundColor(.white)
-                    .frame(maxWidth: .infinity, minHeight: 44)
-                    .background(NativeTheme.purple)
-                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-            }
-            .buttonStyle(.plain)
-            .disabled(submission.isSaving || (planID != nil && draft.offerings.isEmpty))
-            .padding(16).background(.ultraThinMaterial)
-            .accessibilityIdentifier("native-plan-bookables-done")
-        }
-        .interactiveDismissDisabled(submission.isSaving)
-        .task(id: loadID) { await loadCategory() }
-        .task(id: loadID) { await loadBusinesses() }
-        .sheet(item: $asking) { listing in
-            NativeWindowAskSheet(listing: listing, windows: windowsAPI(), demand: demandAPI(), fixedPlan: plan)
-        }
+        .foregroundColor(NativeTheme.textPrimary)
+        .tint(NativeTheme.cyan)
+        .background(NativeDeepSpaceGround().environment(\.nativeDeepSpaceGroundDrawn, false))
+        .interactiveDismissDisabled(submission.isSaving || draft != initialDraft)
+        .confirmationDialog("Discard your stop changes?", isPresented: $confirmDiscard, titleVisibility: .visible) {
+            Button("Discard changes", role: .destructive, action: close)
+            Button("Keep choosing", role: .cancel) { }
+        } message: { Text("Your plan will stay as it was before you opened this picker.") }
+        .alert("Review your selected stops", isPresented: $showLimit) {
+            Button("OK", role: .cancel) { }
+        } message: { Text("You can choose up to \(NativePlanBookableDraft.limit) stops at a time. Remove one of your selections to choose another.") }
+        .onAppear { visible = true }
+        .onDisappear { visible = false }
+        .onChange(of: sessionStore.authenticatedUserID) { _ in close() }
+        .onChange(of: sessionStore.token) { _ in retryGeneration = UUID() }
+        .task(id: loadID) { [id = loadID] in await load(id) }
         .accessibilityIdentifier("native-plan-bookables-picker")
+    }
+
+    private var header: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 6) {
+                Button {
+                    if submission.allowsEdits && draft != initialDraft { confirmDiscard = true } else { close() }
+                } label: { Image(systemName: "xmark").frame(width: 44, height: 44) }
+                .accessibilityLabel(submission.allowsEdits ? "Cancel" : "Close and refresh plan")
+                Text(contextTitle).font(.subheadline).foregroundColor(NativeTheme.textSecondary)
+                Spacer(minLength: 4)
+                Button(action: done) {
+                    Text(submission.isSaving ? "Saving…" : submission.allowsEdits ? "Done" : "Check save")
+                        .font(.headline).frame(minWidth: 44, minHeight: 44)
+                }
+                .foregroundColor(NativeTheme.cyan)
+                .accessibilityIdentifier("native-plan-bookables-done")
+            }
+            .disabled(submission.isSaving)
+            if let message = submission.message {
+                Text(message).font(.subheadline).foregroundColor(NativeTheme.amber).padding(.bottom, 8)
+            }
+        }
+        .padding(.leading, 8).padding(.trailing, NativePolish.screenPadding).padding(.top, 8)
+    }
+
+    private var searchField: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "magnifyingglass").foregroundColor(NativeTheme.textSecondary).accessibilityHidden(true)
+            TextField("Search by name or area", text: $search)
+                .focused($searchFocused).submitLabel(.search).textInputAutocapitalization(.words)
+                .disableAutocorrection(true).accessibilityLabel("Search by name or area")
+            if !search.isEmpty {
+                Button { search = ""; searchFocused = true } label: {
+                    Image(systemName: "xmark.circle.fill").frame(width: 44, height: 44)
+                }.accessibilityLabel("Clear search")
+            }
+        }
+        .padding(.horizontal, 12).frame(minHeight: 48)
+        .background(RoundedRectangle(cornerRadius: 14).fill(NativePolish.elevatedSurface))
+        .overlay(RoundedRectangle(cornerRadius: 14).stroke(NativePolish.strongBorder))
     }
 
     private var categoryRail: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
-                ForEach(NativePlanBookableCategories.bookables) { item in
-                    let selected = category == item.id
-                    Button(action: { nativeImpactLight(); category = item.id }) {
-                        Label(item.title, systemImage: item.icon)
-                            .font(.footnote.bold()).lineLimit(1).fixedSize()
-                            .foregroundColor(selected ? .black : NativeTheme.textPrimary)
-                            .padding(.horizontal, 14)
-                            .frame(minHeight: 44)
-                            .background(Capsule(style: .continuous).fill(selected ? NativeTheme.cyan : Color.white.opacity(0.06)))
-                            .overlay(Capsule(style: .continuous).stroke(selected ? Color.white.opacity(0.25) : NativePolish.softBorder, lineWidth: 1))
+                ForEach(NativePlanListedCategory.allCases, id: \.self) { option in
+                    let selected = category == option
+                    Button {
+                        category = option; searchFocused = false
+                    } label: {
+                        Text(option.title).font(.subheadline.weight(selected ? .bold : .regular)).fixedSize()
+                            .foregroundColor(selected ? NativeTheme.inverseText : NativeTheme.textPrimary)
+                            .padding(.horizontal, 14).frame(minHeight: 38)
+                            .background(Capsule().fill(selected ? NativeTheme.cyan : NativePolish.elevatedSurface))
+                            .overlay(Capsule().stroke(NativePolish.softBorder)).frame(minHeight: 44)
+                            .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityAddTraits(selected ? .isSelected : [])
-                    .accessibilityIdentifier("native-plan-bookables-category-\(item.id)")
+                    .buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
+                    .accessibilityIdentifier("native-plan-bookables-category-\(option.rawValue)")
                 }
             }
-            .padding(.vertical, 2)
-        }
-        .accessibilityIdentifier("native-plan-bookables-category")
-    }
-
-    /// Local businesses that take asks in this category, near the Plan.
-    @ViewBuilder private var businessesSection: some View {
-        if planID == nil {
-            Text(NativePlanDisplay.businessesAfterSaveNote)
-                .font(.footnote).foregroundColor(NativeTheme.textSecondary)
-                .fixedSize(horizontal: false, vertical: true)
-        } else if planPlace == nil {
-            Text(NativePlanDisplay.businessesNeedPlaceNote)
-                .font(.footnote).foregroundColor(NativeTheme.textSecondary)
-                .fixedSize(horizontal: false, vertical: true)
-        } else if !businesses.isEmpty {
-            VStack(alignment: .leading, spacing: 10) {
-                Text("Ask a local business").font(.headline).foregroundColor(NativeTheme.textPrimary)
-                Text(NativePlanDisplay.businessesFootnote)
-                    .font(.footnote).foregroundColor(NativeTheme.textSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(alignment: .top, spacing: 12) {
-                        ForEach(businesses) { listing in
-                            NativeWindowListingCard(listing: listing) { asking = listing }
-                        }
-                    }
-                }
-            }
-            .accessibilityIdentifier("native-plan-bookables-businesses")
-        }
+        }.accessibilityIdentifier("native-plan-bookables-category")
     }
 
     @ViewBuilder private var catalogContent: some View {
-        if catalog.isLoading {
-            ProgressView("Loading Bookables…").tint(NativeTheme.textSecondary)
+        if loadID.userID == nil {
+            Text("Sign in to browse listed places.").foregroundColor(NativeTheme.textSecondary)
+        } else if displayedLoad != loadID || catalog.isLoading {
+            ProgressView("Finding places…").frame(minHeight: 58)
         } else if catalog.failed {
-            Text("Couldn't load Bookables. Please try again.")
-                .font(.subheadline).foregroundColor(NativeTheme.orange)
-            Button("Retry loading") { retryGeneration = UUID() }.frame(minHeight: 44)
+            Text("Couldn’t load places.").font(.headline)
+            Button("Try again") { retryGeneration = UUID() }.frame(minHeight: 44)
         } else if catalog.offerings.isEmpty {
-            Text("No offerings in this category yet. You can choose another category or create your Plan without Bookables.")
-                .font(.subheadline).foregroundColor(NativeTheme.textSecondary)
+            Text("No matching places").font(.headline)
+            Text("Try another name, area or category.").font(.subheadline).foregroundColor(NativeTheme.textSecondary)
+            if !search.isEmpty || category != .all {
+                Button("Show all places") { search = ""; category = .all }.frame(minHeight: 44)
+            } else {
+                Button("Refresh places") { retryGeneration = UUID() }.frame(minHeight: 44)
+            }
         } else {
+            HStack {
+                Text(catalog.offerings.first.flatMap({ loadID.search.miles(to: $0) }) == nil ? "Listed places" : "Places by distance")
+                    .font(.title3.bold()).accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 4)
+                Text(catalog.offerings.count == 1 ? "1 place" : "\(catalog.offerings.count) places")
+                    .font(.footnote).foregroundColor(NativeTheme.textSecondary)
+            }
             ForEach(catalog.offerings, id: \.selection.id) { offering in
-                Button(action: { draft.toggle(offering) }) {
-                    HStack(alignment: .top, spacing: 12) {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(offering.title).font(.headline).foregroundColor(NativeTheme.textPrimary)
-                            if let subtitle = offering.subtitle {
-                                Text(subtitle).font(.subheadline).foregroundColor(NativeTheme.textSecondary)
-                            }
-                            Text("\(NativePlanDisplay.unbookedLabel) · \(NativePlanDisplay.capabilityLabel(offering.capability))")
-                                .font(.footnote).foregroundColor(NativeTheme.textSecondary)
-                        }
-                        Spacer(minLength: 0)
-                        if existingSourceIDs.contains(offering.selection.id) {
-                            Text("In Plan").font(.footnote).foregroundColor(NativeTheme.textSecondary)
-                        } else {
-                            Image(systemName: draft.contains(offering) ? "checkmark.circle.fill" : "plus.circle")
-                                .foregroundColor(NativeTheme.purple)
-                        }
-                    }
-                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                    .padding(12).background(planRowBackground)
-                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                NativePlanListedStopRow(offering: offering, miles: loadID.search.miles(to: offering),
+                                        attached: existingSourceIDs.contains(offering.selection.id), selected: draft.contains(offering)) {
+                    if !draft.contains(offering) && draft.offerings.count >= NativePlanBookableDraft.limit {
+                        reviewExpanded = true; showLimit = true
+                    } else { draft.toggle(offering) }
                 }
-                .buttonStyle(.plain)
-                .disabled(existingSourceIDs.contains(offering.selection.id) || (!draft.contains(offering) && draft.offerings.count >= NativePlanBookableDraft.limit))
-                .accessibilityAddTraits(draft.contains(offering) ? .isSelected : [])
-                .accessibilityIdentifier("native-plan-bookable-\(offering.selection.id)")
             }
         }
     }
 
-    private func api() -> NativePlanAPI {
-        NativePlanAPI(client: BytspotAPIClient(tokenProvider: { [weak sessionStore] in sessionStore?.token }))
-    }
-
-    private func windowsAPI() -> NativeWindowAsking { NativeWindowAskAPI(client: api().client) }
-    private func demandAPI() -> NativePlanDemandAsking { NativePlanDemandAPI(client: api().client) }
-
-    private func loadBusinesses() async {
-        let requestedCategory = category
-        businesses = []
-        guard planID != nil, let planPlace, sessionStore.canAttachBearerToken else { return }
-        let near = NativeLocationCoordinate(latitude: planPlace.latitude, longitude: planPlace.longitude, isFallback: false)
-        // A rail that fails to load is absent, not an error: the Plan still works.
-        guard let found = try? await windowsAPI().listings(near: near, domain: requestedCategory),
-              !Task.isCancelled, category == requestedCategory else { return }
-        businesses = found.filter(\.takesAsks)
-    }
-
-    private func loadCategory() async {
-        let requestedCategory = category
+    private func load(_ id: LoadID) async {
+        guard !Task.isCancelled, id == loadID else { return }
+        displayedLoad = id
         let generation = catalog.begin()
+        guard id.userID != nil, let credential = sessionStore.token else { return }
         do {
-            guard sessionStore.canAttachBearerToken else { throw BytspotAPIClient.APIError.invalidResponse }
-            let rows = try await api().bookables(category: requestedCategory)
-            guard !Task.isCancelled, category == requestedCategory else { return }
+            if !id.search.query.isEmpty { try await Task.sleep(nanoseconds: 240_000_000) }
+            try Task.checkCancellation()
+            let api = NativePlanAPI(client: BytspotAPIClient(tokenProvider: { credential }))
+            let rows = try await api.listedStops(id.search)
+            guard !Task.isCancelled, id == loadID, sessionStore.token == credential else { return }
             catalog.finish(rows, generation: generation)
         } catch {
-            guard !Task.isCancelled, category == requestedCategory else { return }
+            guard !Task.isCancelled, id == loadID, sessionStore.token == credential else { return }
             catalog.finish(nil, generation: generation)
         }
     }
 
-    private func save() {
-        guard let planID else { onSelected(draft); dismiss(); return }
-        guard sessionStore.canAttachBearerToken else { errorMessage = "Sign in to update this Plan."; return }
-        guard !draft.offerings.isEmpty,
-              let request = submission.begin(NativePlanContract.addRequest(planID: planID, selections: draft.selections)) else { return }
-        Task {
-            defer { submission.finish() }
-            do {
-                // Revalidate a plan that may have become terminal while browsing.
-                // The mutation must also enforce ownership/lifecycle atomically.
-                let current = try await api().get(planID)
-                guard NativePlanDisplay.canAddBookables(current, userID: sessionStore.authenticatedUserID) else {
-                    errorMessage = "Only the creator can add to a mutable Plan. Close to refresh this Plan."
-                    return
-                }
-                // A lost success response can be reconciled without another
-                // mutation when all source references are already on the Plan.
-                let attached = NativePlanDisplay.selectedSourceIDs(in: current.items)
-                if !draft.selections.allSatisfy({ attached.contains($0.id) }) {
-                    _ = try await api().addBookables(request)
-                }
-                onSelected(draft)
-                dismiss()
-            } catch {
-                errorMessage = "Couldn't verify the save. Retry sends the same selections, without booking anything. If you close, refresh the Plan before adding again."
+    private func close() { visible = false; dismiss() }
+
+    private func done() {
+        searchFocused = false
+        guard let planID else { onSelected(draft); close(); return }
+        guard !draft.selections.isEmpty else { close(); return }
+        guard let userID = loadID.userID, let credential = sessionStore.token else { close(); return }
+        let api = NativePlanAPI(client: BytspotAPIClient().pinned(to: credential))
+        Task { @MainActor in
+            let saved = await submission.save(planID: planID, userID: userID, selections: draft.selections, api: api) {
+                visible && sessionStore.authenticatedUserID == userID && sessionStore.token == credential
             }
+            if saved && visible && sessionStore.authenticatedUserID == userID && sessionStore.token == credential {
+                onSelected(draft); close()
+            }
+        }
+    }
+}
+
+private struct NativePlanListedStopRow: View {
+    let offering: NativePlanBookableOffering
+    let miles: Double?
+    let attached: Bool
+    let selected: Bool
+    let toggle: () -> Void
+    @Environment(\.sizeCategory) private var sizeCategory
+
+    var body: some View {
+        Group {
+            if sizeCategory.isAccessibilityCategory {
+                VStack(alignment: .leading, spacing: 8) { details; action }
+            } else {
+                HStack(spacing: 12) { thumbnail; details; Spacer(minLength: 0); action }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading).padding(12)
+        .background(RoundedRectangle(cornerRadius: 16).fill(NativePolish.glassSurface))
+        .overlay(RoundedRectangle(cornerRadius: 16).stroke(attached || selected ? NativeTheme.cyan.opacity(0.65) : NativePolish.softBorder))
+    }
+
+    private var details: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(offering.title).font(.headline)
+            Text(offering.listedStopMetadata).font(.footnote).foregroundColor(NativeTheme.textSecondary)
+            if let address = offering.subtitle, !address.isEmpty {
+                Text(address).font(.footnote).foregroundColor(NativeTheme.textSecondary)
+            }
+            if let miles {
+                Text(miles < 0.1 ? "Within 0.1 mi of plan" : String(format: miles < 10 ? "%.1f mi from plan" : "%.0f mi from plan", miles))
+                    .font(.footnote).foregroundColor(NativeTheme.textSecondary)
+            }
+        }.accessibilityElement(children: .combine)
+    }
+
+    private var thumbnail: some View {
+        ZStack {
+            NativePolish.elevatedSurface
+            if let url = offering.coverURL.flatMap({ NativeConciergeCard.safeWebsiteURL($0.absoluteString) }) {
+                AsyncImage(url: url) { phase in
+                    if let image = phase.image { image.resizable().scaledToFill() } else { icon }
+                }
+            } else { icon }
+        }.frame(width: 56, height: 56).clipShape(RoundedRectangle(cornerRadius: 10)).accessibilityHidden(true)
+    }
+    private var icon: some View {
+        Image(systemName: NativePlanListedCategory(rawValue: offering.category)?.icon ?? "mappin")
+            .foregroundColor(NativeTheme.cyan)
+    }
+
+    @ViewBuilder private var action: some View {
+        if attached {
+            Label("In plan", systemImage: "checkmark").font(.footnote.bold()).foregroundColor(NativeTheme.cyan)
+                .accessibilityLabel("\(offering.title), already in plan")
+        } else {
+            Button(action: toggle) {
+                Label(selected ? "In plan" : "Add", systemImage: selected ? "checkmark" : "plus")
+                    .font(.footnote.bold()).fixedSize(horizontal: true, vertical: false)
+                    .foregroundColor(NativeTheme.textPrimary).padding(.horizontal, 10).frame(minHeight: 36)
+                    .background(Capsule().fill(NativeTheme.purple.opacity(0.22)))
+                    .overlay(Capsule().stroke(NativePolish.strongBorder))
+                    .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+            }.buttonStyle(.plain)
+            .accessibilityLabel(selected ? "Remove \(offering.title) from selections" : "Add \(offering.title) to plan")
+            .accessibilityHint("Done keeps your changes.")
+            .accessibilityAddTraits(selected ? .isSelected : [])
+            .accessibilityIdentifier("native-plan-bookable-\(offering.selection.id)")
         }
     }
 }
@@ -2000,7 +2236,11 @@ struct NativePlansPanel: View {
     @State private var isLoading = false
     @State private var reloadGeneration = UUID()
     @State private var selectedPlanID: String?
-    @State private var showCreate = false
+    private struct CreateDraft: Identifiable {
+        let id = UUID()
+        let template: NativePlanDisplay.PlanTemplate?
+    }
+    @State private var createDraft: CreateDraft?
     @State private var planToDelete: NativePlan?
     @State private var deletingPlanID: String?
     @State private var deletionError: String?
@@ -2009,10 +2249,7 @@ struct NativePlansPanel: View {
     /// present a second sheet mid-teardown, which UIKit drops rather than
     /// queues - the detail would never open, and the id would be left set so
     /// the row for that Plan could no longer be tapped.
-    @State private var pendingCreatedPlanID: String?
-    /// The idea a caller tapped, prefilled into the create sheet and cleared
-    /// once it closes so a plain "Start a Plan" opens empty.
-    @State private var pendingTemplate: NativePlanDisplay.PlanTemplate?
+    @State private var pendingCreatedPlan: (id: String, userID: String)?
 
     var body: some View {
         planList
@@ -2105,21 +2342,25 @@ struct NativePlansPanel: View {
         )) { sheet in
             NativePlanDetailSheet(planID: sheet.id, sessionStore: sessionStore, onChanged: { Task { await reload() } }, onOpenNeed: onOpenNeed)
         }
-        .sheet(isPresented: $showCreate, onDismiss: {
+        .onChange(of: sessionStore.authenticatedUserID) { _ in
+            createDraft = nil; pendingCreatedPlan = nil; selectedPlanID = nil
+        }
+        .sheet(item: $createDraft, onDismiss: {
             // Drained after the create sheet is fully gone, so the detail
             // presents against a free host. A new Plan therefore opens
             // straight into its own detail and the attach paths are one tap
             // from the thing the caller just made.
-            if let planID = pendingCreatedPlanID {
-                pendingCreatedPlanID = nil
-                selectedPlanID = planID
+            if let saved = pendingCreatedPlan, saved.userID == sessionStore.authenticatedUserID {
+                selectedPlanID = saved.id
             }
-            pendingTemplate = nil
-        }) {
-            NativePlanCreateSheet(sessionStore: sessionStore, template: pendingTemplate, onCreated: { planID in
-                pendingCreatedPlanID = planID
+            pendingCreatedPlan = nil
+        }) { draft in
+            NativePlanCreateSheet(sessionStore: sessionStore, template: draft.template,
+                                  currentDraftID: { createDraft?.id == draft.id ? draft.id : nil }) { planID in
+                guard let userID = sessionStore.authenticatedUserID else { return }
+                pendingCreatedPlan = (planID, userID)
                 Task { await reload() }
-            })
+            }
         }
     }
 
@@ -2138,7 +2379,7 @@ struct NativePlansPanel: View {
         // create that lands after its sheet was dismissed has no drain to run,
         // and a stale id left behind would open that earlier Plan unprompted
         // the next time this sheet is closed.
-        Button(action: { pendingCreatedPlanID = nil; pendingTemplate = nil; showCreate = true }) {
+        Button(action: { pendingCreatedPlan = nil; createDraft = CreateDraft(template: nil) }) {
             HStack(spacing: 6) {
                 Image(systemName: "plus.circle.fill").font(.system(size: 13, weight: .black))
                 Text("Start a Plan").font(.system(size: 14, weight: .black))
@@ -2161,7 +2402,7 @@ struct NativePlansPanel: View {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 10) {
                     ForEach(NativePlanDisplay.planTemplates) { template in
-                        Button(action: { pendingCreatedPlanID = nil; pendingTemplate = template; showCreate = true }) {
+                        Button(action: { pendingCreatedPlan = nil; createDraft = CreateDraft(template: template) }) {
                             VStack(alignment: .leading, spacing: 4) {
                                 Text(template.title).font(.system(size: 13, weight: .black)).foregroundColor(NativeTheme.textPrimary)
                                 Text(template.needsSummary).font(.system(size: 11, weight: .semibold)).foregroundColor(NativeTheme.textSecondary)
@@ -2327,6 +2568,93 @@ private struct NativePlanGuestBookingSheet: View {
     }
 }
 
+extension NativePlanDisplay {
+    struct ItineraryEntry: Identifiable {
+        let item: NativePlan.Item
+        let number: Int
+        let timing: NativePlanItinerary.Stop?
+        let details: NativePlanStopDetails.Stop?
+        var id: String { item.id }
+    }
+
+    /// Timing and place facts are optional enrichments. Neither service gets to drop a Plan item.
+    static func itineraryEntries(_ items: [NativePlan.Item], itinerary: NativePlanItinerary?, details: NativePlanStopDetails?) -> [ItineraryEntry] {
+        let timing = Dictionary((itinerary?.stops ?? []).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let facts = details?.byItem ?? [:]
+        return items.enumerated().map { index, item in
+            ItineraryEntry(item: item, number: index + 1, timing: timing[item.id], details: facts[item.id])
+        }
+    }
+
+    static func needsStopDetails(_ item: NativePlan.Item) -> Bool {
+        if item.placeId?.isEmpty == false { return true }
+        let prefix = "listedPlace:"
+        guard let key = item.selectionKey, key.hasPrefix(prefix) else { return false }
+        return !key.dropFirst(prefix.count).isEmpty
+    }
+
+    enum GapAction: Equatable {
+        case flight, picker(category: String, title: String), explore, checklist
+    }
+
+    static func gapAction(_ need: String, canEdit: Bool, isLive: Bool) -> GapAction {
+        guard isLive else { return .checklist }
+        if NativePlanFlightDisplay.offersFlight(forNeed: need) { return .flight }
+        if canEdit {
+            switch need {
+            case "stay": return .picker(category: need, title: "Find a stay")
+            case "dining": return .picker(category: need, title: "Find dinner")
+            case "coffee": return .picker(category: need, title: "Find coffee")
+            case "nightlife": return .picker(category: need, title: "Find nightlife")
+            default: break
+            }
+        }
+        return needDestination(need) == nil ? .checklist : .explore
+    }
+
+    /// `inventory.types` owns the local business vocabulary. Flight is never a venue request.
+    static func requestDomains(needs: [String], nearby: [NativeBookingType]) -> [String] {
+        let offered = Set(nearby.filter { $0.count > 0 }.map(\.domain))
+        return needs.filter { $0 != "flight" && offered.contains($0) }
+    }
+
+    /// The listing query is scoped to the Plan's coordinates and the gap's domain.
+    /// A stale, sold-out, too-small or out-of-window slot is not an invitation to ask.
+    struct WindowMatch: Identifiable {
+        let listing: NativeWindowListing
+        let partySize: Int?
+        let slots: [NativeWindowSlot]
+        var id: String { listing.windowId }
+
+        init?(_ listing: NativeWindowListing, partySize: Int?, start: Date?, end: Date?, timeZone: TimeZone = .current, now: Date = Date()) {
+            guard listing.takesAsks else { return nil }
+            var calendar = Calendar(identifier: .gregorian)
+            calendar.timeZone = timeZone
+            let slots = listing.slots.filter { slot in
+                guard NativeWindowAskRules.problem(listing: listing, partySize: partySize ?? 1, slot: slot, note: "") == nil,
+                      let date = NativePlanTimelineDisplay.date(slot.startsAt), date >= max(now, start ?? now) else { return false }
+                if let end {
+                    guard let minutes = listing.durationMins, minutes > 0 else { return false }
+                    return date.addingTimeInterval(Double(minutes) * 60) <= end
+                }
+                return start.map { calendar.isDate(date, inSameDayAs: $0) } ?? true
+            }
+            guard !slots.isEmpty else { return nil }
+            self.listing = listing
+            self.partySize = partySize
+            self.slots = slots
+        }
+
+        /// A sheet may stay open past the selected time. Never fall back to an unqualified slot.
+        func slot(for id: String?, guests: Int, now: Date = Date()) -> NativeWindowSlot? {
+            guard partySize == nil || partySize == guests, let slot = slots.first(where: { $0.id == id }),
+                  let date = NativePlanTimelineDisplay.date(slot.startsAt), date >= now,
+                  NativeWindowAskRules.problem(listing: listing, partySize: guests, slot: slot, note: "") == nil else { return nil }
+            return slot
+        }
+    }
+}
+
 struct NativePlanDetailSheet: View {
     let planID: String
     @ObservedObject var sessionStore: BytspotSessionStore
@@ -2338,7 +2666,8 @@ struct NativePlanDetailSheet: View {
     @State private var busy = false
     @State private var showCoffeeAttach = false
     @State private var suggestedCoffeeSpotID: String?
-    @State private var showBookables = false
+    private struct PickerTarget: Identifiable { let category: String?; var id: String { category ?? "all" } }
+    @State private var pickerTarget: PickerTarget?
     @State private var showInvite = false
     /// Shared by the invite picker and the People-list name book.
     @State private var connectionsState = NativePlanConnectionsState()
@@ -2348,8 +2677,10 @@ struct NativePlanDetailSheet: View {
     /// C3: Prime Path ranked candidates, loaded after the Plan to avoid
     /// blocking the initial render.
     @State private var primePathNeeds: [NativePrimePathNeed] = []
-    /// Asking venues to fill the gaps this Plan still has.
-    @State private var demandState = NativePlanDemandState()
+    @State private var requests: [NativePlanDemandAsk] = []
+    @State private var windowsByNeed: [String: [NativePlanDisplay.WindowMatch]] = [:]
+    @State private var requestingWindow: NativePlanDisplay.WindowMatch?
+    @State private var travelLegs: [String: NativePlanTimelineLeg] = [:]
     /// Whether the Plan actually works. Nil until the answer arrives, and nil
     /// again if it cannot be fetched — an unanswered question shows nothing
     /// rather than a reassuring blank.
@@ -2377,7 +2708,6 @@ struct NativePlanDetailSheet: View {
     @State private var hiddenMembers = NativeSafetyHiddenSet()
     @State private var showEdit = false
     @State private var partyPass: NativePlanPartyPassTarget?
-    @State private var showBookingRequest = false
     @State private var changingRequest: NativePlanChangingRequest?
     @State private var cancellingBooking: NativePlan.Item?
     @State private var removingItem: NativePlan.Item?
@@ -2386,7 +2716,14 @@ struct NativePlanDetailSheet: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @ScaledMetric(relativeTo: .subheadline) private var stopMarkSize: CGFloat = 30
 
-    private var isCreator: Bool { plan?.creatorUserId == sessionStore.authenticatedUserID }
+    private var isCreator: Bool {
+        guard let id = sessionStore.authenticatedUserID else { return false }
+        return plan?.creatorUserId == id
+    }
+
+    private func canEdit(_ plan: NativePlan) -> Bool {
+        NativePlanDisplay.canAddBookables(plan, userID: sessionStore.authenticatedUserID)
+    }
 
     /// Overlapping initials and honest attendance, as on the Plan card people see first.
     private func peopleStrip(_ plan: NativePlan) -> some View {
@@ -2414,150 +2751,180 @@ struct NativePlanDetailSheet: View {
 
     private var header: some View {
         HStack {
-            if plan == nil {
-                Text("Plan").font(.title2.weight(.black)).foregroundColor(NativeTheme.textPrimary)
+            Button { dismiss() } label: {
+                Label("Plans", systemImage: "chevron.left").frame(minHeight: 44)
             }
             Spacer()
-            Button(action: { dismiss() }) {
-                Image(systemName: "xmark.circle.fill").font(.system(size: 24, weight: .bold)).foregroundColor(NativeTheme.textSecondary)
-                    .frame(width: 44, height: 44)
+            if let plan, canEdit(plan) {
+                Menu {
+                    Button("Edit time, size & place") { showEdit = true }
+                        .accessibilityIdentifier("native-plan-edit")
+                    Button("Share invite link") { inviteByText(for: plan) }
+                        .disabled(plan.joinToken?.isEmpty != false)
+                        .accessibilityIdentifier("native-plan-share-invite")
+                    Button("Invite Bytspot connections") { showInvite = true }
+                        .accessibilityIdentifier("native-plan-invite")
+                } label: {
+                    Image(systemName: "ellipsis").frame(width: 44, height: 44)
+                }
+                .accessibilityLabel("Plan options")
             }
-            .accessibilityLabel("Close")
         }
     }
 
     private var isLive: Bool {
         guard let plan else { return false }
-        return plan.lifecycle != "cancelled" && plan.state != "expired" && plan.state != "completed"
+        let terminal = ["cancelled", "expired", "completed"]
+        return !terminal.contains(plan.lifecycle) && !terminal.contains(plan.state)
     }
 
-    /// The Plan at a glance: what, when, who, and the stops in order. Details
-    /// and controls for each part stay below.
     private func planCard(_ plan: NativePlan) -> some View {
-        VStack(alignment: .leading, spacing: 22) {
-            VStack(alignment: .leading, spacing: 6) {
-                Text(NativePlanDisplay.stateLabel(plan.state).uppercased())
-                    .font(.caption2.weight(.black)).tracking(1.2).foregroundColor(NativeTheme.cyan)
-                Text(plan.title).font(.title2.weight(.black)).foregroundColor(NativeTheme.textPrimary)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityAddTraits(.isHeader)
-                Text([NativePlanDisplay.whenLabel(startsAt: plan.startsAt, endsAt: plan.endsAt, timeZone: NativePlanTimeZone.zone(plan.timeZone)), plan.areaLabel].compactMap { $0 }.joined(separator: " · "))
-                    .font(.subheadline.weight(.semibold)).foregroundColor(NativeTheme.textSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                peopleStrip(plan).padding(.top, 8)
+        let when = NativePlanDisplay.whenLabel(startsAt: plan.startsAt, endsAt: plan.endsAt, timeZone: NativePlanTimeZone.zone(plan.timeZone))
+        let party = plan.partySize.map { "\($0) \($0 == 1 ? "person" : "people")" }
+        return VStack(alignment: .leading, spacing: 6) {
+            Text(plan.title).font(.largeTitle.weight(.bold)).foregroundColor(NativeTheme.textPrimary)
+                .accessibilityAddTraits(.isHeader)
+            Text([when, party, plan.areaLabel].compactMap { $0 }.joined(separator: " · "))
+                .font(.subheadline).foregroundColor(NativeTheme.textSecondary)
+            if plan.state != "proposed" {
+                Text(plan.state == "confirmed" ? "Itinerary finalized · \(NativePlanDisplay.readinessLabel(plan.readiness))" : NativePlanDisplay.rowSubtitle(state: plan.state, readiness: plan.readiness))
+                    .font(.footnote).foregroundColor(NativeTheme.textSecondary)
             }
-            stops(plan)
-            cardActions(plan)
         }
-        .padding(20)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(NativePolish.glassSurface)
-        .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).stroke(NativeTheme.cyan.opacity(0.22), lineWidth: 1))
-        .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("native-plan-card")
     }
 
     @ViewBuilder private func stops(_ plan: NativePlan) -> some View {
+        stack(alignment: .leading) {
+            sectionHeader("Itinerary")
+            if !dynamicTypeSize.isAccessibilitySize { Spacer() }
+            if canEdit(plan) {
+                Button { pickerTarget = PickerTarget(category: nil) } label: {
+                    Label("Add a stop", systemImage: "plus").font(.subheadline.weight(.semibold)).frame(minHeight: 44)
+                }
+                .accessibilityIdentifier("native-plan-add-bookables")
+            }
+        }
+        if itinerary?.status == "needsStart" {
+            Text("Add a start time to see when each stop happens.")
+                .font(.footnote).foregroundColor(NativeTheme.textSecondary)
+        } else if let note = NativePlanTimeZone.note(NativePlanTimeZone.zone(itinerary?.timeZone)) {
+            Text(note).font(.footnote).foregroundColor(NativeTheme.textSecondary)
+        }
         if plan.items.isEmpty {
-            Text(NativePlanDisplay.emptyStopsLabel(isCreator: isCreator))
+            Text(NativePlanDisplay.emptyStopsLabel(canAddStop: canEdit(plan)))
                 .font(.subheadline).foregroundColor(NativeTheme.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityIdentifier("native-plan-stops-empty")
         } else {
-            VStack(alignment: .leading, spacing: 0) {
-                ForEach(Array(plan.items.enumerated()), id: \.element.id) { index, item in
-                    stopRow(item, number: index + 1, isLast: index == plan.items.count - 1)
-                }
+            ForEach(NativePlanDisplay.itineraryEntries(plan.items, itinerary: itinerary, details: stopDetails)) { entry in
+                stopRow(entry, plan: plan)
             }
-            .accessibilityIdentifier("native-plan-stops")
+            if let itinerary, let order = NativePlanTimelineDisplay.suggestedOrderLabel(itinerary) {
+                Label("Shorter route: \(order)", systemImage: "arrow.triangle.swap")
+                    .font(.footnote).foregroundColor(NativeTheme.textSecondary)
+            }
         }
     }
 
-    private func stopRow(_ item: NativePlan.Item, number: Int, isLast: Bool) -> some View {
-        HStack(alignment: .top, spacing: 14) {
-            VStack(spacing: 0) {
-                Text("\(number)").font(.subheadline.weight(.black)).foregroundColor(NativeTheme.cyan)
+    private func stopRow(_ entry: NativePlanDisplay.ItineraryEntry, plan: NativePlan) -> some View {
+        let item = entry.item
+        let zone = NativePlanTimeZone.zone(itinerary?.timeZone ?? plan.timeZone) ?? .current
+        let range = entry.timing.flatMap { NativePlanTimelineDisplay.clockRange($0, timeZone: zone) }
+        let skipped = itinerary?.skipped.contains { $0.itemId == item.id } == true
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("\(entry.number)").font(.subheadline.bold()).foregroundColor(NativeTheme.textPrimary)
                     .frame(width: stopMarkSize, height: stopMarkSize)
-                    .background(Circle().fill(NativeTheme.cyan.opacity(0.12)))
-                    .overlay(Circle().stroke(NativeTheme.cyan.opacity(0.7), lineWidth: 1.5))
-                if !isLast {
-                    Rectangle().fill(NativeTheme.cyan.opacity(0.35)).frame(width: 1.5).frame(maxHeight: .infinity)
+                    .background(Circle().fill(NativeTheme.purple.opacity(0.32)))
+                    .accessibilityLabel("Stop \(entry.number)")
+                if let range { Text(range).font(.headline) }
+                else if skipped { Text("Not on timeline").font(.subheadline).foregroundColor(NativeTheme.textSecondary) }
+                Spacer(minLength: 4)
+                if let timing = entry.timing, range != nil, timing.time != "set" || timing.length != "stated" {
+                    Text("Estimated").font(.caption).foregroundColor(NativeTheme.textSecondary)
+                }
+                itemChip(item, plan: plan, details: entry.details)
+            }
+            HStack(alignment: .top) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(item.title).font(.title3.bold()).accessibilityAddTraits(.isHeader)
+                    let status = NativePlanDisplay.itemStatusLabel(item, isCreator: isCreator)
+                    Text("\(NativePlanDisplay.needLabel(item.needKind)) · \(status)")
+                        .font(.subheadline).foregroundColor(NativeTheme.textSecondary)
+                    if range == nil, let time = NativePlanDisplay.guestBookingTimeLabel(item, timeZone: zone) { Text(time).font(.footnote) }
+                    if let facts = NativePlanDisplay.stopFacts(entry.details, timeZone: stopDetails?.timeZone ?? plan.timeZone) {
+                        Text(facts).font(.footnote).accessibilityIdentifier("native-plan-stop-facts-\(item.id)")
+                    }
+                }
+                Spacer(minLength: 0)
+                if let photo = entry.details?.photoUrl.flatMap(NativeVenueDetailsDTO.safeHTTPSURL) {
+                    AsyncImage(url: photo, transaction: Transaction(animation: nil)) { phase in
+                        if let image = phase.image { image.resizable().scaledToFill() } else { Color.clear }
+                    }
+                    .frame(width: 56, height: 56).clipShape(RoundedRectangle(cornerRadius: 10))
+                    .accessibilityHidden(true)
                 }
             }
-            let details = stopDetails?.byItem[item.id]
-            let facts = NativePlanDisplay.stopFacts(details, timeZone: stopDetails?.timeZone)
-            let booking = NativePlanDisplay.stopBooking(item, details: details)
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(alignment: .top, spacing: 10) {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(item.title).font(.body.weight(.bold)).foregroundColor(NativeTheme.textPrimary)
-                            .fixedSize(horizontal: false, vertical: true)
-                        Text(NativePlanDisplay.stopDetail(item)).font(.footnote.weight(.semibold)).foregroundColor(NativeTheme.textSecondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                        if let facts {
-                            Text(facts).font(.footnote.weight(.semibold)).foregroundColor(NativeTheme.textSecondary)
-                                .fixedSize(horizontal: false, vertical: true)
-                                .accessibilityIdentifier("native-plan-stop-facts-\(item.id)")
-                        }
-                    }
-                    Spacer(minLength: 0)
-                    if let photo = details?.photoUrl.flatMap(NativeVenueDetailsDTO.safeHTTPSURL) {
-                        AsyncImage(url: photo, transaction: Transaction(animation: nil)) { phase in
-                            if let image = phase.image { image.resizable().scaledToFill() } else { Color.white.opacity(0.06) }
-                        }
-                        .frame(width: 56, height: 56)
-                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                        .accessibilityHidden(true)
-                    }
-                }
-                if let booking {
-                    Button { openTableBooking(item) } label: {
-                        Text(booking.isProvider ? "\(booking.title) · outside Bytspot ↗" : "\(booking.title) ↗")
-                            .font(.footnote.weight(.bold)).foregroundColor(NativeTheme.cyan)
-                            .frame(minHeight: 44, alignment: .leading)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("native-plan-stop-book-\(item.id)")
+            if let timing = entry.timing {
+                let isFirst = itinerary?.stops.first?.id == item.id
+                NativePlanStopTiming(stop: timing, apple: travelLegs[item.id], bestTime: bestTimeSummaries[item.id],
+                                     fromPlanLocation: isFirst && plan.place != nil && travelLegs[item.id] != nil, isCreator: isCreator)
+                if isFirst, canEdit(plan), item.destination != nil, plan.place == nil {
+                    Button("Add location for travel time ›") { showEdit = true }
+                        .font(.subheadline.weight(.semibold)).frame(minHeight: 44)
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.top, 3)
-            .padding(.bottom, isLast ? 0 : 20)
+            stopControls(item, plan: plan)
+            if isLive, let booking = NativePlanDisplay.stopBooking(item, details: entry.details) {
+                Button { openTableBooking(item) } label: {
+                    Text(booking.isProvider ? "\(booking.title) ↗" : booking.title)
+                        .font(.headline).foregroundColor(.white).frame(maxWidth: .infinity, minHeight: 46)
+                        .background(RoundedRectangle(cornerRadius: 12).fill(NativeTheme.purple))
+                }
+                .buttonStyle(.plain).accessibilityHint("Opens outside Bytspot")
+                .accessibilityIdentifier("native-plan-stop-book-\(item.id)")
+                if let site = booking.site {
+                    Text("You’ll finish on \(site).")
+                        .font(.footnote).foregroundColor(NativeTheme.textSecondary).frame(maxWidth: .infinity)
+                }
+            }
         }
-        .fixedSize(horizontal: false, vertical: true)
+        .foregroundColor(NativeTheme.textPrimary)
+        .padding(16).background(NativePolish.glassSurface)
+        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(NativePolish.softBorder))
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("\(number): \(item.title), \(NativePlanDisplay.stopDetail(item))")
         .accessibilityIdentifier("native-plan-stop-\(item.id)")
     }
 
+    @ViewBuilder private func stopControls(_ item: NativePlan.Item, plan: NativePlan) -> some View {
+        if let footnote = NativeCoffeeDisplay.itemFootnote(status: item.reservation?.status, holdExpiresAt: item.reservation?.holdExpiresAt) {
+            Text(footnote).font(.footnote).foregroundColor(NativeTheme.textSecondary)
+        }
+        if canEdit(plan), let spot = NativePlanDisplay.coffeeRequestSpotID(item) {
+            Button("Request a table") { suggestedCoffeeSpotID = spot; showCoffeeAttach = true }
+                .frame(minHeight: 44).accessibilityIdentifier("native-plan-request-coffee-\(item.id)")
+        }
+        if let party = item.partyId, !party.isEmpty, item.status != "cancelled", item.capability != "details" {
+            Button("View pass") { partyPass = NativePlanPartyPassTarget(partyID: party) }.frame(minHeight: 44)
+        }
+        if let stop = item.destination {
+            Menu {
+                Button("Apple Maps") { NativeAppleMapsHandoff.open(name: stop.name, latitude: stop.lat, longitude: stop.lng) }
+                ForEach(NativePlanRideLink.Provider.allCases, id: \.self) { provider in
+                    if let url = NativePlanRideLink.url(provider, to: stop, from: NativePlanRideLink.origin(for: item, in: plan.items)) {
+                        Link(provider.title, destination: url).accessibilityIdentifier("native-plan-ride-\(provider.rawValue)-\(item.id)")
+                    }
+                }
+            } label: { Label("Directions", systemImage: "arrow.triangle.turn.up.right.diamond").frame(minHeight: 44) }
+        }
+    }
+
     @ViewBuilder private func cardActions(_ plan: NativePlan) -> some View {
-        if isCreator && NativePlanDisplay.canAddBookables(plan, userID: sessionStore.authenticatedUserID) {
-            stack {
-                Button(action: { inviteByText(for: plan) }) {
-                    Label("Share invite link", systemImage: "square.and.arrow.up")
-                        .font(.subheadline.weight(.bold)).foregroundColor(.black)
-                        .multilineTextAlignment(.center).lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1).minimumScaleFactor(0.8).padding(.horizontal, dynamicTypeSize.isAccessibilitySize ? 16 : 10).padding(.vertical, 6)
-                        .frame(maxWidth: .infinity, minHeight: 48)
-                        .background(Capsule().fill(NativeTheme.cyan))
-                }
-                .buttonStyle(.plain)
-                .disabled(busy || plan.joinToken?.isEmpty != false)
-                .opacity(plan.joinToken?.isEmpty != false ? 0.5 : 1)
-                .accessibilityIdentifier("native-plan-share-invite")
-                Button(action: { showBookables = true }) {
-                    Label("Add to plan", systemImage: "plus")
-                        .font(.subheadline.weight(.bold)).foregroundColor(NativeTheme.textPrimary)
-                        .multilineTextAlignment(.center).lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1).minimumScaleFactor(0.8).padding(.horizontal, dynamicTypeSize.isAccessibilitySize ? 16 : 10).padding(.vertical, 6)
-                        .frame(maxWidth: .infinity, minHeight: 48)
-                        .background(Capsule().fill(planRowBackground))
-                        .overlay(Capsule().stroke(NativeTheme.cyan.opacity(0.35), lineWidth: 1))
-                }
-                .buttonStyle(.plain).disabled(busy)
-                .accessibilityIdentifier("native-plan-add-bookables")
-            }
-        } else if !isCreator && isLive {
+        if !isCreator && isLive {
             let own = plan.participants.first { $0.userId == sessionStore.authenticatedUserID }?.status
             VStack(alignment: .leading, spacing: 10) {
                 Text("Are you in?").font(.subheadline.weight(.bold)).foregroundColor(NativeTheme.textPrimary)
@@ -2592,14 +2959,25 @@ struct NativePlanDetailSheet: View {
             .padding(20)
         }
         .background(NativeDeepSpaceGround())
+        .tint(NativeTheme.cyan)
         .interactiveDismissDisabled(busy)
         .disabled(busy)
         .accessibilityIdentifier("native-plan-detail-\(planID)")
+        .task(id: itinerary) {
+            travelLegs = [:]
+            guard isLive, let itinerary, let plan else { return }
+            let origin = plan.place.map { CLLocationCoordinate2D(latitude: $0.latitude, longitude: $0.longitude) }
+            let legs = await NativePlanTimelineETA.legs(for: itinerary, points: NativePlanDisplay.timelinePoints(plan.items), origin: origin)
+            if !Task.isCancelled { travelLegs = legs }
+        }
         .nativeSafetyActions($safetyAction, hidden: $hiddenMembers, sessionStore: sessionStore)
         .task { await reload() }
         // Do not wait for Plan/Prime Path requests before loading invite targets.
         .task(id: sessionStore.authenticatedUserID) { await loadConnections() }
-        .onChange(of: sessionStore.authenticatedUserID) { _ in showInvite = false }
+        .onChange(of: sessionStore.authenticatedUserID) { _ in
+            showInvite = false
+            leftForTableBooking = nil; askDidBook = nil; recordingBooking = nil
+        }
         .sheet(isPresented: $showCoffeeAttach) {
             NativeCoffeeAttachSheet(
                 planID: planID,
@@ -2610,11 +2988,11 @@ struct NativePlanDetailSheet: View {
                 suggestedSpotID: suggestedCoffeeSpotID
             )
         }
-        .sheet(isPresented: $showBookables, onDismiss: { Task { await reload() } }) {
+        .sheet(item: $pickerTarget, onDismiss: { Task { await reload() } }) { target in
             NativePlanBookablesPickerSheet(sessionStore: sessionStore, planID: planID,
                                           existingSourceIDs: NativePlanDisplay.selectedSourceIDs(in: plan?.items ?? []),
                                           plan: plan.map { NativeWindowAskPlanChoice(id: $0.id, title: $0.title) },
-                                          planPlace: plan?.place) { _ in
+                                          planPlace: plan?.place, initialCategory: target.category) { _ in
                 onChanged()
             }
         }
@@ -2646,7 +3024,7 @@ struct NativePlanDetailSheet: View {
         .onChange(of: scenePhase) { phase in
             guard phase == .active, let item = leftForTableBooking else { return }
             leftForTableBooking = nil
-            askDidBook = item
+            if let plan, canEdit(plan), plan.items.contains(item) { askDidBook = item }
         }
         .confirmationDialog(
             askDidBook.map { "Did you book \($0.title)?" } ?? "",
@@ -2657,31 +3035,21 @@ struct NativePlanDetailSheet: View {
             Button("Yes, I booked it") { recordingBooking = item }
             Button("No", role: .cancel) {}
         } message: { item in
-            Text("Bytspot can't see bookings made on \(NativePlanDisplay.tableBooking(item)?.label ?? "the provider"), so this only notes it on your Plan.")
+            Text("Bytspot can't see bookings made on \(bookingSite(item)), so this only notes it on your Plan.")
         }
         .sheet(item: $recordingBooking) { item in
             NativePlanGuestBookingSheet(
                 title: item.title,
-                provider: NativePlanDisplay.tableBooking(item)?.label ?? "the provider",
+                provider: bookingSite(item),
                 suggested: plan?.startsAt.flatMap { ISO8601DateFormatter.partyControlDate(from: $0) } ?? Date()
             ) { bookedFor in
                 recordingBooking = nil
                 Task { await run { try await api().reportTableBooking(planID: planID, itemID: item.id, booked: true, bookedFor: bookedFor) } }
             }
         }
-        .sheet(isPresented: $showBookingRequest, onDismiss: { Task { await loadAsks() } }) {
-            if let plan {
-                if let place = plan.place {
-                    NativePlanBookingRequestSheet(
-                        plan: NativeWindowAskPlanChoice(id: plan.id, title: plan.title),
-                        coordinate: NativeLocationCoordinate(latitude: place.latitude, longitude: place.longitude, isFallback: false),
-                        client: authorizedClient(),
-                        onSent: { Task { await loadAsks() } }
-                    )
-                } else {
-                    NativePlanNeedsPlaceView(onEdit: { showBookingRequest = false; showEdit = true })
-                }
-            }
+        .sheet(item: $requestingWindow, onDismiss: { onChanged(); Task { await reload() } }) { match in
+            NativeWindowAskSheet(listing: match.listing, windows: NativeWindowAskAPI(client: authorizedClient()), demand: demandAPI(),
+                                 fixedPlan: NativeWindowAskPlanChoice(id: planID, title: plan?.title ?? "this Plan"), planNeed: match)
         }
         .sheet(item: $changingRequest, onDismiss: { Task { await loadAsks() } }) { target in
             NativeWindowAskSheet(
@@ -2724,8 +3092,22 @@ struct NativePlanDetailSheet: View {
                 Text(NativeWindowAskRules.name(of: request)).font(.system(size: 13, weight: .bold)).foregroundColor(NativeTheme.textPrimary)
                 Text(NativeWindowAskRules.detail(of: request)).font(.system(size: 11, weight: .semibold)).foregroundColor(NativeTheme.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
-                if request.offers.isEmpty {
-                    Text(request.status).font(.footnote).foregroundColor(NativeTheme.textSecondary)
+                if !NativeWindowAskRules.isLive(request) || request.offers.isEmpty || request.booked != nil {
+                    let hasBooking = request.state == "BOOKED" && request.booked != nil
+                    let status = NativeWindowAskRules.isLive(request) || hasBooking ? request.status : request.state.capitalized
+                    Text(status).font(.footnote).foregroundColor(NativeTheme.textSecondary)
+                    if !request.offers.isEmpty {
+                        DisclosureGroup("Offer history") {
+                            ForEach(request.offers) { offer in
+                                VStack(alignment: .leading) {
+                                    Text(offer.where).font(.footnote.bold())
+                                    Text("\(offer.when) · \(offer.durationMins) min · \(offer.price)")
+                                    if let terms = offer.terms { Text(terms) }
+                                }
+                                .font(.footnote).frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                        }
+                    }
                 } else {
                     Button(action: { showingOffers = request }) {
                         Text("\(request.status) · See").font(.footnote.weight(.bold)).foregroundColor(NativeTheme.cyan)
@@ -2735,30 +3117,32 @@ struct NativePlanDetailSheet: View {
                 }
             }
             Spacer()
-            Menu {
-                Button { Task { await openChange(request) } } label: { Label("Change time, size or note", systemImage: "pencil") }
-                Button(role: .destructive) { Task { await withdrawRequest(request) } } label: { Label("Cancel request", systemImage: "xmark") }
-            } label: {
-                NativePlanItemChip(title: "Request", editable: true)
+            if NativeWindowAskRules.isLive(request), request.booked == nil {
+                Menu {
+                    if request.targetWindowId != nil {
+                        Button { Task { await openChange(request) } } label: { Label("Change time, size or note", systemImage: "pencil") }
+                    }
+                    Button(role: .destructive) { Task { await withdrawRequest(request) } } label: { Label("Cancel request", systemImage: "xmark") }
+                } label: { NativePlanItemChip(title: "Request", editable: true) }
+                .disabled(busy)
+                .accessibilityIdentifier("native-plan-request-menu-\(request.id)")
             }
-            .disabled(busy)
-            .accessibilityIdentifier("native-plan-request-menu-\(request.id)")
         }
         .padding(10)
         .background(planRowBackground)
         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
 
-    @ViewBuilder private func itemChip(_ item: NativePlan.Item, plan: NativePlan) -> some View {
-        let options = NativePlanDisplay.itemOptions(item, isCreator: isCreator, canEdit: NativePlanDisplay.canAddBookables(plan, userID: sessionStore.authenticatedUserID), details: stopDetails?.byItem[item.id])
-        if options.isEmpty {
-            NativePlanItemChip(title: NativePlanDisplay.capabilityLabel(item.capability), editable: false)
-        } else {
+    @ViewBuilder private func itemChip(_ item: NativePlan.Item, plan: NativePlan, details: NativePlanStopDetails.Stop?) -> some View {
+        let options = NativePlanDisplay.itemOptions(item, isCreator: isCreator, canEdit: canEdit(plan), details: details)
+        if !options.isEmpty {
             Menu {
                 ForEach(options, id: \.self) { option in
                     switch option {
-                    case .book(let label):
-                        Button { openTableBooking(item) } label: { Label("\(label) ↗", systemImage: "arrow.up.right") }
+                    case .clearReportedBooking:
+                        Button("Not booked after all") {
+                            Task { await run { try await api().reportTableBooking(planID: planID, itemID: item.id, booked: false, bookedFor: nil) } }
+                        }
                     case .markBooked:
                         Button { recordingBooking = item } label: { Label("I booked it", systemImage: "checkmark") }
                     case .cancelBooking:
@@ -2768,7 +3152,8 @@ struct NativePlanDetailSheet: View {
                     }
                 }
             } label: {
-                NativePlanItemChip(title: NativePlanDisplay.capabilityLabel(item.capability), editable: true)
+                Image(systemName: "ellipsis").frame(minWidth: 44, minHeight: 44)
+                    .accessibilityLabel("Options for \(item.title)")
             }
             .disabled(busy)
             .accessibilityIdentifier("native-plan-item-menu-\(item.id)")
@@ -2779,14 +3164,23 @@ struct NativePlanDetailSheet: View {
         BytspotAPIClient(tokenProvider: { [weak sessionStore] in sessionStore?.token })
     }
 
+    private func bookingSite(_ item: NativePlan.Item) -> String {
+        NativePlanDisplay.stopBooking(item, details: stopDetails?.byItem[item.id])?.site ?? "the provider"
+    }
+
     private func openTableBooking(_ item: NativePlan.Item) {
         guard let booking = NativePlanDisplay.stopBooking(item, details: stopDetails?.byItem[item.id]) else { return }
-        if isCreator && booking.isProvider { leftForTableBooking = item }
-        if let placeID = item.placeId {
+        if let plan, canEdit(plan), booking.isProvider { leftForTableBooking = item }
+        if booking.isProvider, let placeID = item.placeId {
             let client = authorizedClient()
             Task { await NativeTableBookingTapAPI(client: client).record(placeID: placeID, surface: .plan) }
         }
-        openURL(booking.url)
+        openURL(booking.url) { opened in
+            if !opened {
+                leftForTableBooking = nil
+                errorMessage = "Couldn’t open \(booking.site ?? "that link")."
+            }
+        }
     }
 
     private func openChange(_ request: NativePlanDemandAsk) async {
@@ -2837,10 +3231,7 @@ struct NativePlanDetailSheet: View {
         let tracking = flights?.tracking != false
         VStack(alignment: .leading, spacing: 2) {
             Button { showAddFlight = true } label: {
-                Label("Add your flight", systemImage: "airplane")
-                    .font(.subheadline.weight(.bold)).foregroundColor(tracking ? NativeTheme.cyan : NativeTheme.textTertiary)
-                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                    .contentShape(Rectangle())
+                gapLabel("Add your flight", icon: "airplane").opacity(tracking ? 1 : 0.55)
             }
             .buttonStyle(.plain).disabled(busy || !tracking)
             .accessibilityIdentifier(id)
@@ -2894,159 +3285,52 @@ struct NativePlanDetailSheet: View {
     @ViewBuilder private func content(for plan: NativePlan) -> some View {
         planCard(plan)
 
-        if NativePlanDisplay.closesLabel(plan) != nil || (isCreator && NativePlanDisplay.canAddBookables(plan, userID: sessionStore.authenticatedUserID)) {
-            VStack(alignment: .leading, spacing: 4) {
-                if let closes = NativePlanDisplay.closesLabel(plan) {
-                    Text(closes).font(.footnote.weight(.semibold)).foregroundColor(NativeTheme.textTertiary)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .accessibilityIdentifier("native-plan-closes")
-                }
-                if isCreator && NativePlanDisplay.canAddBookables(plan, userID: sessionStore.authenticatedUserID) {
-                    Button("Edit time, size & place") { showEdit = true }
-                        .font(.footnote.weight(.bold)).foregroundColor(NativeTheme.cyan)
-                        .frame(minHeight: 44).disabled(busy)
-                        .accessibilityIdentifier("native-plan-edit")
-                }
-            }
-        }
+        stops(plan)
 
-        if isCreator && NativePlanDisplay.canAddBookables(plan, userID: sessionStore.authenticatedUserID) {
-            Button(action: { showInvite = true }) {
-                ctaLabel("Invite Bytspot connections", background: planRowBackground, foreground: NativeTheme.textPrimary)
-            }
-            .buttonStyle(.plain).disabled(busy).accessibilityIdentifier("native-plan-invite")
-        }
-
-        // Above the item list, and only when a check found a problem.
+        // Only a check that found a problem earns a separate section.
         if let feasibility, !NativePlanFeasibilityDisplay.problems(feasibility.checks).isEmpty {
             sectionHeader("Quick check")
             NativePlanFeasibilityView(feasibility: feasibility)
         }
 
-        if let itinerary, itinerary.status != "empty" {
-            sectionHeader("Timeline")
-            NativePlanTimelineView(itinerary: itinerary, points: NativePlanDisplay.timelinePoints(plan.items), bestTimeSummaries: bestTimeSummaries)
-        }
-
-        flightsSection
-
         if !plan.openNeeds.isEmpty {
-            sectionHeader("Still open")
-            VStack(alignment: .leading, spacing: 6) {
+            sectionHeader("Still to plan")
+            VStack(alignment: .leading, spacing: 0) {
                 ForEach(plan.openNeeds, id: \.self) { need in
-                    VStack(alignment: .leading, spacing: 4) {
-                        openNeedRow(need)
-                        // Only the creator may ask: the request is raised in
-                        // their name and counts against their open limit.
-                        if isCreator { askRow(plan: plan, need: need) }
-                        if isLive && NativePlanFlightDisplay.offersFlight(forNeed: need) {
-                            addFlightButton(id: "native-plan-need-add-flight")
-                        }
-                    }
-                }
-                // Without this the list reads as outstanding arrangements
-                // Bytspot is working on. Only coffee has an attach path, and
-                // this is the durable surface - the create sheet's footnote is
-                // long gone by the time anyone reads this.
-                Text(NativePlanDisplay.openNeedsFootnote)
-                    .font(.system(size: 11, weight: .semibold)).foregroundColor(NativeTheme.textTertiary)
-            }
-        }
-
-        if isCreator && !demandState.requests.isEmpty {
-            sectionHeader("Requests")
-            VStack(alignment: .leading, spacing: 8) {
-                ForEach(demandState.requests) { request in
-                    requestRow(request)
+                    if need != plan.openNeeds.first { Divider() }
+                    openNeedRow(need, plan: plan)
                 }
             }
+            .padding(.horizontal, 14).padding(.vertical, 4)
+            .background(NativePolish.glassSurface).clipShape(RoundedRectangle(cornerRadius: 16))
         }
-
-        if !plan.items.isEmpty {
-            sectionHeader("Bookables & reservations")
-            VStack(alignment: .leading, spacing: 8) {
-                ForEach(plan.items) { item in
-                    HStack {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(item.title).font(.system(size: 13, weight: .bold)).foregroundColor(NativeTheme.textPrimary)
-                            // Same words as the create sheet and the "Still
-                            // open" list above; `capitalized` would print the
-                            // raw token and rename the caller's choice.
-                            Text(NativePlanDisplay.needLabel(item.needKind)).font(.system(size: 11, weight: .semibold)).foregroundColor(NativeTheme.textSecondary)
-                            Text(NativePlanDisplay.itemStatusLabel(item))
-                                .font(.footnote).foregroundColor(NativeTheme.textSecondary)
-                            if NativePlanDisplay.canAddBookables(plan, userID: sessionStore.authenticatedUserID),
-                               let spotID = NativePlanDisplay.coffeeRequestSpotID(item) {
-                                Button("Request a table") {
-                                    suggestedCoffeeSpotID = spotID
-                                    showCoffeeAttach = true
-                                }
-                                .frame(minHeight: 44).disabled(busy)
-                                .accessibilityIdentifier("native-plan-request-coffee-\(item.id)")
-                            }
-                            // Only an item with a hold behind it carries this
-                            // line; a room or reference item has no countdown
-                            // to state and renders nothing.
-                            if let footnote = NativeCoffeeDisplay.itemFootnote(status: item.reservation?.status, holdExpiresAt: item.reservation?.holdExpiresAt) {
-                                Text(footnote).font(.system(size: 11, weight: .semibold)).foregroundColor(NativeTheme.textTertiary)
-                            }
-                            if let stop = item.destination {
-                                let origin = NativePlanRideLink.origin(for: item, in: plan.items)
-                                HStack(spacing: 8) {
-                                    Text("Get there").font(.system(size: 11, weight: .semibold)).foregroundColor(NativeTheme.textSecondary)
-                                    ForEach(NativePlanRideLink.Provider.allCases, id: \.self) { provider in
-                                        if let url = NativePlanRideLink.url(provider, to: stop, from: origin) {
-                                            Link(provider.title, destination: url)
-                                                .font(.system(size: 12, weight: .bold))
-                                                .frame(minHeight: 44)
-                                                .accessibilityIdentifier("native-plan-ride-\(provider.rawValue)-\(item.id)")
-                                        }
-                                    }
-                                }
-                            }
-                            if let booking = NativePlanDisplay.tableBooking(item) {
-                                if let time = NativePlanDisplay.guestBookingTimeLabel(item) {
-                                    Text(time).font(.system(size: 11, weight: .semibold)).foregroundColor(NativeTheme.textTertiary)
-                                }
-                                HStack(spacing: 12) {
-                                    if item.guestBooking == nil {
-                                        Button("Book on \(booking.label) ↗") {
-                                            if isCreator { leftForTableBooking = item }
-                                            if let placeID = item.placeId {
-                                                let client = BytspotAPIClient(tokenProvider: { [weak sessionStore] in sessionStore?.token })
-                                                Task { await NativeTableBookingTapAPI(client: client).record(placeID: placeID, surface: .plan) }
-                                            }
-                                            openURL(booking.url)
-                                        }
-                                        .frame(minHeight: 44)
-                                        .accessibilityIdentifier("native-plan-table-booking-\(item.id)")
-                                        if isCreator {
-                                            Button("I booked it") { recordingBooking = item }
-                                                .frame(minHeight: 44)
-                                                .accessibilityIdentifier("native-plan-guest-booked-\(item.id)")
-                                        }
-                                    } else if isCreator {
-                                        Button("Not booked after all") {
-                                            Task { await run { try await api().reportTableBooking(planID: planID, itemID: item.id, booked: false, bookedFor: nil) } }
-                                        }
-                                        .frame(minHeight: 44)
-                                        .accessibilityIdentifier("native-plan-guest-unbooked-\(item.id)")
-                                    }
-                                }
-                                .font(.system(size: 12, weight: .bold))
-                            }
-                        }
-                        Spacer()
-                        itemChip(item, plan: plan)
-                    }
-                    .padding(10)
-                    .background(planRowBackground)
-                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                }
+        flightsSection
+        if isCreator && !requests.isEmpty {
+            DisclosureGroup("Requests (\(requests.count))") {
+                VStack(alignment: .leading, spacing: 8) { ForEach(requests) { requestRow($0) } }
             }
+            .font(.headline)
         }
 
-        sectionHeader("People")
+        DisclosureGroup {
+            people(plan)
+        } label: {
+            HStack { sectionHeader("People"); Spacer(); peopleStrip(plan) }
+        }
+        cardActions(plan)
+
+        if !primePathNeeds.isEmpty { primePathSection }
+        if let errorMessage { Text(errorMessage).font(.subheadline).foregroundColor(NativeTheme.orange) }
+        if isLive {
+            if let closes = NativePlanDisplay.closesLabel(plan, isCreator: isCreator) {
+                Text(closes).font(.footnote).foregroundColor(NativeTheme.textSecondary)
+                    .accessibilityIdentifier("native-plan-closes")
+            }
+            actions(for: plan)
+        }
+    }
+
+    private func people(_ plan: NativePlan) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             ForEach(hiddenMembers.visible(NativePlanDisplay.visibleParticipants(plan.participants), id: \.userId), id: \.userId) { seat in
                 let name = NativePlanDisplay.participantDisplayName(seat, selfUserId: sessionStore.authenticatedUserID, connections: connections)
@@ -3073,112 +3357,53 @@ struct NativePlanDetailSheet: View {
                 }
             }
         }
-
-        // MARK: Prime Path (C3)
-        if !primePathNeeds.isEmpty {
-            primePathSection
-        }
-
-        if let errorMessage {
-            Text(errorMessage).font(.subheadline).foregroundColor(NativeTheme.orange)
-        }
-        if plan.lifecycle != "cancelled" && plan.state != "expired" && plan.state != "completed" {
-            actions(for: plan)
-        }
     }
 
-    // The same words the caller ticked on the create sheet; `capitalized`
-    // would rename their choice on the next screen. A routable need becomes a
-    // one-tap shortcut to the surface that can fill it; the hint names where
-    // it goes so the row is not read as an arrangement Bytspot made.
-    /// Ask venues to fill this gap, and what came back.
-    ///
-    /// The button is offered for every open need rather than only the ones the
-    /// server can express. The vendor vocabulary is the server's to own, and a
-    /// second copy here would drift; a refusal is shown in full instead, which
-    /// also tells the guest what to add when the Plan itself is the problem.
-    @ViewBuilder private func askRow(plan: NativePlan, need: String) -> some View {
-        if let ask = demandState.asks[need] {
-            HStack(spacing: 8) {
-                // Offers are the whole point of having asked, so the count is
-                // the way into them. With none yet there is nothing to open, and
-                // a button leading to an empty list would be a false promise.
-                if let booked = ask.booked {
-                    // A table they hold. Green, and not a button: there is
-                    // nothing left to choose, and the row must not invite a tap
-                    // that would re-open a decision already made.
-                    Text("\(booked.where) · \(ask.status)")
-                        .font(.system(size: 11, weight: .bold))
-                        .foregroundColor(NativeTheme.emerald)
-                        .accessibilityIdentifier("native-plan-ask-booked-\(need)")
-                } else if ask.offers.isEmpty {
-                    Text(ask.status)
-                        .font(.system(size: 11, weight: .bold))
-                        .foregroundColor(NativeTheme.textSecondary)
-                } else {
-                    Button(action: { showingOffers = ask }) {
-                        HStack(spacing: 4) {
-                            Text(ask.status).font(.system(size: 11, weight: .bold))
-                            Image(systemName: "chevron.right").font(.system(size: 9, weight: .bold))
-                        }
-                        .foregroundColor(NativeTheme.cyan)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("native-plan-ask-offers-\(need)")
-                }
-                Spacer()
-                if ask.booked == nil {
-                    Button("Cancel ask") { Task { await withdrawAsk(ask, need: need) } }
-                        .font(.system(size: 11, weight: .bold))
-                        .foregroundColor(NativeTheme.textTertiary)
-                        .buttonStyle(.plain)
-                        .disabled(busy)
-                }
+    @ViewBuilder private func openNeedRow(_ need: String, plan: NativePlan) -> some View {
+        let action = NativePlanDisplay.gapAction(need, canEdit: canEdit(plan), isLive: isLive)
+        switch action {
+        case .flight:
+            addFlightButton(id: "native-plan-need-add-flight")
+        case let .picker(category, title):
+            Button { pickerTarget = PickerTarget(category: category) } label: {
+                gapLabel(title, icon: NativeBookingType.symbols[category] ?? "mappin")
             }
-            .padding(.leading, 12)
-            .accessibilityIdentifier("native-plan-ask-state-\(need)")
-        } else {
-            HStack(spacing: 8) {
-                Button(action: { Task { await ask(plan: plan, need: need) } }) {
-                    HStack(spacing: 5) {
-                        if demandState.asking == need {
-                            ProgressView().controlSize(.mini).tint(NativeTheme.textSecondary)
-                        }
-                        Text("Ask venues").font(.system(size: 11, weight: .bold))
-                    }
-                    .foregroundColor(NativeTheme.cyan)
-                }
-                .buttonStyle(.plain)
-                .disabled(busy || demandState.asking != nil)
-                .accessibilityIdentifier("native-plan-ask-\(need)")
-
-                if let refusal = demandState.refusal[need] {
-                    Text(refusal)
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundColor(NativeTheme.orange)
-                        .accessibilityIdentifier("native-plan-ask-refusal-\(need)")
-                }
-                Spacer()
-            }
-            .padding(.leading, 12)
-        }
-    }
-
-    @ViewBuilder private func openNeedRow(_ need: String) -> some View {
-        if let onOpenNeed, let hint = NativePlanDisplay.needDestinationHint(need) {
-            Button(action: { dismiss(); onOpenNeed(need) }) {
-                HStack(spacing: 8) {
-                    Text("• \(NativePlanDisplay.needLabel(need))").font(.system(size: 13, weight: .semibold)).foregroundColor(NativeTheme.textPrimary)
-                    Spacer()
-                    Text(hint).font(.system(size: 11, weight: .bold)).foregroundColor(NativeTheme.textSecondary)
-                    Image(systemName: "chevron.right").font(.system(size: 11, weight: .black)).foregroundColor(NativeTheme.textTertiary)
-                }
-            }
-            .buttonStyle(.plain)
             .accessibilityIdentifier("native-plan-need-\(need)")
-        } else {
-            Text("• \(NativePlanDisplay.needLabel(need))").font(.system(size: 13, weight: .semibold)).foregroundColor(NativeTheme.textSecondary)
+        case .explore:
+            if let onOpenNeed, let hint = NativePlanDisplay.needDestinationHint(need) {
+                Button { dismiss(); onOpenNeed(need) } label: {
+                    gapLabel("\(NativePlanDisplay.needLabel(need)) · \(hint)", icon: "map")
+                }
+            } else { checklistLabel(need) }
+        case .checklist:
+            checklistLabel(need)
         }
+        if need != "flight", canEdit(plan) {
+            let available = (windowsByNeed[need] ?? []).filter { match in
+                !requests.contains { $0.targetWindowId == match.id && NativeWindowAskRules.isLive($0) }
+            }
+            ForEach(available) { match in
+                Button { requestingWindow = match } label: {
+                    gapLabel("Ask \(match.listing.sellerName) about \(match.listing.title)", icon: "bubble.left")
+                }
+                .accessibilityIdentifier("native-plan-ask-window-\(match.id)")
+            }
+        }
+    }
+
+    private func checklistLabel(_ need: String) -> some View {
+        Text(NativePlanDisplay.needLabel(need)).foregroundColor(NativeTheme.textPrimary).frame(minHeight: 44)
+    }
+
+    private func gapLabel(_ title: String, icon: String) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: icon).foregroundColor(NativeTheme.cyan).frame(width: 30, height: 30)
+                .background(RoundedRectangle(cornerRadius: 8).fill(NativeTheme.purple.opacity(0.22)))
+            Text(title).font(.subheadline.weight(.semibold)).foregroundColor(NativeTheme.textPrimary)
+            Spacer()
+            Image(systemName: "chevron.right").font(.caption.bold()).foregroundColor(NativeTheme.textSecondary)
+        }
+        .frame(minHeight: 48).contentShape(Rectangle())
     }
 
     // MARK: - Prime Path section (C3)
@@ -3188,8 +3413,8 @@ struct NativePlanDetailSheet: View {
             ForEach(primePathNeeds, id: \.needKind) { need in
                 sectionHeader("\(NativePlanDisplay.needLabel(need.needKind)) — Prime Path")
 
-                if let prime = need.prime, let reason = need.reason {
-                    primePathCard(prime, reason: reason, isPrime: true)
+                if let prime = need.prime {
+                    primePathCard(prime, reason: need.reason, isPrime: true)
                 }
 
                 if !need.alternates.isEmpty {
@@ -3295,7 +3520,6 @@ struct NativePlanDetailSheet: View {
             try await api().update(input)
             errorMessage = nil
             onChanged()
-            demandState.refusal = [:]
             Task { await reload() }
             return nil
         } catch {
@@ -3304,19 +3528,14 @@ struct NativePlanDetailSheet: View {
     }
 
     @ViewBuilder private func actions(for plan: NativePlan) -> some View {
-        // Add a stop, sharing the link and a guest's answer live on the card.
         if isCreator {
-            // Requests go only to Bytspot businesses; what follows is an ask
-            // the business still has to answer.
-            Button(action: { showBookingRequest = true }) {
-                ctaLabel("Request a booking", background: planRowBackground, foreground: NativeTheme.textPrimary)
-            }
-            .buttonStyle(.plain).disabled(busy).accessibilityIdentifier("native-plan-request-booking")
             if plan.lifecycle == "proposed" {
                 Button(action: { Task { await run { try await api().confirm(planID) } } }) {
-                    ctaLabel(busy ? "Working..." : "Confirm this Plan", background: NativeTheme.purple, foreground: .white)
+                    ctaLabel(busy ? "Working…" : "Finalize itinerary", background: NativeTheme.purple, foreground: .white)
                 }
                 .buttonStyle(.plain).disabled(busy).accessibilityIdentifier("native-plan-confirm")
+                Text("Finalizing the itinerary does not book any stops.")
+                    .font(.footnote).foregroundColor(NativeTheme.textSecondary)
             }
             Button(action: { Task { await run { try await api().cancel(planID) } } }) {
                 ctaLabel("Cancel Plan", background: planRowBackground, foreground: NativeTheme.textPrimary)
@@ -3347,7 +3566,7 @@ struct NativePlanDetailSheet: View {
     }
 
     private func sectionHeader(_ title: String) -> some View {
-        Text(title.uppercased()).font(.system(size: 11, weight: .black)).foregroundColor(NativeTheme.textTertiary).tracking(1.2)
+        Text(title).font(.title3.weight(.bold)).foregroundColor(NativeTheme.textPrimary).accessibilityAddTraits(.isHeader)
     }
 
     private func api() -> NativePlanAPI {
@@ -3358,18 +3577,23 @@ struct NativePlanDetailSheet: View {
         NativePlanDemandAPI(client: BytspotAPIClient(tokenProvider: { [weak sessionStore] in sessionStore?.token }))
     }
 
-    /// Ask, and say plainly whatever comes back.
-    private func ask(plan: NativePlan, need: String) async {
-        guard sessionStore.canAttachBearerToken else { return }
-        demandState.asking = need
-        do {
-            let raised = try await demandAPI().ask(planID: plan.id, needKind: need)
-            demandState.record(raised, for: need)
-        } catch {
-            // The server's refusals are written for the guest and name what to
-            // fix, so they are shown as sent rather than replaced with a
-            // generic failure that teaches nothing.
-            demandState.refuse(NativePlanDemandFailure.message(for: error), for: need)
+    /// Only name businesses returned for this gap near the Plan. Missing location, inventory
+    /// or availability leaves the primary Find action alone; Flight never queries businesses.
+    private func loadWindows(_ generation: UUID) async {
+        guard let plan, canEdit(plan), let place = plan.place else { return }
+        let near = NativeLocationCoordinate(latitude: place.latitude, longitude: place.longitude, isFallback: false)
+        guard plan.openNeeds.contains(where: { $0 != "flight" }) else { return }
+        let client = authorizedClient()
+        guard let types = try? await NativePlanBookingAPI(client: client).types(near: near) else { return }
+        let api = NativeWindowAskAPI(client: client)
+        for need in NativePlanDisplay.requestDomains(needs: plan.openNeeds, nearby: types) {
+            guard !Task.isCancelled, generation == loadGeneration else { return }
+            let listings = (try? await api.listings(near: near, domain: need)) ?? []
+            guard !Task.isCancelled, generation == loadGeneration else { return }
+            windowsByNeed[need] = listings.compactMap {
+                NativePlanDisplay.WindowMatch($0, partySize: plan.partySize, start: NativePlanTimelineDisplay.date(plan.startsAt),
+                                              end: NativePlanTimelineDisplay.date(plan.endsAt), timeZone: NativePlanTimeZone.zone(plan.timeZone) ?? .current)
+            }
         }
     }
 
@@ -3395,28 +3619,19 @@ struct NativePlanDetailSheet: View {
             // they closed while the request was in flight would reopen a
             // decision they walked away from.
             guard showingOffers?.id == ask.id else { return NativePlanDemandFailure.message(for: error) }
-            if let refreshed = demandState.asks.values.first(where: { $0.id == ask.id }) ?? demandState.requests.first(where: { $0.id == ask.id }) {
+            if let refreshed = requests.first(where: { $0.id == ask.id }) {
                 showingOffers = refreshed
             }
             return NativePlanDemandFailure.message(for: error)
         }
     }
 
-    private func withdrawAsk(_ ask: NativePlanDemandAsk, need: String) async {
-        guard sessionStore.canAttachBearerToken else { return }
-        do {
-            try await demandAPI().withdraw(demandID: ask.id)
-            demandState.asks[need] = nil
-        } catch {
-            demandState.refuse("Couldn't cancel that. Try again.", for: need)
-        }
-    }
-
     /// Asks survive closing the sheet, so they are read back with the Plan.
     private func loadAsks() async {
-        guard sessionStore.canAttachBearerToken, let plan else { return }
-        guard let mine = try? await demandAPI().mine() else { return }
-        demandState.adopt(mine, planID: plan.id, needs: plan.needs)
+        guard isCreator, sessionStore.canAttachBearerToken, let plan else { requests = []; return }
+        let generation = loadGeneration
+        guard let mine = try? await demandAPI().mine(), generation == loadGeneration, isCreator else { return }
+        requests = mine.filter { $0.planId == plan.id }
     }
 
     private func run(_ operation: @escaping () async throws -> Void) async {
@@ -3444,6 +3659,7 @@ struct NativePlanDetailSheet: View {
         loadGeneration = token
         feasibility = nil
         itinerary = nil
+        windowsByNeed = [:]
         bestTimeSummaries = [:]
         do {
             let fetched = try await api().get(planID)
@@ -3452,21 +3668,19 @@ struct NativePlanDetailSheet: View {
         } catch {
             guard loadGeneration == token else { return }
             errorMessage = "Couldn't load this Plan."
+            return
         }
         guard loadGeneration == token else { return }
-        await loadPrimePath()
-        guard loadGeneration == token else { return }
-        await loadFeasibility(token)
-        guard loadGeneration == token else { return }
-        await loadItinerary(token)
-        guard loadGeneration == token else { return }
-        await loadStopDetails(token)
-        guard loadGeneration == token else { return }
-        await loadFlights(token)
-        guard loadGeneration == token else { return }
-        await loadBestTimeSummaries(token)
-        guard loadGeneration == token else { return }
-        await loadAsks()
+        async let times: Void = loadItinerary(token)
+        async let facts: Void = loadStopDetails(token)
+        async let existing: Void = loadAsks()
+        async let nearby: Void = loadWindows(token)
+        async let flightList: Void = loadFlights(token)
+        async let checks: Void = loadFeasibility(token)
+        async let suggestions: Void = loadPrimePath(token)
+        await times
+        if loadGeneration == token { await loadBestTimeSummaries(token) }
+        _ = await (facts, existing, nearby, flightList, checks, suggestions)
     }
 
     /// Loaded after the Plan, like Prime Path. A failure is silent: the
@@ -3487,10 +3701,8 @@ struct NativePlanDetailSheet: View {
     /// Loaded after the Quick check. A failure hides the section.
     private func loadItinerary(_ token: UUID) async {
         guard sessionStore.canAttachBearerToken else { itinerary = nil; return }
-        guard let plan, plan.lifecycle != "cancelled", plan.state != "expired", plan.state != "completed" else {
-            itinerary = nil
-            return
-        }
+        // A completed Plan can still have stated times; its cards remain readable history.
+        guard plan != nil else { return }
         let fetched = try? await api().itinerary(planID)
         guard loadGeneration == token else { return }
         itinerary = fetched
@@ -3499,7 +3711,7 @@ struct NativePlanDetailSheet: View {
     /// Kept from the last load until the new one answers, so photos do not
     /// flash out on every refresh. A failure keeps what was shown.
     private func loadStopDetails(_ token: UUID) async {
-        guard sessionStore.canAttachBearerToken, let plan, plan.items.contains(where: { $0.placeId != nil }) else { stopDetails = nil; return }
+        guard sessionStore.canAttachBearerToken, let plan, plan.items.contains(where: NativePlanDisplay.needsStopDetails) else { stopDetails = nil; return }
         guard let fetched = try? await api().stopDetails(planID), loadGeneration == token else { return }
         stopDetails = fetched
     }
@@ -3532,7 +3744,7 @@ struct NativePlanDetailSheet: View {
     /// The summary sits under an arrival time the timeline already shows.
     /// Stops without a venue slug are skipped. Ranking and booking are untouched.
     private func loadBestTimeSummaries(_ token: UUID) async {
-        guard let plan, let itinerary else { bestTimeSummaries = [:]; return }
+        guard isLive, let plan, let itinerary else { bestTimeSummaries = [:]; return }
         let arrivals = NativeBestTimePlan.arrivalSlugs(stops: itinerary.stops, items: plan.items)
         guard !arrivals.isEmpty else { bestTimeSummaries = [:]; return }
         let api = NativeBestTimeAPI(client: BytspotAPIClient(tokenProvider: { [credential = sessionStore.canAttachBearerToken ? sessionStore.token : nil] in credential }))
@@ -3548,15 +3760,23 @@ struct NativePlanDetailSheet: View {
 
     /// C3: Load Prime Path candidates after the Plan itself. A failure is
     /// silent — the section simply doesn't appear.
-    private func loadPrimePath() async {
+    private func loadPrimePath(_ generation: UUID) async {
         guard sessionStore.canAttachBearerToken else { return }
         guard let plan, plan.lifecycle != "cancelled", plan.state != "expired", plan.state != "completed" else { primePathNeeds = []; return }
         do {
             let response = try await api().primePath(planID)
-            primePathNeeds = response.needs.filter { need in
-                need.prime != nil || !need.alternates.isEmpty
+            guard loadGeneration == generation else { return }
+            // Attached candidates are already itinerary cards (including pass and coffee controls).
+            let attached = Set(plan.items.compactMap(\.partyId).map { "discovered:\($0)" } + plan.items.map(\.id))
+            primePathNeeds = response.needs.compactMap { need in
+                guard need.needKind != "flight" else { return nil }
+                let prime = need.prime.flatMap { attached.contains($0.id) ? nil : $0 }
+                let alternates = need.alternates.filter { !attached.contains($0.id) }
+                guard prime != nil || !alternates.isEmpty else { return nil }
+                return NativePrimePathNeed(needKind: need.needKind, prime: prime, alternates: alternates, reason: need.reason)
             }
         } catch {
+            guard loadGeneration == generation else { return }
             primePathNeeds = []
         }
     }
@@ -4055,29 +4275,116 @@ enum NativePlanCreationStep: Int, CaseIterable {
 
     var next: Self? { Self(rawValue: rawValue + 1) }
     var previous: Self? { Self(rawValue: rawValue - 1) }
+
+    var heading: String {
+        switch self {
+        case .idea: return "What’s the idea?"
+        case .details: return "Add the details"
+        case .review: return "Review your plan"
+        }
+    }
+
+    var instruction: String {
+        switch self {
+        case .idea: return "Choose a type to fill in a name and idea."
+        case .details: return "Everything here is optional."
+        case .review: return "Take a last look. You can still make changes."
+        }
+    }
 }
 
 struct NativePlanCreateSheet: View {
+    /// Keep suggestions separate from edits: even a custom value that happens
+    /// to match another template (or an explicitly emptied checklist) is owned by the guest.
+    struct IdeaDraft {
+        private(set) var tile: NativePlanRailTile
+        private var suggestion: NativePlanDisplay.PlanTemplate
+        private var customName: String?
+        private var customIdea: String?
+        private var customNeeds: Set<String>?
+
+        init(template: NativePlanDisplay.PlanTemplate? = nil, tile: NativePlanRailTile? = nil) {
+            let selected = tile ?? NativePlanRailTile.allCases.first { $0.template.id == template?.id }
+                ?? (template?.id == "dayout" ? .explore : .eatDrink)
+            self.tile = selected
+            suggestion = template ?? selected.template
+        }
+
+        var name: String {
+            get { customName ?? suggestion.title }
+            set { customName = NativePlanDisplay.clamped(newValue, utf16Limit: 80) }
+        }
+        var idea: String {
+            get { customIdea ?? suggestion.intent }
+            set { customIdea = NativePlanDisplay.clamped(newValue, utf16Limit: 280) }
+        }
+        var needs: Set<String> { customNeeds ?? Set(suggestion.needs) }
+        var missingFieldsHint: String? {
+            switch (name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                    idea.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) {
+            case (true, true): return "Add a plan name and a one-line idea to continue."
+            case (true, false): return "Add a plan name to continue."
+            case (false, true): return "Add a one-line idea to continue."
+            case (false, false): return nil
+            }
+        }
+        var featuredTiles: [NativePlanRailTile] {
+            let featured = Array(NativePlanRailTile.allCases.prefix(3))
+            return featured.contains(tile) ? featured : Array(featured.prefix(2)) + [tile]
+        }
+        mutating func choose(_ next: NativePlanRailTile) {
+            guard next != tile else { return } // Keep a more specific Home handoff, e.g. coffee rather than dinner.
+            tile = next
+            suggestion = next.template
+        }
+        mutating func toggleNeed(_ need: String) {
+            var updated = needs
+            if updated.contains(need) { updated.remove(need) } else { updated.insert(need) }
+            customNeeds = updated
+        }
+    }
+
+    /// Deliver a suspended create only to the presentation and account that started it.
+    struct SubmissionOwner: Equatable {
+        let draftID: UUID
+        let userID: String
+        let credential: String
+
+        @MainActor
+        func create(_ request: NativePlanWriteRequest, api: NativeDiscoverPlanAdding, current: () -> Self?,
+                    completion: (Result<String, Error>) -> Void) async {
+            guard current() == self, !Task.isCancelled else { return }
+            let result: Result<String, Error>
+            do { result = .success(try await api.create(request)) }
+            catch { result = .failure(error) }
+            guard current() == self, !Task.isCancelled else { return }
+            completion(result)
+        }
+    }
+
+    private enum PickerSheet: String, Identifiable {
+        case types, stops, needs
+        var id: Self { self }
+    }
+    private enum DetailField { case when, whereTo, size }
     @ObservedObject var sessionStore: BytspotSessionStore
     let isEmbedded: Bool
+    let currentDraftID: () -> UUID?
     let onCancel: (() -> Void)?
     let onSavingChanged: (Bool) -> Void
     /// Signing in from the form keeps the draft: the form stays where it is.
     let onSignIn: (() -> Void)?
     let onCreated: (String) -> Void
 
-    init(sessionStore: BytspotSessionStore, template: NativePlanDisplay.PlanTemplate? = nil, railTile: NativePlanRailTile? = nil, isEmbedded: Bool = false, onCancel: (() -> Void)? = nil, onSavingChanged: @escaping (Bool) -> Void = { _ in }, onSignIn: (() -> Void)? = nil, onCreated: @escaping (String) -> Void) {
+    init(sessionStore: BytspotSessionStore, template: NativePlanDisplay.PlanTemplate? = nil, railTile: NativePlanRailTile? = nil, isEmbedded: Bool = false, currentDraftID: @escaping () -> UUID?, onCancel: (() -> Void)? = nil, onSavingChanged: @escaping (Bool) -> Void = { _ in }, onSignIn: (() -> Void)? = nil, onCreated: @escaping (String) -> Void) {
         self.sessionStore = sessionStore
         self.isEmbedded = isEmbedded
+        self.currentDraftID = currentDraftID
         self.onCancel = onCancel
         self.onSavingChanged = onSavingChanged
         self.onSignIn = onSignIn
         self.onCreated = onCreated
-        _title = State(initialValue: template?.title ?? "")
-        _intent = State(initialValue: template?.intent ?? "")
-        _needs = State(initialValue: Set(template?.needs ?? []))
-        _railTile = State(initialValue: railTile)
-        _appliedTemplate = State(initialValue: template)
+        _ideaDraft = State(initialValue: IdeaDraft(template: template, tile: railTile))
     }
 
     @Environment(\.dismiss) private var dismiss
@@ -4085,19 +4392,20 @@ struct NativePlanCreateSheet: View {
     @State private var step = NativePlanCreationStep.idea
     @State private var submission = NativePlanWriteDraft()
     @State private var bookableDraft = NativePlanBookableDraft()
-    @State private var showBookables = false
-    @State private var railTile: NativePlanRailTile?
-    /// The idea a tile last filled in, so choosing another tile replaces it but never what the guest typed.
-    @State private var appliedTemplate: NativePlanDisplay.PlanTemplate?
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @AccessibilityFocusState private var headingFocused: Bool
+    @AccessibilityFocusState private var feedbackFocused: Bool
+    @State private var ideaDraft: IdeaDraft
+    @State private var pickerSheet: PickerSheet?
+    @State private var expandedDetail: DetailField?
     private var hasSubmitted: Bool { !submission.allowsEdits }
     private var busy: Bool { submission.isSaving }
-    @State private var title: String
-    @State private var intent: String
     @State private var setsTime = false
     @State private var startsAt = Date().addingTimeInterval(60 * 60)
     @State private var setsPartySize = false
     @State private var partySize = 2
-    @State private var needs: Set<String>
     @State private var place: NativePlanPlace?
     @State private var placeQuery = ""
     @State private var errorMessage: String?
@@ -4108,377 +4416,488 @@ struct NativePlanCreateSheet: View {
     /// re-read of the first.
     @State private var idempotencyKey = UUID().uuidString
 
-    private var canSubmit: Bool {
-        !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            && !intent.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-    }
+    private var canSubmit: Bool { ideaDraft.missingFieldsHint == nil }
+    private var secondaryInk: Color { contrast == .increased ? NativeTheme.textPrimary : NativeTheme.textSecondary }
+    private var surface: Color { reduceTransparency ? NativePolish.screenBackground : NativePolish.elevatedSurface }
+    private var outline: Color { contrast == .increased ? NativeTheme.textSecondary : NativeTheme.strongSurfaceStroke }
+    private var sizeLabel: String { "\(partySize) \(partySize == 1 ? "person" : "people")" }
+    private var selectedNeeds: [String] { NativePlanDisplay.normalizedNeeds(ideaDraft.needs) }
 
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
+                VStack(alignment: .leading, spacing: 20) {
                     header.id("plan-create-top")
                     progress
-                    if !sessionStore.canAttachBearerToken { signInBanner }
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(step.heading).font(.title.bold())
+                            .accessibilityAddTraits(.isHeader).accessibilityFocused($headingFocused)
+                        Text(hasSubmitted ? "Your selections are locked for this request." : step.instruction)
+                            .font(.subheadline).foregroundColor(secondaryInk)
+                    }
                     Group {
                         switch step {
                         case .idea:
                             railTiles
-                            field("What to call it", text: $title, limit: 80, identifier: "native-plan-create-title")
-                            field("What the plan is", text: $intent, limit: 280, identifier: "native-plan-create-intent")
+                            field("Plan name", text: $ideaDraft.name, identifier: "native-plan-create-title")
+                            field("One-line idea", text: $ideaDraft.idea, identifier: "native-plan-create-intent")
+                            Label(ideaDraft.missingFieldsHint ?? "Edit the suggestions or write your own.",
+                                  systemImage: canSubmit ? "pencil" : "info.circle")
+                                .font(.footnote).foregroundColor(secondaryInk)
                         case .details:
-                            bookablesRow
+                            detailsCard
+                            stopsSection
                             needsRow
-                            whereRow
-                            timeRow
-                            partySizeRow
                         case .review:
                             review
                         }
                     }
                     .disabled(busy || hasSubmitted)
-                    if let errorMessage {
-                        Text(errorMessage).font(.system(size: 13, weight: .semibold)).foregroundColor(NativeTheme.orange)
-                    }
+                    if !sessionStore.canAttachBearerToken { signInBanner }
+                    if step == .review, let errorMessage { feedback(errorMessage) }
                 }
-                .padding(16)
-                // The shell owns the floating map/avatar chrome.
-                .padding(.top, isEmbedded ? 52 : 0)
+                .padding(.horizontal, NativePolish.screenPadding)
+                .padding(.top, 8).padding(.bottom, 20)
             }
-            .onChange(of: step) { _ in proxy.scrollTo("plan-create-top", anchor: .top) }
+            .onChange(of: step) { _ in
+                proxy.scrollTo("plan-create-top", anchor: .top)
+                headingFocused = true
+            }
+            .onChange(of: errorMessage) { message in
+                if message != nil {
+                    proxy.scrollTo("plan-create-feedback", anchor: .center)
+                    feedbackFocused = true
+                }
+            }
         }
+        .foregroundColor(NativeTheme.textPrimary)
+        .accentColor(NativeTheme.cyan)
         .safeAreaInset(edge: .bottom, spacing: 0) { navigationControls }
-        .background(NativeDeepSpaceGround())
+        .background(NativeDeepSpaceGround().accessibilityHidden(true))
         // Keep a presented form in place while the write is in flight.
         .interactiveDismissDisabled(busy)
         .accessibilityIdentifier("native-plan-create")
-        .sheet(isPresented: $showBookables) {
-            NativePlanBookablesPickerSheet(sessionStore: sessionStore, initialDraft: bookableDraft) {
-                bookableDraft = $0
+        .sheet(item: $pickerSheet) { sheet in
+            switch sheet {
+            case .stops:
+                // No planID: the picker edits its own copy; only Done returns it.
+                NativePlanBookablesPickerSheet(sessionStore: sessionStore, initialDraft: bookableDraft, planPlace: place, planTitle: ideaDraft.name) {
+                    bookableDraft = $0
+                }
+            case .types, .needs:
+                choicesSheet(sheet)
             }
         }
+    }
+
+    private func feedback(_ message: String) -> some View {
+        Label(message, systemImage: "exclamationmark.circle").font(.subheadline)
+            .accessibilityFocused($feedbackFocused).id("plan-create-feedback")
     }
 
     private var railTiles: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            sectionHeader("What kind of plan?")
-            ScrollViewReader { proxy in
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 10) {
-                        ForEach(NativePlanRailTile.allCases) { tile in
-                            Button { chooseTile(tile) } label: { railTileLabel(tile) }
-                                .buttonStyle(.plain)
-                                .id(tile.id)
-                                .accessibilityLabel(tile.label)
-                                .accessibilityValue(railTile == tile ? "Selected" : "")
-                                .accessibilityAddTraits(railTile == tile ? .isSelected : [])
-                                .accessibilityIdentifier("native-plan-create-rail-\(tile.rawValue)")
-                        }
-                    }
-                }
-                .onAppear { if let railTile { proxy.scrollTo(railTile.id, anchor: .center) } }
+        VStack(alignment: .leading, spacing: 4) {
+            sectionAction("Plan type", "See all \(NativePlanRailTile.allCases.count)", id: "native-plan-create-all-types") { pickerSheet = .types }
+            LazyVGrid(columns: columns(3), spacing: 8) {
+                ForEach(ideaDraft.featuredTiles) { tile in typeButton(tile) }
             }
         }
     }
 
-    private func railTileLabel(_ tile: NativePlanRailTile) -> some View {
-        let selected = railTile == tile
-        return Color.clear
-            .frame(width: 116, height: 144)
-            .overlay(Image(tile.imageName).resizable().scaledToFill().allowsHitTesting(false).accessibilityHidden(true))
-            .overlay(LinearGradient(colors: [.clear, Color.black.opacity(0.80)], startPoint: .center, endPoint: .bottom))
-            .overlay(alignment: .bottomLeading) {
-                Text(tile.label)
-                    .font(.system(size: 13, weight: .black)).foregroundColor(.white)
-                    .lineLimit(2).minimumScaleFactor(0.85)
-                    .padding(10)
+    private func columns(_ count: Int) -> [GridItem] {
+        Array(repeating: GridItem(.flexible(), spacing: 8), count: typeSize.isAccessibilitySize ? 1 : count)
+    }
+
+    private func choicesSheet(_ sheet: PickerSheet) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                sectionHeader(sheet == .types ? "Plan types" : "Still to plan")
+                Spacer()
+                Button("Done") { pickerSheet = nil }.frame(minWidth: 44, minHeight: 44)
             }
-            .overlay(alignment: .topTrailing) {
-                if selected {
-                    Image(systemName: "checkmark.circle.fill").font(.system(size: 18, weight: .bold))
-                        .foregroundColor(NativeTheme.cyan).padding(8)
+            if sheet == .needs {
+                Text("Choose what you still need to arrange.").font(.subheadline).foregroundColor(secondaryInk)
+            }
+            ScrollView {
+                LazyVGrid(columns: columns(2), spacing: 10) {
+                    if sheet == .types {
+                        ForEach(NativePlanRailTile.allCases) { tile in typeButton(tile) }
+                    } else {
+                        ForEach(NativePlanDisplay.selectableNeeds, id: \.self) { need in needButton(need) }
+                    }
+                }.padding(2)
+                if sheet == .needs {
+                    Text(NativePlanDisplay.needsFootnote).font(.footnote).foregroundColor(secondaryInk)
+                        .frame(maxWidth: .infinity, alignment: .leading).padding(.top, 8)
                 }
             }
-            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-            .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(selected ? NativeTheme.cyan.opacity(0.9) : Color.white.opacity(0.12), lineWidth: selected ? 2 : 1))
-            .scaleEffect(selected && !reduceMotion ? 0.97 : 1)
-            .animation(reduceMotion ? nil : .spring(response: 0.25, dampingFraction: 0.8), value: selected)
+        }
+        .padding(NativePolish.screenPadding)
+        .foregroundColor(NativeTheme.textPrimary).accentColor(NativeTheme.cyan)
+        .background(NativeDeepSpaceGround().accessibilityHidden(true))
     }
 
-    private func chooseTile(_ tile: NativePlanRailTile) {
-        nativeImpactLight()
-        railTile = tile
-        let next = tile.template
-        if title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || title == appliedTemplate?.title { title = next.title }
-        if intent.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || intent == appliedTemplate?.intent { intent = next.intent }
-        if needs.isEmpty || needs == Set(appliedTemplate?.needs ?? []) { needs = Set(next.needs) }
-        appliedTemplate = next
+    private func typeButton(_ tile: NativePlanRailTile) -> some View {
+        Button {
+            nativeImpactLight()
+            ideaDraft.choose(tile)
+            pickerSheet = nil
+        } label: {
+            photoCard(tile.label, image: tile.imageName, selected: ideaDraft.tile == tile, height: 132)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(tile.label)
+        .accessibilityAddTraits(ideaDraft.tile == tile ? .isSelected : [])
+        .accessibilityIdentifier("native-plan-create-rail-\(tile.rawValue)")
     }
 
-    private var bookablesRow: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            sectionHeader("Bookables · Optional")
-            Button(action: { showBookables = true }) {
-                Label("Add Bookables", systemImage: "plus.circle")
-                    .font(.headline).foregroundColor(NativeTheme.textPrimary)
-                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+    private func photoCard(_ label: String, image: String?, selected: Bool, height: CGFloat) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Spacer()
+                if selected {
+                    Image(systemName: "checkmark.circle.fill").font(.headline)
+                        .symbolRenderingMode(.palette).foregroundStyle(NativeTheme.inverseText, NativeTheme.cyan)
+                }
             }
-            .buttonStyle(.plain)
-            .disabled(!sessionStore.canAttachBearerToken)
-            .accessibilityIdentifier("native-plan-create-add-bookables")
-            if !sessionStore.canAttachBearerToken {
-                Text("Sign in to browse Bookables.").font(.footnote).foregroundColor(NativeTheme.textSecondary)
+            Spacer(minLength: 0)
+            Text(label).font(.subheadline.bold()).fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(9).frame(maxWidth: .infinity, minHeight: height, alignment: .bottomLeading)
+        .foregroundColor(.white)
+        .background(photoBackground(image))
+        .clipShape(shape).contentShape(shape)
+        .overlay(shape.strokeBorder(selected ? NativeTheme.cyan : outline, lineWidth: selected ? 2 : 1))
+    }
+
+    private func photoBackground(_ image: String?) -> some View {
+        GeometryReader { geo in
+            ZStack {
+                surface
+                if let image { Image(image).resizable().scaledToFill() }
+                LinearGradient(colors: [.black.opacity(0.08), .black.opacity(0.22), .black.opacity(0.92)],
+                               startPoint: .top, endPoint: .bottom)
+            }.frame(width: geo.size.width, height: geo.size.height).clipped()
+        }.accessibilityHidden(true)
+    }
+
+    private var stopsSection: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            sectionAction("Stops", "Add a stop", id: "native-plan-create-add-bookables", icon: "plus") {
+                if sessionStore.canAttachBearerToken { pickerSheet = .stops } else { onSignIn?() }
             }
-            NativePlanBookableSelectionRows(draft: $bookableDraft, allowsRemoval: !hasSubmitted)
-            Text(NativePlanDisplay.bookablesFootnote).font(.footnote).foregroundColor(NativeTheme.textSecondary)
+            .disabled(!sessionStore.canAttachBearerToken && onSignIn == nil)
+            stopRows(removable: true)
+        }
+    }
+
+    @ViewBuilder private func stopRows(removable: Bool) -> some View {
+        if bookableDraft.offerings.isEmpty {
+            Text("No stops yet. You can add one later.").font(.subheadline).foregroundColor(secondaryInk)
+        } else {
+            ForEach(bookableDraft.offerings, id: \.selection.id) { stop in
+                HStack(spacing: 12) {
+                    Image(systemName: "mappin.and.ellipse").foregroundColor(NativeTheme.cyan).accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(stop.title).font(.headline)
+                        if let venue = stop.venueName, !venue.isEmpty, venue != stop.title {
+                            Text(venue).font(.subheadline).foregroundColor(secondaryInk)
+                        }
+                        Text("\(NativePlanDisplay.needLabel(stop.category)) · \(NativePlanDisplay.unbookedLabel)")
+                            .font(.footnote).foregroundColor(secondaryInk)
+                    }.accessibilityElement(children: .combine)
+                    Spacer(minLength: 0)
+                    if removable {
+                        Button { bookableDraft.remove(stop.selection.id) } label: {
+                            Image(systemName: "minus.circle").frame(width: 44, height: 44)
+                        }
+                        .accessibilityLabel("Remove \(stop.title)")
+                        .accessibilityIdentifier("native-plan-bookable-remove-\(stop.selection.id)")
+                    }
+                }.padding(12).background(cardBackground)
+            }
         }
     }
 
     private var signInBanner: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("Sign in to save this Plan. What you've written stays here.")
-                .font(.system(size: 13, weight: .semibold)).foregroundColor(NativeTheme.textPrimary)
-            if let onSignIn {
-                Button(action: onSignIn) {
-                    Text("Sign in").font(.system(size: 13, weight: .black)).foregroundColor(.white)
-                        .padding(.horizontal, 16).frame(minHeight: 44)
-                        .background(NativeTheme.purple).clipShape(Capsule())
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("native-plan-create-sign-in")
+        VStack(alignment: .leading, spacing: 0) {
+            Text(step == .review ? "Sign in to create your plan. Your draft stays here." : "Sign in to add stops or create your plan. Your draft stays here.")
+                .font(.footnote).foregroundColor(secondaryInk)
+            if step != .review, let onSignIn {
+                Button("Sign in", action: onSignIn).font(.subheadline.bold()).frame(minHeight: 44)
+                    .accessibilityIdentifier("native-plan-create-sign-in")
             }
-        }
-        .padding(12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(planRowBackground)
-        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .accessibilityIdentifier("native-plan-create-signed-out")
+        }.accessibilityIdentifier("native-plan-create-signed-out")
     }
 
-    private var whereRow: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            sectionHeader("Where · Optional")
-            NativePlanPlaceField(place: $place, query: $placeQuery)
-            Text(NativePlanDisplay.placeFootnote)
-                .font(.system(size: 11, weight: .semibold)).foregroundColor(NativeTheme.textTertiary)
+    private var detailsCard: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            detailRow(.when, "When", setsTime ? startsAt.formatted(date: .abbreviated, time: .shortened) : "Decide later", "calendar")
+            if expandedDetail == .when { timeRow }
+            Divider().background(outline)
+            detailRow(.whereTo, "Where", place?.label ?? "Decide later", "mappin")
+            if expandedDetail == .whereTo {
+                NativePlanPlaceField(place: $place, query: $placeQuery)
+                    .onChange(of: placeQuery) { _ in errorMessage = nil }
+                    .onChange(of: place) { _ in errorMessage = nil }
+                if let errorMessage { feedback(errorMessage) }
+                Text(NativePlanDisplay.placeFootnote).font(.footnote).foregroundColor(secondaryInk).padding(.vertical, 8)
+            }
+            Divider().background(outline)
+            detailRow(.size, "Group size", setsPartySize ? sizeLabel : "Decide later", "person.2")
+            if expandedDetail == .size { partySizeRow }
         }
+        .padding(.horizontal, 14).padding(.vertical, 4).background(cardBackground)
+    }
+
+    private func detailRow(_ field: DetailField, _ label: String, _ value: String, _ symbol: String) -> some View {
+        Button { expandedDetail = expandedDetail == field ? nil : field } label: {
+            HStack(spacing: 10) {
+                Image(systemName: symbol).frame(width: 28).foregroundColor(NativeTheme.cyan)
+                if typeSize.isAccessibilitySize {
+                    VStack(alignment: .leading) { Text(label).bold(); Text(value).foregroundColor(secondaryInk) }
+                    Spacer(minLength: 0)
+                } else {
+                    Text(label).bold()
+                    Spacer(minLength: 4)
+                    Text(value).multilineTextAlignment(.trailing).foregroundColor(secondaryInk)
+                }
+                Image(systemName: expandedDetail == field ? "chevron.up" : "chevron.down").font(.caption.bold())
+            }
+            .font(.subheadline).padding(.vertical, 5).frame(minHeight: NativePolish.controlSize)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).accessibilityLabel(label).accessibilityValue(value)
+        .accessibilityHint(expandedDetail == field ? "Hide options" : "Show options")
+    }
+
+    private var cardBackground: some View {
+        RoundedRectangle(cornerRadius: 14, style: .continuous).fill(surface)
+            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(outline, lineWidth: 1))
     }
 
     private var header: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Text("Start Plan").font(.system(size: 22, weight: .black)).foregroundColor(NativeTheme.textPrimary)
-                Spacer()
-                Button(action: { if isEmbedded { onCancel?() } else { dismiss() } }) {
-                    Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: 24, weight: .bold)).foregroundColor(NativeTheme.textSecondary)
-                        .frame(width: 44, height: 44)
-                }
-                .disabled(busy)
-                .accessibilityLabel(hasSubmitted ? "Close plan creation" : "Cancel plan creation")
+        HStack(spacing: 4) {
+            Group {
+                if let previous = step.previous {
+                    Button { changeStep(previous) } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "chevron.left")
+                            if !typeSize.isAccessibilitySize { Text("Back") }
+                        }.font(.subheadline.bold()).frame(minWidth: 44, minHeight: 44)
+                    }.accessibilityLabel("Back to \(previous.title)").accessibilityIdentifier("native-plan-create-back")
+                        .disabled(busy || hasSubmitted)
+                } else { Color.clear.frame(width: 44, height: 44).accessibilityHidden(true) }
+            }.frame(maxWidth: .infinity, alignment: .leading)
+            Text("Start Plan").font(.headline).multilineTextAlignment(.center).layoutPriority(1)
+            Button(action: { if isEmbedded { onCancel?() } else { dismiss() } }) {
+                Image(systemName: "xmark").font(.subheadline.bold()).padding(8)
+                    .background(Circle().fill(NativeTheme.selectedControlSurface)).frame(minWidth: 44, minHeight: 44)
             }
-            Text("A Plan is yours to shape. Nothing is booked and nobody is invited until you say so.")
-                .font(.system(size: 13, weight: .semibold)).foregroundColor(NativeTheme.textSecondary)
+            .disabled(busy)
+            .accessibilityLabel(hasSubmitted ? "Close plan creation" : "Cancel plan creation")
+            .accessibilityIdentifier("native-plan-create-close")
+            .frame(maxWidth: .infinity, alignment: .trailing)
         }
+        .buttonStyle(.plain)
     }
 
     private var progress: some View {
-        HStack(spacing: 8) {
-            ForEach(NativePlanCreationStep.allCases, id: \.rawValue) { item in
-                VStack(alignment: .leading, spacing: 8) {
-                    Capsule().fill(item == step ? NativeTheme.purple : NativeTheme.textTertiary.opacity(0.3)).frame(height: 4)
-                    Text(item.title).font(.system(size: 13, weight: item == step ? .bold : .medium))
-                        .foregroundColor(item == step ? NativeTheme.textPrimary : NativeTheme.textSecondary)
+        VStack(alignment: .leading, spacing: 6) {
+            if typeSize.isAccessibilitySize { Text("Step \(step.rawValue + 1) of 3 · \(step.title)").font(.footnote.bold()) }
+            HStack(spacing: 8) {
+                ForEach(NativePlanCreationStep.allCases, id: \.rawValue) { item in
+                    VStack(alignment: .leading, spacing: 5) {
+                        Capsule().fill(item == step ? NativeTheme.purple : item.rawValue < step.rawValue ? NativeTheme.cyan : outline).frame(height: 4)
+                        if !typeSize.isAccessibilitySize {
+                            HStack(spacing: 3) {
+                                if item.rawValue < step.rawValue { Image(systemName: "checkmark") }
+                                else { Text("\(item.rawValue + 1)") }
+                                Text(item.title)
+                            }
+                            .font(.caption.weight(item == step ? .bold : .medium))
+                            .foregroundColor(item == step ? NativeTheme.textPrimary : secondaryInk)
+                        }
+                    }.frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel("\(item.title), step \(item.rawValue + 1) of 3")
-                .accessibilityAddTraits(item == step ? .isSelected : [])
-                .accessibilityIdentifier("native-plan-step-\(item.rawValue)")
             }
         }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Step \(step.rawValue + 1) of 3: \(step.title)")
+        .accessibilityIdentifier("native-plan-step-\(step.rawValue)")
     }
 
     private var review: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text(title.trimmingCharacters(in: .whitespacesAndNewlines))
-                .font(.system(size: 22, weight: .bold)).foregroundColor(NativeTheme.textPrimary)
-            Text(intent.trimmingCharacters(in: .whitespacesAndNewlines))
-                .foregroundColor(NativeTheme.textSecondary)
-            sectionHeader("When")
-            Text(setsTime ? startsAt.formatted(date: .abbreviated, time: .shortened) : "When TBD")
-            sectionHeader("Where")
-            Text(place?.label ?? "To be decided")
-            sectionHeader("Group size")
-            Text(setsPartySize ? "\(partySize) \(partySize == 1 ? "person" : "people")" : "To be decided")
-            sectionHeader("Bookables")
-            if bookableDraft.offerings.isEmpty {
-                Text("No Bookables selected — you can add them later.").font(.subheadline)
-            } else {
-                NativePlanBookableSelectionRows(draft: $bookableDraft, allowsRemoval: !hasSubmitted)
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Spacer()
+                    Button("Edit idea") { changeStep(.idea) }
+                        .font(.subheadline.bold()).padding(.horizontal, 12).frame(minHeight: 44)
+                        .background(Capsule().fill(NativePolish.screenBackground)).buttonStyle(.plain)
+                        .accessibilityIdentifier("native-plan-create-edit-idea")
+                }
+                Spacer(minLength: 8)
+                Text(ideaDraft.tile.label.uppercased()).font(.caption.bold()).tracking(1)
+                Text(ideaDraft.name.trimmingCharacters(in: .whitespacesAndNewlines)).font(.title2.bold())
             }
-            sectionHeader("Still to arrange")
-            Text(needs.isEmpty ? "No needs selected" : NativePlanDisplay.normalizedNeeds(needs).map { NativePlanDisplay.needLabel($0) }.joined(separator: ", "))
-            Text("Creating a Plan does not book anything or confirm anyone's attendance.")
-                .font(.system(size: 13, weight: .semibold)).foregroundColor(NativeTheme.textSecondary)
-        }
-        .foregroundColor(NativeTheme.textPrimary)
-        .accessibilityIdentifier("native-plan-create-review")
+            .padding(14).frame(maxWidth: .infinity, minHeight: 142, alignment: .leading)
+            .foregroundColor(.white).background(photoBackground(ideaDraft.tile.imageName))
+            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            Text(ideaDraft.idea.trimmingCharacters(in: .whitespacesAndNewlines)).foregroundColor(secondaryInk)
+            VStack(alignment: .leading, spacing: 4) {
+                sectionAction("Plan details", "Edit details", id: "native-plan-create-edit-details") { changeStep(.details) }
+                HStack(alignment: .top, spacing: 12) {
+                    Image(systemName: "calendar").foregroundColor(NativeTheme.cyan).accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(setsTime ? startsAt.formatted(date: .abbreviated, time: .shortened) : "Time undecided").font(.headline)
+                        Text("\(setsPartySize ? sizeLabel : "Group size undecided") · \(place?.label ?? "Location undecided")")
+                            .font(.subheadline).foregroundColor(secondaryInk)
+                    }
+                }.padding(12).frame(maxWidth: .infinity, alignment: .leading).background(cardBackground)
+            }
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    sectionHeader("Itinerary")
+                    Spacer()
+                    Text("\(bookableDraft.offerings.count) \(bookableDraft.offerings.count == 1 ? "stop" : "stops")")
+                        .font(.footnote).foregroundColor(secondaryInk)
+                }
+                stopRows(removable: false)
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                sectionHeader("Still to plan")
+                if selectedNeeds.isEmpty {
+                    Text("No needs selected.").font(.subheadline).foregroundColor(secondaryInk)
+                } else {
+                    LazyVGrid(columns: columns(2), alignment: .leading, spacing: 6) {
+                        ForEach(selectedNeeds, id: \.self) { need in
+                            Text(NativePlanDisplay.needLabel(need)).font(.subheadline.bold())
+                                .padding(.horizontal, 12).padding(.vertical, 6)
+                                .background(Capsule().fill(surface))
+                                .overlay(Capsule().strokeBorder(outline, lineWidth: 1))
+                        }
+                    }
+                }
+            }
+            Label("Nothing is booked and no one is invited.", systemImage: "info.circle")
+                .font(.footnote).foregroundColor(secondaryInk)
+        }.accessibilityIdentifier("native-plan-create-review")
     }
 
     private var navigationControls: some View {
-        HStack(spacing: 16) {
-            if let previous = step.previous {
-                Button("Back") { changeStep(previous) }
-                    .frame(minWidth: 44, minHeight: 44)
-                    .disabled(busy || hasSubmitted)
-                    .accessibilityIdentifier("native-plan-create-back")
-            }
+        Group {
             if let next = step.next {
-                Button(action: { advance(to: next) }) {
-                    Text("Continue").font(.system(size: 14, weight: .bold))
-                        .foregroundColor(.white).frame(maxWidth: .infinity, minHeight: 44)
-                        .background(NativeTheme.purple)
-                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                Button { advance(to: next) } label: {
+                    primaryLabel(next == .details ? "Next: Details" : "Review plan", forward: true, enabled: canSubmit)
                 }
-                .buttonStyle(.plain)
                 .disabled(!canSubmit || busy)
+                .accessibilityHint(ideaDraft.missingFieldsHint ?? "")
                 .accessibilityIdentifier("native-plan-create-continue")
-            } else {
-                submitButton
-            }
+            } else { submitButton }
         }
-        .padding(16)
-        .background(.ultraThinMaterial)
+        .buttonStyle(.plain)
+        .padding(.horizontal, NativePolish.screenPadding).padding(.vertical, 10)
+        .background(reduceTransparency ? NativePolish.screenBackground : NativePolish.glassSurface)
+    }
+
+    private func primaryLabel(_ title: String, forward: Bool, enabled: Bool) -> some View {
+        HStack(spacing: 8) {
+            Text(title).multilineTextAlignment(.center)
+            if forward { Image(systemName: "arrow.right").accessibilityHidden(true) }
+        }
+        .font(.headline).padding(.horizontal, 12).padding(.vertical, 6)
+        .frame(maxWidth: .infinity, minHeight: NativePolish.controlSize)
+        .foregroundColor(enabled ? NativeTheme.inverseText : secondaryInk)
+        .background(RoundedRectangle(cornerRadius: 14, style: .continuous)
+            .fill(enabled ? NativeTheme.purple : NativeTheme.selectedControlSurface))
     }
 
     /// A typed place that was never matched is not a place: say so rather
     /// than drop it on the way to Review.
     private func advance(to next: NativePlanCreationStep) {
         if step == .details, place == nil, !placeQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            expandedDetail = .whereTo
             errorMessage = "Pick a match for “\(placeQuery.trimmingCharacters(in: .whitespacesAndNewlines))”, or clear it."
             return
         }
-        errorMessage = nil
         changeStep(next)
     }
 
     private func changeStep(_ next: NativePlanCreationStep) {
+        guard !hasSubmitted, !busy else { return }
+        errorMessage = nil
         withAnimation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 1)) {
             step = next
         }
     }
 
-    private func field(_ label: String, text: Binding<String>, limit: Int, identifier: String) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            sectionHeader(label)
-            TextField("", text: text)
-                .font(.system(size: 14, weight: .semibold))
-                .foregroundColor(NativeTheme.textPrimary)
-                .padding(12)
-                .background(planRowBackground)
-                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                // Clamped to the router's own ceiling, so an over-long entry is
-                // stopped while typing rather than rejected after submitting.
-                // Counted in UTF-16 because that is what zod's `.max()` counts;
-                // measuring grapheme clusters would let an emoji title pass the
-                // clamp and still come back 400.
-                .onChange(of: text.wrappedValue) { value in
-                    if value.utf16.count > limit { text.wrappedValue = NativePlanDisplay.clamped(value, utf16Limit: limit) }
-                }
-                .accessibilityIdentifier(identifier)
+    private func field(_ label: String, text: Binding<String>, identifier: String) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(label).font(.headline).accessibilityHidden(true)
+            TextField(label, text: text)
+                .font(.body).textFieldStyle(.plain).padding(12)
+                .frame(minHeight: NativePolish.controlSize).background(cardBackground)
+                .accessibilityLabel("\(label), required").accessibilityIdentifier(identifier)
         }
     }
 
     private var timeRow: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Toggle(isOn: $setsTime) {
-                Text("Set a time").font(.system(size: 13, weight: .semibold)).foregroundColor(NativeTheme.textPrimary)
-            }
-            .accessibilityIdentifier("native-plan-create-sets-time")
+            Toggle("Set a time", isOn: $setsTime)
+                .accessibilityIdentifier("native-plan-create-sets-time")
             if setsTime {
-                DatePicker("", selection: $startsAt, in: Date()...)
-                    .datePickerStyle(.compact).labelsHidden()
+                DatePicker("Start date and time", selection: $startsAt, in: Date()...)
+                    .datePickerStyle(.compact).labelsHidden().environment(\.colorScheme, .dark)
                     .accessibilityIdentifier("native-plan-create-starts-at")
                 // Setting a time also sets when the Plan stops waiting: the
                 // router expires a proposed Plan at its start instead of the
                 // default week, and the caller should not discover that by
                 // finding it marked Expired.
-                Text(NativePlanDisplay.timeShortensLifeFootnote)
-                    .font(.system(size: 11, weight: .semibold)).foregroundColor(NativeTheme.textTertiary)
+                Text(NativePlanDisplay.timeShortensLifeFootnote).font(.footnote).foregroundColor(secondaryInk)
             }
-        }
+        }.padding(.bottom, 12)
     }
 
     private var partySizeRow: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Toggle(isOn: $setsPartySize) {
-                Text("Set a size").font(.system(size: 13, weight: .semibold)).foregroundColor(NativeTheme.textPrimary)
-            }
-            .accessibilityIdentifier("native-plan-create-sets-size")
+            Toggle("Set a group size", isOn: $setsPartySize)
+                .accessibilityIdentifier("native-plan-create-sets-size")
             if setsPartySize {
                 // Twenty, not the router's 200: a Plan is a group going out
                 // together, and every supply path Bytspot has today tops out
                 // far below that. Raise this when a supply arrives that can
                 // actually seat more.
-                Stepper(value: $partySize, in: 1...20) {
-                    Text("\(partySize) \(partySize == 1 ? "person" : "people")")
-                        .font(.system(size: 13, weight: .semibold)).foregroundColor(NativeTheme.textPrimary)
-                }
-                .accessibilityIdentifier("native-plan-create-party-size")
+                Stepper(sizeLabel, value: $partySize, in: 1...20)
+                    .environment(\.colorScheme, .dark).accessibilityIdentifier("native-plan-create-party-size")
                 // A coffee hold caps at eight, so a larger Plan would silently
                 // ask for a smaller table. Say so here rather than let the
                 // attach sheet quietly reduce the number.
                 if let notice = NativePlanDisplay.partySizeExceedsCoffeeNotice(partySize) {
-                    Text(notice).font(.system(size: 11, weight: .semibold)).foregroundColor(NativeTheme.textTertiary)
+                    Text(notice).font(.footnote).foregroundColor(secondaryInk)
                 }
             }
-        }
+        }.padding(.bottom, 12)
     }
 
     private var needsRow: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            sectionHeader("What it still needs")
-            LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
-                ForEach(NativePlanDisplay.selectableNeeds, id: \.self) { need in needChip(need) }
+        VStack(alignment: .leading, spacing: 4) {
+            sectionAction("Still to plan", "Edit needs", id: "native-plan-create-edit-needs") { pickerSheet = .needs }
+            if selectedNeeds.isEmpty {
+                Text("No needs selected.").font(.subheadline).foregroundColor(secondaryInk)
+            } else {
+                LazyVGrid(columns: columns(2), spacing: 8) {
+                    ForEach(selectedNeeds, id: \.self) { need in needButton(need) }
+                }
             }
-            // Seven chips would otherwise read as seven things the app is about to
-            // arrange; only the ones local businesses can answer have a supply path.
-            Text(NativePlanDisplay.needsFootnote)
-                .font(.system(size: 11, weight: .semibold)).foregroundColor(NativeTheme.textTertiary)
         }
     }
 
-    private func needChip(_ need: String) -> some View {
-        let chosen = needs.contains(need)
-        return Button(action: { if chosen { needs.remove(need) } else { needs.insert(need) } }) {
-            Color.white.opacity(0.06)
-                .frame(height: 84)
-                .overlay {
-                    if let image = NativePlanDisplay.needImage(need) {
-                        Image(image).resizable().scaledToFill().allowsHitTesting(false)
-                    }
-                }
-                .overlay(LinearGradient(colors: [.clear, Color.black.opacity(0.78)], startPoint: .top, endPoint: .bottom))
-                .overlay(alignment: .bottomLeading) {
-                    Text(NativePlanDisplay.needLabel(need))
-                        .font(.system(size: 14, weight: .black)).foregroundColor(.white)
-                        .lineLimit(1).minimumScaleFactor(0.8)
-                        .padding(10)
-                }
-                .overlay(alignment: .topTrailing) {
-                    if chosen {
-                        Image(systemName: "checkmark.circle.fill")
-                            .font(.system(size: 20, weight: .bold)).foregroundColor(NativeTheme.purple)
-                            .background(Circle().fill(Color.white).padding(3))
-                            .padding(8)
-                    }
-                }
-                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .stroke(chosen ? NativeTheme.purple : Color.white.opacity(0.10), lineWidth: chosen ? 2.5 : 1))
-                .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+    private func needButton(_ need: String) -> some View {
+        let chosen = ideaDraft.needs.contains(need)
+        return Button { ideaDraft.toggleNeed(need) } label: {
+            photoCard(NativePlanDisplay.needLabel(need), image: NativePlanDisplay.needImage(need), selected: chosen, height: 84)
         }
         .buttonStyle(.plain)
         .accessibilityLabel(NativePlanDisplay.needLabel(need))
@@ -4487,47 +4906,71 @@ struct NativePlanCreateSheet: View {
     }
 
     private var submitButton: some View {
-        Button(action: { Task { await submit() } }) {
-            Text(busy ? "Working..." : hasSubmitted ? "Retry" : "Create Plan")
-                .font(.system(size: 14, weight: .black)).foregroundColor(.white)
-                .frame(maxWidth: .infinity).padding(.vertical, 12)
-                .background(canSubmit ? NativeTheme.purple : NativeTheme.purple.opacity(0.35))
-                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        Button {
+            if !sessionStore.canAttachBearerToken, let onSignIn { onSignIn() }
+            else { submit() }
+        } label: {
+            primaryLabel(busy ? "Creating…" : hasSubmitted ? "Retry creating plan" : "Create plan", forward: false, enabled: canSubmit && !busy)
         }
-        .buttonStyle(.plain)
         .disabled(busy || !canSubmit)
         .accessibilityIdentifier("native-plan-create-submit")
     }
 
     private func sectionHeader(_ title: String) -> some View {
-        Text(title.uppercased()).font(.system(size: 11, weight: .black)).foregroundColor(NativeTheme.textTertiary).tracking(1.2)
+        Text(title).font(.headline).accessibilityAddTraits(.isHeader)
     }
 
-    private func submit() async {
+    private func sectionAction(_ title: String, _ actionTitle: String, id: String, icon: String? = nil, action: @escaping () -> Void) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            sectionHeader(title)
+            Spacer(minLength: 0)
+            Button(action: action) {
+                HStack(spacing: 4) {
+                    if let icon { Image(systemName: icon).accessibilityHidden(true) }
+                    Text(actionTitle)
+                }.font(.subheadline.bold()).frame(minHeight: 44)
+            }
+            .foregroundColor(NativeTheme.cyan).accessibilityIdentifier(id)
+        }
+    }
+
+    private var submissionOwner: SubmissionOwner? {
+        guard let draftID = currentDraftID(), sessionStore.canAttachBearerToken,
+              let userID = sessionStore.authenticatedUserID, let credential = sessionStore.token else { return nil }
+        return SubmissionOwner(draftID: draftID, userID: userID, credential: credential)
+    }
+
+    private func submit() {
         guard step == .review, canSubmit, !busy else { return }
-        guard sessionStore.canAttachBearerToken else { errorMessage = "Sign in to start a Plan."; return }
+        guard let owner = submissionOwner else { errorMessage = "Sign in to start a Plan."; return }
         guard let request = submission.begin(NativePlanContract.createRequest(
-            idempotencyKey: idempotencyKey, title: title, intent: intent,
+            idempotencyKey: idempotencyKey, title: ideaDraft.name, intent: ideaDraft.idea,
             startsAt: setsTime ? startsAt : nil, partySize: setsPartySize ? partySize : nil,
-            needs: needs, bookableSelections: bookableDraft.selections, place: place
+            needs: ideaDraft.needs, bookableSelections: bookableDraft.selections, place: place
         )) else { return }
         onSavingChanged(true)
-        defer { submission.finish(); onSavingChanged(false) }
-        let api = NativePlanAPI(client: BytspotAPIClient(tokenProvider: { [weak sessionStore] in sessionStore?.token }))
-        do {
-            let planID = try await api.create(request)
-            errorMessage = nil
-            onCreated(planID)
-            if !isEmbedded { dismiss() }
-        } catch {
-            if NativePlanDisplay.createFailureIsFinal(error) {
-                // Nothing was created, so the next attempt is a new request.
-                submission.release()
-                idempotencyKey = UUID().uuidString
-                errorMessage = NativePlanDisplay.createFailureMessage(for: error)
-            } else {
-                errorMessage = NativePlanDisplay.createFailureMessage(for: error)
-                    + " Retry sends the same Plan and selections. If you close, check My Plans before starting another."
+        let api = NativePlanAPI(client: BytspotAPIClient().pinned(to: owner.credential))
+        Task { @MainActor in
+            defer {
+                submission.finish()
+                if currentDraftID() == owner.draftID { onSavingChanged(false) }
+            }
+            await owner.create(request, api: api, current: { submissionOwner }) { result in
+                switch result {
+                case .success(let planID):
+                    errorMessage = nil
+                    onCreated(planID)
+                    if !isEmbedded { dismiss() }
+                case .failure(let error):
+                    if NativePlanDisplay.createFailureIsFinal(error) {
+                        submission.release()
+                        idempotencyKey = UUID().uuidString
+                        errorMessage = NativePlanDisplay.createFailureMessage(for: error)
+                    } else {
+                        errorMessage = NativePlanDisplay.createFailureMessage(for: error)
+                            + " Retry sends the same Plan and selections. If you close, check My Plans before starting another."
+                    }
+                }
             }
         }
     }
@@ -4594,11 +5037,12 @@ extension NativePlanDisplay {
 
     /// When the Plan stops working, said before it happens rather than found
     /// out by seeing it marked Expired.
-    static func closesLabel(_ plan: NativePlan, now: Date = Date()) -> String? {
+    static func closesLabel(_ plan: NativePlan, isCreator: Bool, now: Date = Date()) -> String? {
         guard let raw = plan.expiresAt, let closes = ISO8601DateFormatter.partyControlDate(from: raw), closes > now else { return nil }
         let when = closes.formatted(date: .abbreviated, time: .shortened)
         switch plan.lifecycle {
-        case "proposed": return "Confirm by \(when) or this Plan expires."
+        case "proposed":
+            return isCreator ? "Finalize the itinerary by \(when) or this Plan expires." : "This Plan expires \(when) unless the host finalizes the itinerary."
         case "confirmed": return "This Plan and its invite link close \(when)."
         default: return nil
         }

@@ -14361,7 +14361,7 @@ private enum NativeVenueGuestPromptAction: Equatable {
     case checkIn
 }
 
-private extension Notification.Name {
+extension Notification.Name {
     static let nativeAuthenticationCancelled = Notification.Name("bytspot.nativeAuthenticationCancelled")
 }
 

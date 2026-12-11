@@ -108,6 +108,8 @@
     <string>Bytspot accesses your photo library so you can choose images for your posts and profile.</string>
     <key>NSUserNotificationsUsageDescription</key>
     <string>Bytspot sends you alerts when your saved spots are packed or when events near you are starting.</string>
+    <key>NSCalendarsUsageDescription</key>
+    <string>Bytspot adds a Plan to your calendar only when you tap Add to Calendar, and you confirm it before it is saved.</string>
     <key>NSContactsUsageDescription</key>
     <string>Bytspot turns the phone numbers and emails in your contacts into one-way codes on your device and sends those codes to Bytspot to find friends already here. Names and other contact details never leave your phone.</string>
     <!-- Scene lifecycle: iOS 27 requires scene adoption at runtime for

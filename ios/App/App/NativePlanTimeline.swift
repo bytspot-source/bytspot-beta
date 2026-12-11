@@ -106,6 +106,16 @@ enum NativePlanTimeZone {
         return "Times are \(city) time (\(abbreviation(zone, at: date)))."
     }
 
+    /// The same clock time in another zone, so 7 PM stays 7 PM when the Plan's place changes zone.
+    static func sameWallTime(_ date: Date, from old: TimeZone, to new: TimeZone) -> Date {
+        guard old.identifier != new.identifier else { return date }
+        var source = Calendar(identifier: .gregorian)
+        source.timeZone = old
+        var target = Calendar(identifier: .gregorian)
+        target.timeZone = new
+        return target.date(from: source.dateComponents([.year, .month, .day, .hour, .minute], from: date)) ?? date
+    }
+
     /// "PDT" when the zone differs from the device's clock, else nil.
     static func suffix(_ zone: TimeZone?, at date: Date, device: TimeZone = .current) -> String? {
         guard let zone, zone.secondsFromGMT(for: date) != device.secondsFromGMT(for: date) else { return nil }

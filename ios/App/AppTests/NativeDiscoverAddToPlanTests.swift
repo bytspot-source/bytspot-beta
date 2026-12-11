@@ -70,7 +70,9 @@ final class NativeDiscoverAddToPlanTests: XCTestCase {
 
     func testListedBrowseHasNoInventedOriginAndSortsOnlyMeasuredDistances() throws {
         let all = NativePlanListedStopQuery(query: "  ", category: .all, origin: nil)
-        XCTAssertEqual(all.input as? [String: String], ["category": "all"])
+        XCTAssertEqual(all.input["category"] as? String, "all")
+        XCTAssertEqual(all.input["includePlaces"] as? Bool, true, "1.1.29 asks for Google places; older apps never do")
+        XCTAssertEqual(Set(all.input.keys), ["category", "includePlaces"])
         XCTAssertEqual(Set(NativePlanListedCategory.allCases.map(\.rawValue)), ["all", "dining", "stay", "coffee", "parking", "nightlife"])
         let origin = try XCTUnwrap(NativePlanPlace(label: "Plan", latitude: 42, longitude: -83))
         let near = NativePlanListedStopQuery(query: "  Market Street\n", category: .stay, origin: origin)
@@ -87,6 +89,59 @@ final class NativeDiscoverAddToPlanTests: XCTestCase {
         XCTAssertEqual(all.ordered(rows), rows)
         XCTAssertNil(near.miles(to: rows[0])); XCTAssertNil(near.miles(to: rows[3]))
         XCTAssertEqual(near.ordered(rows).map(\.sourceId), ["here", "far", "no-longitude", "invalid"])
+        XCTAssertTrue(near.isFar(rows[1]), "California is not near a Michigan Plan, even for a stay")
+        XCTAssertFalse(near.isFar(rows[2]))
+        XCTAssertFalse(near.isFar(rows[0]), "an unmeasured place is never called far")
+        XCTAssertFalse(all.isFar(rows[1]), "without a Plan location nothing is far")
+        XCTAssertEqual(NativePlanListedStopQuery.radiusMiles(for: .stay), 50)
+        XCTAssertEqual(NativePlanListedStopQuery.radiusMiles(for: .coffee), 25)
+    }
+
+    func testGooglePlaceStopsUseTheirPlaceIDAndFarStopsSaySo() throws {
+        var discovered = NativePlan.Item(id: "d", needKind: "dining", title: "Lucian", partyId: nil, coffeeReservationId: nil,
+                                         capability: "details", status: "available", reservation: nil)
+        discovered.placeId = "ChIJ_new"
+        XCTAssertEqual(NativePlanDisplay.selectedSourceIDs(in: [discovered]), ["googlePlace:ChIJ_new"],
+                       "a place added from Discover reads as already in the plan")
+        let place = NativePlanBookableOffering(id: "googlePlace:ChIJ_new", sourceKind: .googlePlace, sourceId: "ChIJ_new", category: "dining",
+                                               title: "Lucian", subtitle: "Columbus, OH", capability: "details", latitude: 39.96, longitude: -83)
+        XCTAssertEqual(place.listedStopMetadata, "Dinner")
+        XCTAssertEqual(NativePlanContract.addRequest(planID: "p", selections: [place.selection]).input["bookableSelections"] as? [[String: String]],
+                       [["sourceKind": "googlePlace", "sourceId": "ChIJ_new"]])
+        let columbus = try XCTUnwrap(NativePlanPlace(label: "Columbus, OH", latitude: 39.96, longitude: -83))
+        let atlanta = NativePlanBookableOffering(id: "listedPlace:v", sourceKind: .listedPlace, sourceId: "v", category: "dining",
+                                                 title: "Atlanta Grill", subtitle: nil, capability: "details", latitude: 33.7866, longitude: -84.3833)
+        XCTAssertEqual(NativePlanDisplay.farStopNote(atlanta, from: columbus), "About 433 mi from Columbus, OH")
+        XCTAssertNil(NativePlanDisplay.farStopNote(place, from: columbus))
+        XCTAssertNil(NativePlanDisplay.farStopNote(atlanta, from: nil))
+        let nearMe = try XCTUnwrap(NativePlanPlace(label: "", latitude: 39.96, longitude: -83))
+        XCTAssertEqual(NativePlanDisplay.farStopNote(atlanta, from: nearMe), "About 433 mi from your plan’s location")
+        XCTAssertEqual(NativePlanRailTile.eatDrink.stopCategory, .dining)
+        XCTAssertEqual(NativePlanRailTile.stay.stopCategory, .stay)
+        XCTAssertEqual(NativePlanRailTile.move.stopCategory, .parking)
+        XCTAssertNil(NativePlanRailTile.wellness.stopCategory)
+    }
+
+    func testStopSearchShowsAPlaceOnceAndKeepsAGoogleOutageApartFromEmpty() {
+        func row(_ kind: NativePlanBookableSelection.SourceKind, _ id: String) -> NativePlanBookableOffering {
+            .init(id: "\(kind.rawValue):\(id)", sourceKind: kind, sourceId: id, category: "dining", title: id, subtitle: nil, capability: "details")
+        }
+        var load = NativePlanBookableLoadState()
+        let stale = load.begin()
+        let current = load.begin()
+        load.finish(results: .init(listed: [row(.listedPlace, "old")]), generation: stale)
+        XCTAssertTrue(load.isLoading)
+        load.finish(results: .init(listed: [row(.listedPlace, "v")], places: [row(.googlePlace, "g"), row(.googlePlace, "g")],
+                                   scope: .nearby, radiusMiles: 25), generation: current)
+        XCTAssertEqual(load.offerings.map(\.sourceId), ["v"])
+        XCTAssertEqual(load.places.map(\.sourceId), ["g"])
+        XCTAssertEqual(load.scope, .nearby)
+        XCTAssertFalse(load.placesUnavailable)
+        let next = load.begin()
+        XCTAssertTrue(load.places.isEmpty)
+        load.finish(results: .init(scope: .nearby, placesUnavailable: true), generation: next)
+        XCTAssertTrue(load.placesUnavailable)
+        XCTAssertFalse(load.failed, "Google being down is not the listing failing")
     }
 
     func testListedStopsGetsTheCatalogAndDoesNotTurnMalformedDataIntoEmptySupply() async throws {
@@ -96,14 +151,29 @@ final class NativeDiscoverAddToPlanTests: XCTestCase {
         defer { session.invalidateAndCancel() }
         let base = try XCTUnwrap(URL(string: "https://example.test"))
         let api = NativePlanAPI(client: BytspotAPIClient(baseURL: base, urlSession: session))
-        let rows = try await api.listedStops(.init(query: "Old Town", category: .dining, origin: nil))
-        XCTAssertEqual(rows.map(\.selection.id), ["listedPlace:v"])
-        XCTAssertNil(rows.first?.bookingProviderLabel)
-        let empty = try await api.listedStops(.init(query: "empty", category: .dining, origin: nil))
-        XCTAssertTrue(empty.isEmpty)
-        for query in ["bad envelope", "wrong identity"] {
+        let found = try await api.stopSearch(.init(query: "Old Town", category: .dining, origin: nil))
+        XCTAssertEqual(found.listed.map(\.selection.id), ["listedPlace:v"])
+        XCTAssertNil(found.listed.first?.bookingProviderLabel)
+        XCTAssertEqual(found.scope, .search)
+        XCTAssertNil(found.radiusMiles, "a typed search is not limited by distance")
+        let empty = try await api.stopSearch(.init(query: "empty", category: .dining, origin: nil))
+        XCTAssertTrue(empty.listed.isEmpty)
+        XCTAssertEqual(empty.scope, .search, "an older server's answer claims nothing about nearness")
+        let more = try await api.stopSearch(.init(query: "with places", category: .dining, origin: nil))
+        XCTAssertEqual(more.places.map(\.selection.id), ["googlePlace:ChIJ_new"])
+        XCTAssertEqual(more.places.first?.subtitle, "Columbus, OH")
+        let down = try await api.stopSearch(.init(query: "places down", category: .dining, origin: nil))
+        XCTAssertTrue(down.placesUnavailable)
+        XCTAssertEqual(down.listed.count, 1)
+        let columbus = try XCTUnwrap(NativePlanPlace(label: "Columbus, OH", latitude: 39.96, longitude: -83))
+        let near = try await api.stopSearch(.init(query: "", category: .dining, origin: columbus))
+        XCTAssertEqual(near.scope, .nearby)
+        XCTAssertEqual(near.radiusMiles, 25)
+        XCTAssertTrue(near.listed.isEmpty)
+        XCTAssertEqual(near.places.count, 1)
+        for query in ["bad envelope", "wrong identity", "listing as place"] {
             do {
-                _ = try await api.listedStops(.init(query: query, category: .dining, origin: nil))
+                _ = try await api.stopSearch(.init(query: query, category: .dining, origin: nil))
                 XCTFail("Malformed data should offer Retry, not an empty or selectable row")
             } catch { /* Expected. */ }
         }
@@ -535,14 +605,28 @@ private final class ListedStopsProtocol: URLProtocol {
     override func startLoading() {
         guard let url = request.url, request.httpMethod == "GET", url.path == "/trpc/plans.listedStops",
               let input = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "input" })?.value,
-              let fields = (try? JSONSerialization.jsonObject(with: Data(input.utf8))) as? [String: String],
-              fields.count == 2, fields["category"] == "dining", let query = fields["query"],
+              let fields = (try? JSONSerialization.jsonObject(with: Data(input.utf8))) as? [String: Any],
+              fields["category"] as? String == "dining", fields["includePlaces"] as? Bool == true,
+              (fields["latitude"] == nil) == (fields["longitude"] == nil),
+              Set(fields.keys).isSubset(of: ["category", "includePlaces", "query", "latitude", "longitude"]),
               let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil) else {
             client?.urlProtocol(self, didFailWithError: URLError(.unsupportedURL)); return
         }
+        let query = fields["query"] as? String
         var row = ["id": "listedPlace:v", "sourceKind": "listedPlace", "sourceId": "v", "title": "Inn", "category": "dining", "capability": "details"]
         if query == "wrong identity" { row["id"] = "v" }
-        let payload: [String: Any] = query == "bad envelope" ? [:] : ["offerings": query == "empty" ? [] : [row]]
+        let place = ["id": "googlePlace:ChIJ_new", "sourceKind": "googlePlace", "sourceId": "ChIJ_new", "title": "Lucian",
+                     "subtitle": "Columbus, OH", "category": "dining", "capability": "details"]
+        let payload: [String: Any]
+        switch query {
+        case nil: payload = ["offerings": [], "places": [place], "scope": "nearby", "radiusMiles": 25, "placesSource": "google"]
+        case "bad envelope": payload = [:]
+        case "empty": payload = ["offerings": []]
+        case "with places": payload = ["offerings": [], "places": [place], "scope": "search", "placesSource": "google"]
+        case "places down": payload = ["offerings": [row], "places": [], "scope": "search", "placesSource": "unavailable"]
+        case "listing as place": payload = ["offerings": [], "places": [row], "scope": "search"]
+        default: payload = ["offerings": [row], "scope": "search", "radiusMiles": 25]
+        }
         do {
             let data = try JSONSerialization.data(withJSONObject: ["result": ["data": payload]])
             client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)

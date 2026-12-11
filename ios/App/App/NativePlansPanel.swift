@@ -1,4 +1,6 @@
 import CoreLocation
+import EventKit
+import EventKitUI
 import SwiftUI
 
 extension Notification.Name {
@@ -138,13 +140,19 @@ struct NativePlanPlace: Equatable {
         guard age >= -5, age <= 300 else { return nil }
         self.init(label: label ?? "", latitude: fix.coordinate.latitude, longitude: fix.coordinate.longitude)
     }
+
+    /// The zone the place keeps, from Apple's geocoder. Nil when it can't be told.
+    func timeZone() async -> TimeZone? {
+        let point = CLLocation(latitude: latitude, longitude: longitude)
+        return (try? await CLGeocoder().reverseGeocodeLocation(point))?.first?.timeZone
+    }
 }
 
 struct NativePlansList: Codable { let plans: [NativePlan] }
 
 /// Catalog identity is a source reference, never a persisted BYT Bookable ID.
 struct NativePlanBookableSelection: Codable, Equatable, Hashable, Identifiable {
-    enum SourceKind: String, Codable { case coffeeSpot, party, listedPlace }
+    enum SourceKind: String, Codable { case coffeeSpot, party, listedPlace, googlePlace }
     let sourceKind: SourceKind
     let sourceId: String
     var id: String { "\(sourceKind.rawValue):\(sourceId)" }
@@ -238,10 +246,19 @@ struct NativePlanListedStopQuery: Equatable {
     }
 
     var input: [String: Any] {
-        var input: [String: Any] = ["category": category.rawValue]
+        var input: [String: Any] = ["category": category.rawValue, "includePlaces": true]
         if !query.isEmpty { input["query"] = query }
         if let origin { input["latitude"] = origin.latitude; input["longitude"] = origin.longitude }
         return input
+    }
+
+    /// How far browsing reaches from the Plan, matching the server. A stay is worth a longer drive.
+    static func radiusMiles(for category: NativePlanListedCategory) -> Double { category == .stay ? 50 : 25 }
+
+    /// A searched place outside the distance Bytspot calls "near" this Plan.
+    func isFar(_ offering: NativePlanBookableOffering) -> Bool {
+        let category = NativePlanListedCategory(rawValue: offering.category) ?? self.category
+        return miles(to: offering).map { $0 > Self.radiusMiles(for: category) } ?? false
     }
 
     func miles(to offering: NativePlanBookableOffering) -> Double? {
@@ -448,22 +465,51 @@ enum NativePlanBookableCategories {
     }
 }
 
+/// One Add a stop answer: Bytspot's listings first, then Google places Bytspot hasn't listed.
+struct NativePlanStopSearchResults: Equatable {
+    /// `nearby` is browsing around the Plan within `radiusMiles`; `search` is a typed name anywhere.
+    enum Scope: String { case nearby, search, all }
+    var listed: [NativePlanBookableOffering] = []
+    var places: [NativePlanBookableOffering] = []
+    var scope: Scope = .all
+    var radiusMiles: Double?
+    /// Google was asked and couldn't answer, which is not the same as "nothing here".
+    var placesUnavailable = false
+}
+
+private struct NativePlanStopSearchPayload: Decodable {
+    let offerings: [NativePlanBookableOffering]
+    let places: [NativePlanBookableOffering]?
+    let scope: String?
+    let radiusMiles: Double?
+    let placesSource: String?
+}
+
 /// Generation, not just category equality: Coffee → Party → Coffee must not
 /// accept the first Coffee response after the last request starts.
 struct NativePlanBookableLoadState {
     private(set) var generation = UUID()
     private(set) var offerings: [NativePlanBookableOffering] = []
+    private(set) var places: [NativePlanBookableOffering] = []
+    private(set) var scope = NativePlanStopSearchResults.Scope.all
+    private(set) var placesUnavailable = false
     private(set) var isLoading = false
     private(set) var failed = false
     mutating func begin() -> UUID {
-        generation = UUID(); offerings = []; failed = false; isLoading = true
+        generation = UUID(); offerings = []; places = []; placesUnavailable = false; failed = false; isLoading = true
         return generation
     }
     mutating func finish(_ rows: [NativePlanBookableOffering]?, generation: UUID) {
+        finish(results: rows.map { NativePlanStopSearchResults(listed: $0) }, generation: generation)
+    }
+    mutating func finish(results: NativePlanStopSearchResults?, generation: UUID) {
         guard generation == self.generation else { return }
-        isLoading = false; failed = rows == nil
+        isLoading = false; failed = results == nil
         var seen = Set<String>()
-        offerings = (rows ?? []).filter { seen.insert($0.selection.id).inserted }
+        offerings = (results?.listed ?? []).filter { seen.insert($0.selection.id).inserted }
+        places = (results?.places ?? []).filter { seen.insert($0.selection.id).inserted }
+        scope = results?.scope ?? .all
+        placesUnavailable = results?.placesUnavailable ?? false
     }
 }
 
@@ -608,14 +654,20 @@ struct NativePlanAPI: NativeDiscoverPlanAdding {
         return try JSONDecoder().decode(NativePlanBookables.self, from: JSONSerialization.data(withJSONObject: payload)).offerings
     }
 
-    func listedStops(_ query: NativePlanListedStopQuery) async throws -> [NativePlanBookableOffering] {
+    func stopSearch(_ query: NativePlanListedStopQuery) async throws -> NativePlanStopSearchResults {
         let payload = try await client.trpcQueryPayload(path: "/trpc/plans.listedStops", input: query.input)
         guard let object = payload as? [String: Any] else { throw BytspotAPIClient.APIError.invalidResponse }
-        let rows = try JSONDecoder().decode(NativePlanBookables.self, from: JSONSerialization.data(withJSONObject: object)).offerings
-        guard rows.allSatisfy({ $0.sourceKind == .listedPlace && $0.capability == "details" && !$0.sourceId.isEmpty && $0.id == $0.selection.id }) else {
-            throw BytspotAPIClient.APIError.invalidResponse
+        let decoded = try JSONDecoder().decode(NativePlanStopSearchPayload.self, from: JSONSerialization.data(withJSONObject: object))
+        func valid(_ rows: [NativePlanBookableOffering], _ kind: NativePlanBookableSelection.SourceKind) -> Bool {
+            rows.allSatisfy { $0.sourceKind == kind && $0.capability == "details" && !$0.sourceId.isEmpty && $0.id == $0.selection.id }
         }
-        return query.ordered(rows)
+        let places = decoded.places ?? []
+        guard valid(decoded.offerings, .listedPlace), valid(places, .googlePlace) else { throw BytspotAPIClient.APIError.invalidResponse }
+        // An older server sends no scope and never limits by distance, so claim nothing about nearness.
+        let scope = decoded.scope.flatMap(NativePlanStopSearchResults.Scope.init(rawValue:)) ?? (query.query.isEmpty ? .all : .search)
+        return NativePlanStopSearchResults(listed: query.ordered(decoded.offerings), places: places, scope: scope,
+                                           radiusMiles: scope == .nearby ? decoded.radiusMiles : nil,
+                                           placesUnavailable: decoded.placesSource == "unavailable")
     }
 
     /// The server must deduplicate by (planId, sourceKind, sourceId), including
@@ -1101,6 +1153,19 @@ struct NativePlanHandoff: Equatable {
     }
 }
 
+extension NativePlanRailTile {
+    /// Where Add a stop opens for this kind of Plan. Nil opens All.
+    var stopCategory: NativePlanListedCategory? {
+        switch self {
+        case .eatDrink, .celebrate: return .dining
+        case .nightlife: return .nightlife
+        case .stay: return .stay
+        case .move: return .parking
+        default: return nil
+        }
+    }
+}
+
 enum NativePlanDisplay {
     static let unbookedLabel = "Not booked"
     static let bookablesFootnote = "Optional selections only. Nothing is requested, reserved or paid for."
@@ -1207,8 +1272,20 @@ enum NativePlanDisplay {
             if let key = item.selectionKey { ids.append(key) }
             if let id = item.partyId { ids.append(NativePlanBookableSelection(sourceKind: .party, sourceId: id).id) }
             if let id = item.coffeeSpotId { ids.append(NativePlanBookableSelection(sourceKind: .coffeeSpot, sourceId: id).id) }
+            // The server keeps one stop per Google place, however it was added.
+            if let id = item.placeId, !id.isEmpty { ids.append(NativePlanBookableSelection(sourceKind: .googlePlace, sourceId: id).id) }
             return ids
         })
+    }
+
+    /// Said beside a chosen stop that is far from where the Plan is.
+    static func farStopNote(_ stop: NativePlanBookableOffering, from place: NativePlanPlace?) -> String? {
+        guard let place else { return nil }
+        let query = NativePlanListedStopQuery(query: "", category: .all, origin: place)
+        guard query.isFar(stop), let miles = query.miles(to: stop) else { return nil }
+        let label = place.label.trimmingCharacters(in: .whitespacesAndNewlines)
+        let area = label.isEmpty || label == NativePlanPlace.fallbackLabel ? "your plan’s location" : label
+        return "About \(Int(miles.rounded())) mi from \(area)"
     }
 
     static func coffeeRequestSpotID(_ item: NativePlan.Item) -> String? {
@@ -1296,7 +1373,7 @@ enum NativePlanDisplay {
 
     /// Says plainly which needs Bytspot can act on. Without this the chips
     /// would read as six things the app is about to arrange.
-    static let needsFootnote = "Bytspot can ask local businesses for Coffee, Dinner, Nightlife and Somewhere to stay. Parking and Ride stay your own checklist. Pick Flight to add your flight and be told when to leave."
+    static let needsFootnote = "Where Bytspot has partner businesses, it can ask them for Coffee, Dinner, Nightlife and Somewhere to stay. Parking and Ride stay your own checklist. Pick Flight to add your flight and be told when to leave."
     static let businessesFootnote = "Free to ask. When you accept an offer, it's added to this Plan. Pay at the venue."
     static let businessesAfterSaveNote = "Once the Plan is saved, local businesses you can ask show here too."
     static let businessesNeedPlaceNote = "Add a place to this Plan to see local businesses you can ask."
@@ -1881,7 +1958,7 @@ private struct NativePlanBookableSelectionRows: View {
             HStack(alignment: .top, spacing: 12) {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(offering.title).font(.headline).foregroundColor(NativeTheme.textPrimary)
-                    Text(offering.sourceKind == .listedPlace ? offering.listedStopMetadata : "\(NativePlanDisplay.unbookedLabel) · \(NativePlanDisplay.capabilityLabel(offering.capability))")
+                    Text([.listedPlace, .googlePlace].contains(offering.sourceKind) ? offering.listedStopMetadata : "\(NativePlanDisplay.unbookedLabel) · \(NativePlanDisplay.capabilityLabel(offering.capability))")
                         .font(.footnote).foregroundColor(NativeTheme.textSecondary)
                 }
                 Spacer(minLength: 0)
@@ -1953,6 +2030,11 @@ private struct NativePlanBookablesPickerSheet: View {
         if let title = planTitle?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty { return "For \(title)" }
         return planID == nil ? "For your new plan" : "For your plan"
     }
+    private var areaName: String? {
+        guard let planPlace else { return nil }
+        let label = planPlace.label.trimmingCharacters(in: .whitespacesAndNewlines)
+        return label.isEmpty || label == NativePlanPlace.fallbackLabel ? "your plan’s location" : label
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -1961,8 +2043,9 @@ private struct NativePlanBookablesPickerSheet: View {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 14) {
                         Text("Add a stop").font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
-                        Text(planPlace == nil ? "Find a place for your plan." : "Find places around your plan’s location.")
-                            .foregroundColor(NativeTheme.textSecondary)
+                        Text(areaName.map { "Places near \($0). Search to find one anywhere." }
+                             ?? "Add where your plan is to see places near it, or search by name or city.")
+                            .foregroundColor(NativeTheme.textSecondary).fixedSize(horizontal: false, vertical: true)
                         searchField.id("stop-search")
                         categoryRail
                         catalogContent
@@ -1978,7 +2061,7 @@ private struct NativePlanBookablesPickerSheet: View {
                             search = ""; category = .all
                             proxy.scrollTo("stop-search", anchor: .top)
                             searchFocused = true
-                        } label: { Label("Search another area", systemImage: "magnifyingglass").frame(minHeight: 44) }
+                        } label: { Label("Search by name or city", systemImage: "magnifyingglass").frame(minHeight: 44) }
                         .font(.subheadline.bold())
                         Text(planID == nil ? "Done keeps your choices for when you create the plan. Nothing is booked." : "Done adds your choices to the itinerary. Nothing is booked.")
                             .font(.footnote).foregroundColor(NativeTheme.textSecondary)
@@ -2078,30 +2161,50 @@ private struct NativePlanBookablesPickerSheet: View {
         } else if catalog.failed {
             Text("Couldn’t load places.").font(.headline)
             Button("Try again") { retryGeneration = UUID() }.frame(minHeight: 44)
-        } else if catalog.offerings.isEmpty {
-            Text("No matching places").font(.headline)
-            Text("Try another name, area or category.").font(.subheadline).foregroundColor(NativeTheme.textSecondary)
-            if !search.isEmpty || category != .all {
-                Button("Show all places") { search = ""; category = .all }.frame(minHeight: 44)
-            } else {
-                Button("Refresh places") { retryGeneration = UUID() }.frame(minHeight: 44)
-            }
         } else {
-            HStack {
-                Text(catalog.offerings.first.flatMap({ loadID.search.miles(to: $0) }) == nil ? "Listed places" : "Places by distance")
-                    .font(.title3.bold()).accessibilityAddTraits(.isHeader)
-                Spacer(minLength: 4)
-                Text(catalog.offerings.count == 1 ? "1 place" : "\(catalog.offerings.count) places")
-                    .font(.footnote).foregroundColor(NativeTheme.textSecondary)
+            if catalog.offerings.isEmpty, catalog.scope == .nearby, let areaName {
+                Text("Bytspot hasn’t listed places near \(areaName) yet.").font(.headline)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("native-plan-bookables-none-listed-nearby")
+            } else if !catalog.offerings.isEmpty {
+                sectionHeader(catalog.scope == .all ? "Listed places" : "Listed on Bytspot", count: catalog.offerings.count)
+                ForEach(catalog.offerings, id: \.selection.id) { stopRow($0) }
             }
-            ForEach(catalog.offerings, id: \.selection.id) { offering in
-                NativePlanListedStopRow(offering: offering, miles: loadID.search.miles(to: offering),
-                                        attached: existingSourceIDs.contains(offering.selection.id), selected: draft.contains(offering)) {
-                    if !draft.contains(offering) && draft.offerings.count >= NativePlanBookableDraft.limit {
-                        reviewExpanded = true; showLimit = true
-                    } else { draft.toggle(offering) }
+            if !catalog.places.isEmpty {
+                sectionHeader(catalog.scope == .nearby ? "More places near \(areaName ?? "your plan")" : "More places", count: catalog.places.count)
+                ForEach(catalog.places, id: \.selection.id) { stopRow($0) }
+                Text("Place details from Google Places. Contact the place to confirm details.")
+                    .font(.footnote).foregroundColor(NativeTheme.textSecondary)
+            } else if catalog.placesUnavailable {
+                Text("Couldn’t load more places right now.").font(.subheadline).foregroundColor(NativeTheme.textSecondary)
+                Button("Try again") { retryGeneration = UUID() }.frame(minHeight: 44)
+            }
+            if catalog.offerings.isEmpty && catalog.places.isEmpty && !catalog.placesUnavailable {
+                if catalog.scope != .nearby || areaName == nil { Text("No matching places").font(.headline) }
+                Text("Try another name, city or category.").font(.subheadline).foregroundColor(NativeTheme.textSecondary)
+                if !search.isEmpty || category != .all {
+                    Button("Show all places") { search = ""; category = .all }.frame(minHeight: 44)
+                } else {
+                    Button("Refresh places") { retryGeneration = UUID() }.frame(minHeight: 44)
                 }
             }
+        }
+    }
+
+    private func sectionHeader(_ title: String, count: Int) -> some View {
+        HStack {
+            Text(title).font(.title3.bold()).accessibilityAddTraits(.isHeader)
+            Spacer(minLength: 4)
+            Text(count == 1 ? "1 place" : "\(count) places").font(.footnote).foregroundColor(NativeTheme.textSecondary)
+        }
+    }
+
+    private func stopRow(_ offering: NativePlanBookableOffering) -> some View {
+        NativePlanListedStopRow(offering: offering, miles: loadID.search.miles(to: offering), isFar: loadID.search.isFar(offering),
+                                attached: existingSourceIDs.contains(offering.selection.id), selected: draft.contains(offering)) {
+            if !draft.contains(offering) && draft.offerings.count >= NativePlanBookableDraft.limit {
+                reviewExpanded = true; showLimit = true
+            } else { draft.toggle(offering) }
         }
     }
 
@@ -2114,9 +2217,9 @@ private struct NativePlanBookablesPickerSheet: View {
             if !id.search.query.isEmpty { try await Task.sleep(nanoseconds: 240_000_000) }
             try Task.checkCancellation()
             let api = NativePlanAPI(client: BytspotAPIClient(tokenProvider: { credential }))
-            let rows = try await api.listedStops(id.search)
+            let results = try await api.stopSearch(id.search)
             guard !Task.isCancelled, id == loadID, sessionStore.token == credential else { return }
-            catalog.finish(rows, generation: generation)
+            catalog.finish(results: results, generation: generation)
         } catch {
             guard !Task.isCancelled, id == loadID, sessionStore.token == credential else { return }
             catalog.finish(nil, generation: generation)
@@ -2145,6 +2248,7 @@ private struct NativePlanBookablesPickerSheet: View {
 private struct NativePlanListedStopRow: View {
     let offering: NativePlanBookableOffering
     let miles: Double?
+    var isFar = false
     let attached: Bool
     let selected: Bool
     let toggle: () -> Void
@@ -2172,7 +2276,8 @@ private struct NativePlanListedStopRow: View {
             }
             if let miles {
                 Text(miles < 0.1 ? "Within 0.1 mi of plan" : String(format: miles < 10 ? "%.1f mi from plan" : "%.0f mi from plan", miles))
-                    .font(.footnote).foregroundColor(NativeTheme.textSecondary)
+                    .font(.footnote).foregroundColor(isFar ? NativeTheme.amber : NativeTheme.textSecondary)
+                    .accessibilityValue(isFar ? "Far from your plan" : "")
             }
         }.accessibilityElement(children: .combine)
     }
@@ -2532,6 +2637,82 @@ private struct NativePlanListRow: View {
     }
 }
 
+/// What Add to Calendar prefills. The system editor saves nothing until the member taps Add.
+struct NativePlanCalendarEvent: Identifiable, Equatable {
+    /// Used when the Plan states no end. The editor lets the member change it.
+    static let defaultLength: TimeInterval = 2 * 60 * 60
+    let id: String
+    let title: String
+    let start: Date
+    let end: Date
+    let timeZone: TimeZone?
+    let location: String?
+    let notes: String
+    let url: URL?
+
+    init?(plan: NativePlan) {
+        guard let start = plan.startsAt.flatMap({ ISO8601DateFormatter.partyControlDate(from: $0) }) else { return nil }
+        let stated = plan.endsAt.flatMap { ISO8601DateFormatter.partyControlDate(from: $0) }
+        id = plan.id
+        title = plan.title
+        self.start = start
+        end = stated.flatMap { $0 > start ? $0 : nil } ?? start.addingTimeInterval(Self.defaultLength)
+        timeZone = NativePlanTimeZone.zone(plan.timeZone)
+        let area = plan.areaLabel?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        location = area.isEmpty || area == NativePlanPlace.fallbackLabel ? nil : area
+        // Token-less: a forwarded calendar entry must not seat anyone on the Plan.
+        let link = NativePlanDisplay.inviteLink(planId: plan.id)
+        url = link
+        let stops = plan.items.filter { $0.status != "cancelled" }.map(\.title)
+        var lines: [String] = stops.isEmpty ? [] : ["Stops:"]
+        for (index, stop) in stops.enumerated() { lines.append("\(index + 1). \(stop)") }
+        if let link { lines.append("Open in Bytspot: \(link.absoluteString)") }
+        notes = lines.joined(separator: "\n")
+    }
+}
+
+enum NativePlanCalendar {
+    static let store = EKEventStore()
+
+    /// iOS 17 shows the system editor with no calendar access at all; earlier versions need it first.
+    static func canPresentEditor() async -> Bool {
+        if #available(iOS 17, *) { return true }
+        return (try? await store.requestAccess(to: .event)) ?? false
+    }
+}
+
+/// The system's own event editor, prefilled from the Plan. Bytspot never writes to a calendar itself.
+struct NativePlanCalendarEditor: UIViewControllerRepresentable {
+    let event: NativePlanCalendarEvent
+    let onDone: () -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(onDone: onDone) }
+
+    func makeUIViewController(context: Context) -> EKEventEditViewController {
+        let controller = EKEventEditViewController()
+        controller.eventStore = NativePlanCalendar.store
+        let item = EKEvent(eventStore: NativePlanCalendar.store)
+        item.title = event.title
+        item.startDate = event.start
+        item.endDate = event.end
+        if let zone = event.timeZone { item.timeZone = zone }
+        item.location = event.location
+        item.notes = event.notes
+        item.url = event.url
+        controller.event = item
+        controller.editViewDelegate = context.coordinator
+        return controller
+    }
+
+    func updateUIViewController(_ controller: EKEventEditViewController, context: Context) {}
+
+    final class Coordinator: NSObject, EKEventEditViewDelegate {
+        let onDone: () -> Void
+        init(onDone: @escaping () -> Void) { self.onDone = onDone }
+        func eventEditViewController(_ controller: EKEventEditViewController, didCompleteWith action: EKEventEditViewAction) { onDone() }
+    }
+}
+
 /// "I booked it": when the guest says they booked a listed place with
 /// OpenTable or Resy. Only a note on their Plan; Bytspot books nothing.
 private struct NativePlanGuestBookingSheet: View {
@@ -2711,6 +2892,7 @@ struct NativePlanDetailSheet: View {
     @State private var changingRequest: NativePlanChangingRequest?
     @State private var cancellingBooking: NativePlan.Item?
     @State private var removingItem: NativePlan.Item?
+    @State private var calendarEvent: NativePlanCalendarEvent?
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.openURL) private var openURL
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -2755,20 +2937,39 @@ struct NativePlanDetailSheet: View {
                 Label("Plans", systemImage: "chevron.left").frame(minHeight: 44)
             }
             Spacer()
-            if let plan, canEdit(plan) {
-                Menu {
-                    Button("Edit time, size & place") { showEdit = true }
-                        .accessibilityIdentifier("native-plan-edit")
-                    Button("Share invite link") { inviteByText(for: plan) }
-                        .disabled(plan.joinToken?.isEmpty != false)
-                        .accessibilityIdentifier("native-plan-share-invite")
-                    Button("Invite Bytspot connections") { showInvite = true }
-                        .accessibilityIdentifier("native-plan-invite")
-                } label: {
-                    Image(systemName: "ellipsis").frame(width: 44, height: 44)
+            if let plan {
+                let event = isLive ? NativePlanCalendarEvent(plan: plan) : nil
+                if canEdit(plan) || event != nil {
+                    Menu {
+                        if canEdit(plan) {
+                            Button("Edit time, size & place") { showEdit = true }
+                                .accessibilityIdentifier("native-plan-edit")
+                            Button("Share invite link") { inviteByText(for: plan) }
+                                .disabled(plan.joinToken?.isEmpty != false)
+                                .accessibilityIdentifier("native-plan-share-invite")
+                            Button("Invite Bytspot connections") { showInvite = true }
+                                .accessibilityIdentifier("native-plan-invite")
+                        }
+                        if let event {
+                            Button { Task { await addToCalendar(event) } } label: {
+                                Label("Add to Calendar", systemImage: "calendar.badge.plus")
+                            }
+                            .accessibilityIdentifier("native-plan-add-to-calendar")
+                        }
+                    } label: {
+                        Image(systemName: "ellipsis").frame(width: 44, height: 44)
+                    }
+                    .accessibilityLabel("Plan options")
                 }
-                .accessibilityLabel("Plan options")
             }
+        }
+    }
+
+    @MainActor private func addToCalendar(_ event: NativePlanCalendarEvent) async {
+        if await NativePlanCalendar.canPresentEditor() {
+            calendarEvent = event
+        } else {
+            errorMessage = "Allow Calendars for Bytspot in Settings to add this Plan."
         }
     }
 
@@ -3016,6 +3217,9 @@ struct NativePlanDetailSheet: View {
             if let plan {
                 NativePlanEditSheet(plan: plan) { input in await saveEdit(input) }
             }
+        }
+        .sheet(item: $calendarEvent) { event in
+            NativePlanCalendarEditor(event: event) { calendarEvent = nil }.ignoresSafeArea()
         }
         .sheet(item: $partyPass) { target in
             NativePartyPassPreview(route: target.route)
@@ -4407,6 +4611,8 @@ struct NativePlanCreateSheet: View {
     @State private var setsPartySize = false
     @State private var partySize = 2
     @State private var place: NativePlanPlace?
+    /// The chosen place's clock. Nil until it is known, then times are picked and shown in it.
+    @State private var placeTimeZone: TimeZone?
     @State private var placeQuery = ""
     @State private var errorMessage: String?
     /// One key for the whole form session, not one per tap. The client times
@@ -4422,6 +4628,11 @@ struct NativePlanCreateSheet: View {
     private var outline: Color { contrast == .increased ? NativeTheme.textSecondary : NativeTheme.strongSurfaceStroke }
     private var sizeLabel: String { "\(partySize) \(partySize == 1 ? "person" : "people")" }
     private var selectedNeeds: [String] { NativePlanDisplay.normalizedNeeds(ideaDraft.needs) }
+    private var whenLabel: String {
+        let zone = placeTimeZone ?? .current
+        let suffix = NativePlanTimeZone.suffix(placeTimeZone, at: startsAt).map { " \($0)" } ?? ""
+        return startsAt.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened, timeZone: zone)) + suffix
+    }
 
     var body: some View {
         ScrollViewReader { proxy in
@@ -4481,13 +4692,24 @@ struct NativePlanCreateSheet: View {
             switch sheet {
             case .stops:
                 // No planID: the picker edits its own copy; only Done returns it.
-                NativePlanBookablesPickerSheet(sessionStore: sessionStore, initialDraft: bookableDraft, planPlace: place, planTitle: ideaDraft.name) {
+                NativePlanBookablesPickerSheet(sessionStore: sessionStore, initialDraft: bookableDraft, planPlace: place, planTitle: ideaDraft.name,
+                                               initialCategory: ideaDraft.tile.stopCategory?.rawValue) {
                     bookableDraft = $0
                 }
             case .types, .needs:
                 choicesSheet(sheet)
             }
         }
+        .task(id: place) { await adoptPlaceTimeZone() }
+    }
+
+    /// A Plan's times are its place's clock times: 7 PM picked before choosing Los Angeles stays 7 PM there.
+    @MainActor private func adoptPlaceTimeZone() async {
+        let resolved = await place?.timeZone()
+        guard !Task.isCancelled else { return }
+        let moved = NativePlanTimeZone.sameWallTime(startsAt, from: placeTimeZone ?? .current, to: resolved ?? .current)
+        if moved > Date() { startsAt = moved }
+        placeTimeZone = resolved
     }
 
     private func feedback(_ message: String) -> some View {
@@ -4606,6 +4828,9 @@ struct NativePlanCreateSheet: View {
                         }
                         Text("\(NativePlanDisplay.needLabel(stop.category)) · \(NativePlanDisplay.unbookedLabel)")
                             .font(.footnote).foregroundColor(secondaryInk)
+                        if let far = NativePlanDisplay.farStopNote(stop, from: place) {
+                            Label(far, systemImage: "exclamationmark.triangle").font(.footnote).foregroundColor(NativeTheme.amber)
+                        }
                     }.accessibilityElement(children: .combine)
                     Spacer(minLength: 0)
                     if removable {
@@ -4633,7 +4858,7 @@ struct NativePlanCreateSheet: View {
 
     private var detailsCard: some View {
         VStack(alignment: .leading, spacing: 0) {
-            detailRow(.when, "When", setsTime ? startsAt.formatted(date: .abbreviated, time: .shortened) : "Decide later", "calendar")
+            detailRow(.when, "When", setsTime ? whenLabel : "Decide later", "calendar")
             if expandedDetail == .when { timeRow }
             Divider().background(outline)
             detailRow(.whereTo, "Where", place?.label ?? "Decide later", "mappin")
@@ -4751,7 +4976,7 @@ struct NativePlanCreateSheet: View {
                 HStack(alignment: .top, spacing: 12) {
                     Image(systemName: "calendar").foregroundColor(NativeTheme.cyan).accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(setsTime ? startsAt.formatted(date: .abbreviated, time: .shortened) : "Time undecided").font(.headline)
+                        Text(setsTime ? whenLabel : "Time undecided").font(.headline)
                         Text("\(setsPartySize ? sizeLabel : "Group size undecided") · \(place?.label ?? "Location undecided")")
                             .font(.subheadline).foregroundColor(secondaryInk)
                     }
@@ -4850,7 +5075,11 @@ struct NativePlanCreateSheet: View {
             if setsTime {
                 DatePicker("Start date and time", selection: $startsAt, in: Date()...)
                     .datePickerStyle(.compact).labelsHidden().environment(\.colorScheme, .dark)
+                    .environment(\.timeZone, placeTimeZone ?? .current)
                     .accessibilityIdentifier("native-plan-create-starts-at")
+                if let note = NativePlanTimeZone.note(placeTimeZone, at: startsAt) {
+                    Text(note).font(.footnote).foregroundColor(secondaryInk)
+                }
                 // Setting a time also sets when the Plan stops waiting: the
                 // router expires a proposed Plan at its start instead of the
                 // default week, and the caller should not discover that by

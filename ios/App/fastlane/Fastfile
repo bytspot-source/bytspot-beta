@@ -2,7 +2,7 @@ require "shellwords"
 require "spaceship"
 
 APP_IDENTIFIER = "com.bytspot.app"
-DEFAULT_IOS_RELEASE_NOTES = "Start with an idea, add the details you know, and review your Plan before creating it. Search listed places by name or area and add them as stops, even when they aren't Bytspot partners. Your itinerary shows each stop once, with its timing and a link to book on the provider's site when available. Adding a stop never makes a reservation or sends an invitation."
+DEFAULT_IOS_RELEASE_NOTES = "Plan anywhere. Set where your Plan is and Add a stop shows places near it: places listed on Bytspot first, then more nearby places, and you can search any name or city. A stop far from your Plan is flagged. Plan times now follow the local time where your Plan is, and you can add a Plan to your calendar. Adding a stop never makes a reservation."
 
 def required_env!(name)
   value = ENV[name].to_s.strip

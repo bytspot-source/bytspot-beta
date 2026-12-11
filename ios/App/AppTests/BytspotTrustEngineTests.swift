@@ -6045,6 +6045,44 @@ final class NativeProfileDataAPITests: XCTestCase {
         XCTAssertNil(NativePlanTimeZone.zone("Not/AZone"))
     }
 
+    func testChoosingAPlaceInAnotherZoneKeepsThePickedClockTime() throws {
+        let eastern = try XCTUnwrap(TimeZone(identifier: "America/New_York"))
+        let pacific = try XCTUnwrap(TimeZone(identifier: "America/Los_Angeles"))
+        // 7:00 PM on Fri 2 Oct, picked on an Atlanta phone before choosing Los Angeles.
+        let picked = try XCTUnwrap(ISO8601DateFormatter.partyControlDate(from: "2026-10-02T23:00:00.000Z"))
+        let moved = NativePlanTimeZone.sameWallTime(picked, from: eastern, to: pacific)
+        XCTAssertEqual(moved, try XCTUnwrap(ISO8601DateFormatter.partyControlDate(from: "2026-10-03T02:00:00.000Z")), "7 PM there, not 4 PM")
+        XCTAssertEqual(NativePlanTimeZone.sameWallTime(moved, from: pacific, to: eastern), picked)
+        XCTAssertEqual(NativePlanTimeZone.sameWallTime(picked, from: eastern, to: eastern), picked)
+    }
+
+    func testAddToCalendarPrefillsThePlanWithoutItsJoinToken() throws {
+        func stop(_ id: String, _ title: String, status: String = "available") -> NativePlan.Item {
+            .init(id: id, needKind: "dining", title: title, partyId: nil, coffeeReservationId: nil, capability: "details", status: status, reservation: nil)
+        }
+        func plan(startsAt: String?, endsAt: String? = nil, area: String? = "Columbus, OH") -> NativePlan {
+            NativePlan(id: "plan-9", title: "Dinner out", intent: "Dinner", creatorUserId: "creator", startsAt: startsAt, endsAt: endsAt,
+                       areaLabel: area, partySize: 4, needs: [], lifecycle: "proposed", state: "proposed",
+                       readiness: .init(going: 1, maybe: 0, pending: 0, declined: 0, total: 1), openNeeds: [], participants: [],
+                       items: [stop("a", "Lucian"), stop("b", "Gone", status: "cancelled"), stop("c", "Rooftop")],
+                       joinToken: "join-secret", timeZone: "America/New_York")
+        }
+        XCTAssertNil(NativePlanCalendarEvent(plan: plan(startsAt: nil)), "a Plan with no time has nothing to put on a calendar")
+        let event = try XCTUnwrap(NativePlanCalendarEvent(plan: plan(startsAt: "2026-10-02T23:00:00.000Z")))
+        XCTAssertEqual(event.title, "Dinner out")
+        XCTAssertEqual(event.end.timeIntervalSince(event.start), 2 * 60 * 60)
+        XCTAssertEqual(event.timeZone?.identifier, "America/New_York")
+        XCTAssertEqual(event.location, "Columbus, OH")
+        XCTAssertEqual(event.url?.absoluteString, "https://bytspot.app/plan/plan-9")
+        XCTAssertEqual(event.notes, "Stops:\n1. Lucian\n2. Rooftop\nOpen in Bytspot: https://bytspot.app/plan/plan-9")
+        XCTAssertFalse(event.notes.contains("join-secret"))
+        let ended = try XCTUnwrap(NativePlanCalendarEvent(plan: plan(startsAt: "2026-10-02T23:00:00.000Z", endsAt: "2026-10-03T03:30:00.000Z", area: "Near me")))
+        XCTAssertEqual(ended.end.timeIntervalSince(ended.start), 4.5 * 60 * 60)
+        XCTAssertNil(ended.location, "\"Near me\" is not an address")
+        let backwards = try XCTUnwrap(NativePlanCalendarEvent(plan: plan(startsAt: "2026-10-02T23:00:00.000Z", endsAt: "2026-10-02T22:00:00.000Z")))
+        XCTAssertEqual(backwards.end.timeIntervalSince(backwards.start), 2 * 60 * 60)
+    }
+
     func testPlanDecodesTheServerShape() throws {
         // Pin the wire shape the router serializes so a rename on either
         // side surfaces in tests, not on a device.
@@ -8733,7 +8771,7 @@ final class NativePlanCreateTests: XCTestCase {
         XCTAssertTrue(NativePlanDisplay.selectableNeeds.contains("coffee"))
         XCTAssertEqual(
             NativePlanDisplay.needsFootnote,
-            "Bytspot can ask local businesses for Coffee, Dinner, Nightlife and Somewhere to stay. Parking and Ride stay your own checklist. Pick Flight to add your flight and be told when to leave."
+            "Where Bytspot has partner businesses, it can ask them for Coffee, Dinner, Nightlife and Somewhere to stay. Parking and Ride stay your own checklist. Pick Flight to add your flight and be told when to leave."
         )
         // The durable surface says nothing is booked by asking. The create
         // sheet's footnote is gone by the time anyone reads "Still open".

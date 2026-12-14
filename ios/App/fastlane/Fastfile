@@ -1,5 +1,8 @@
+require "fileutils"
+require "open-uri"
 require "shellwords"
 require "spaceship"
+require "tmpdir"
 
 APP_IDENTIFIER = "com.bytspot.app"
 DEFAULT_IOS_RELEASE_NOTES = "Plan anywhere. Set where your Plan is and Add a stop shows places near it: places listed on Bytspot first, then more nearby places, and you can search any name or city. A stop far from your Plan is flagged. Plan times now follow the local time where your Plan is, and you can add a Plan to your calendar. Adding a stop never makes a reservation."
@@ -29,6 +32,44 @@ def ensure_ios_release_notes(api_key:, app_identifier:, app_version:, release_no
     localization.update(attributes: { whats_new: text })
     UI.message("Updated App Store release notes for #{locale}")
   end
+end
+
+# A version created through the API gets an App Clip card without the header
+# image App Review requires. Carry the live version's image forward. Nil when
+# the version being submitted already has its own.
+def app_clip_header_images_path(api_key:, app_identifier:)
+  Spaceship::ConnectAPI.token = Spaceship::ConnectAPI::Token.from(hash: api_key)
+  app = Spaceship::ConnectAPI::App.find(app_identifier)
+  UI.user_error!("Could not find App Store Connect app #{app_identifier}") unless app
+
+  platform = Spaceship::ConnectAPI::Platform.map("ios")
+  includes = "#{Spaceship::ConnectAPI::AppStoreVersion::ESSENTIAL_INCLUDES},appClipDefaultExperience"
+  header_localizations = lambda do |experience|
+    return [] unless experience
+
+    Spaceship::ConnectAPI::AppClipDefaultExperienceLocalization.find_all(
+      app_clip_default_experience_id: experience.id, includes: "appClipHeaderImage"
+    )
+  end
+
+  own = header_localizations.call(app.get_edit_app_store_version(platform: platform, includes: includes)&.app_clip_default_experience)
+  return nil if own.any? && own.all?(&:app_clip_header_image)
+
+  folder = Dir.mktmpdir("app_clip_header_images")
+  header_localizations.call(app.get_live_app_store_version(platform: platform, includes: includes)&.app_clip_default_experience).each do |localization|
+    image = localization.app_clip_header_image
+    next if image.nil? || localization.locale.to_s.empty?
+
+    extension = File.extname(image.file_name.to_s).delete(".").downcase
+    extension = "png" if extension.empty?
+    url = image.image_asset_url(type: extension)
+    next if url.nil?
+
+    FileUtils.mkdir_p(File.join(folder, localization.locale))
+    File.binwrite(File.join(folder, localization.locale, "header.#{extension}"), URI.open(url, &:read))
+  end
+  UI.user_error!("The live App Store version has no App Clip header image to carry forward") if Dir.glob(File.join(folder, "*", "*")).empty?
+  folder
 end
 
 default_platform(:ios)
@@ -201,6 +242,7 @@ platform :ios do
       app_version:                            target_version,
       build_number:                           target_build,
       app_clip_default_experience_metadata_path: File.expand_path("app_clip_default_experience_metadata", __dir__),
+      app_clip_header_images_path:            app_clip_header_images_path(api_key: api_key, app_identifier: APP_IDENTIFIER),
       submit_for_review:                      true,
       automatic_release:                      false,
       force:                                  true,

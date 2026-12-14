@@ -5,7 +5,7 @@ require "spaceship"
 require "tmpdir"
 
 APP_IDENTIFIER = "com.bytspot.app"
-DEFAULT_IOS_RELEASE_NOTES = "Plan anywhere. Set where your Plan is and Add a stop shows places near it: places listed on Bytspot first, then more nearby places, and you can search any name or city. A stop far from your Plan is flagged. Plan times now follow the local time where your Plan is, and you can add a Plan to your calendar. Adding a stop never makes a reservation. Ask Concierge how to request a song from the DJ, RSVP, find your pass or check in without a fob, and it shows the steps and your next pass. Tickets and bookings with Bytspot businesses now show their pass in Profile → Wallet."
+DEFAULT_IOS_RELEASE_NOTES = "Plan anywhere. Set where your Plan is and Add a stop shows places near it: places listed on Bytspot first, then more nearby places, and you can search any name or city. A stop far from your Plan is flagged. Plan times now follow the local time where your Plan is, and you can add a Plan to your calendar. Adding a stop never makes a reservation. Ask Concierge how to do things in Bytspot, like requesting a song from the DJ, RSVPing, finding your pass, hosting a party or inviting friends, and get the steps instantly with a button to the right screen. Tickets and bookings with Bytspot businesses now show their pass in Profile → Wallet."
 
 def required_env!(name)
   value = ENV[name].to_s.strip

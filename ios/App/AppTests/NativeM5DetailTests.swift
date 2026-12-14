@@ -998,15 +998,35 @@ final class NativeConciergeDiscoveryTests: XCTestCase {
             ("where is my ticket QR code", .pass), ("Show my pass", .pass), ("Where are my tickets?", .pass),
             ("How do I check in without a fob?", .checkIn), ("I lost my key fob", .checkIn), ("How do I check in?", .checkIn),
             ("Can I get a refund for my ticket?", .refund), ("cancel my booking", .refund),
+            ("How do I add a DJ to my party?", .lineup), ("How do I let guests request songs?", .lineup),
+            ("How do I check guests in?", .doorCheckIn), ("How do I scan tickets?", .doorCheckIn),
+            ("How do I get paid?", .getPaid), ("How do I host a party?", .hostParty), ("How do I sell tickets?", .hostParty),
+            ("I want to sell my bike", .privateSale), ("How do I invite friends to my plan?", .invite), ("Are my friends on Bytspot?", .findFriends),
+            ("How do I add my flight?", .flight), ("add to calendar", .calendar), ("How do I add a stop?", .addStop),
+            ("How do I book a table?", .bookTable), ("How do I start a plan?", .startPlan), ("where are my saved places", .save),
+            ("How do I earn points?", .points), ("turn off notifications", .notifications), ("How do I block someone?", .safety),
+            ("How do I delete my account?", .deleteAccount),
             ("DJ bars near me", nil), ("Find a club with a good DJ", nil), ("bars that take song requests", nil),
             ("hotels with early check in", nil), ("Can I check in early at the hotel?", nil), ("Events with tickets tonight", nil),
             ("Where can I buy tickets for the concert?", nil), ("Is there a party tonight?", nil), ("Brunch with a band", nil),
+            // Concierge's own suggestions and actions on shown places still go to the search.
+            ("Plan dinner and drinks tonight", nil), ("make a plan for tonight", nil), ("Coffee nearby", nil), ("save it", nil),
+            ("add Lucian to my plan", nil), ("Can I book a table at Lucian?", nil), ("how do I get there", nil), ("flights to Miami", nil),
         ]
         for (text, topic) in cases { XCTAssertEqual(NativeConciergeHelpTopic.match(text), topic, text) }
         for topic in NativeConciergeHelpTopic.allCases {
-            XCTAssertEqual(topic.steps.count, 3, "\(topic)")
+            XCTAssertTrue((2...3).contains(topic.steps.count), "\(topic)")
             XCTAssertFalse(topic.title.isEmpty)
+            XCTAssertEqual(topic.shortcuts.isEmpty, topic == .songRequest, "every answer but the song request opens a screen in one tap")
         }
+        XCTAssertEqual(NativeConciergeHelpTopic.hostParty.shortcuts, [.tab(.host)])
+        XCTAssertEqual(NativeConciergeHelpTopic.getPaid.shortcuts, [.profile(.getPaid)])
+        XCTAssertEqual(NativeConciergeHelpAction.tab(.plan).title, "Open Start Plan")
+        XCTAssertEqual(NativeConciergeHelpAction.tab(.host).title, "Open Host Studio")
+        XCTAssertEqual(NativeConciergeHelpAction.tab(.discover).title, "Open Discover")
+        XCTAssertEqual(NativeConciergeHelpAction.profile(.notifications).title, "Open Notifications")
+        XCTAssertEqual(NativeConciergeHelpAction.profile(nil).title, "Open Profile")
+        XCTAssertFalse(NativeConciergeHelpAction.profile(.plans).isPrimary)
         XCTAssertTrue(NativeConciergeHelpTopic.songRequest.steps.joined().contains("Send a request"), "the button the guest will see")
         XCTAssertTrue(NativeConciergeHelpTopic.refund.note?.contains("24 hours") == true)
     }
@@ -1028,6 +1048,10 @@ final class NativeConciergeDiscoveryTests: XCTestCase {
         model.send("Can I get a refund?")
         XCTAssertNil(model.notice)
         XCTAssertEqual(model.turns.last?.help?.personal?.actions, [.wallet])
+        model.send("How do I host a party?")
+        XCTAssertEqual(model.turns.last?.help?.topic, .hostParty)
+        XCTAssertEqual(model.turns.last?.help?.personal?.actions, [.tab(.host)], "one tap to Host Studio")
+        XCTAssertFalse(model.isSearching)
         model.clear()
         XCTAssertTrue(model.turns.isEmpty)
     }

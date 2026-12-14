@@ -990,6 +990,98 @@ final class NativeConciergeDiscoveryTests: XCTestCase {
         XCTAssertTrue((String(data: try JSONEncoder().encode(on), encoding: .utf8) ?? "").contains("\"smarter\":true"))
     }
 
+    func testHowToQuestionsAreAnsweredOnThisPhoneAndPlaceSearchesStillSearch() {
+        let cases: [(String, NativeConciergeHelpTopic?)] = [
+            ("How do I request a song for the DJ to play?", .songRequest), ("Can I ask the DJ to play my song?", .songRequest),
+            ("song request", .songRequest), ("How do I send a shout-out?", .songRequest),
+            ("how do i rsvp to a party", .rsvp), ("How can I join this party?", .rsvp), ("How do I get on the guest list?", .rsvp),
+            ("where is my ticket QR code", .pass), ("Show my pass", .pass), ("Where are my tickets?", .pass),
+            ("How do I check in without a fob?", .checkIn), ("I lost my key fob", .checkIn), ("How do I check in?", .checkIn),
+            ("Can I get a refund for my ticket?", .refund), ("cancel my booking", .refund),
+            ("DJ bars near me", nil), ("Find a club with a good DJ", nil), ("bars that take song requests", nil),
+            ("hotels with early check in", nil), ("Can I check in early at the hotel?", nil), ("Events with tickets tonight", nil),
+            ("Where can I buy tickets for the concert?", nil), ("Is there a party tonight?", nil), ("Brunch with a band", nil),
+        ]
+        for (text, topic) in cases { XCTAssertEqual(NativeConciergeHelpTopic.match(text), topic, text) }
+        for topic in NativeConciergeHelpTopic.allCases {
+            XCTAssertEqual(topic.steps.count, 3, "\(topic)")
+            XCTAssertFalse(topic.title.isEmpty)
+        }
+        XCTAssertTrue(NativeConciergeHelpTopic.songRequest.steps.joined().contains("Send a request"), "the button the guest will see")
+        XCTAssertTrue(NativeConciergeHelpTopic.refund.note?.contains("24 hours") == true)
+    }
+
+    func testHowToAnswerNeedsNoSignInSendsNothingAndStaysOutOfSearchHistory() throws {
+        let model = NativeConciergeModel()
+        model.send("How do I request a song for the DJ to play?")
+        XCTAssertFalse(model.isSearching)
+        XCTAssertNil(model.notice)
+        XCTAssertEqual(model.turns.count, 2)
+        XCTAssertTrue(model.turns.allSatisfy(\.isLocal), "neither the question nor the answer is search history")
+        let help = try XCTUnwrap(model.turns.last?.help)
+        XCTAssertEqual(help.topic, .songRequest)
+        XCTAssertFalse(help.checking, "signed out: there are no passes to check")
+        XCTAssertNil(help.personal)
+        model.send("Coffee near me")
+        XCTAssertEqual(model.turns.count, 2, "a place search still needs sign-in")
+        XCTAssertEqual(model.notice, "Sign in to search for nearby places.")
+        model.send("Can I get a refund?")
+        XCTAssertNil(model.notice)
+        XCTAssertEqual(model.turns.last?.help?.personal?.actions, [.wallet])
+        model.clear()
+        XCTAssertTrue(model.turns.isEmpty)
+    }
+
+    func testHowToAnswersPointAtTheGuestsOwnPartyAndPasses() throws {
+        func eligibility(_ state: String, allowance: Int, used: Int = 0,
+                         tiers: [NativePartyRequestEligibility.Tier] = []) -> NativePartyRequestEligibility {
+            NativePartyRequestEligibility(state: state, allowance: allowance, used: used, remaining: max(0, allowance - used),
+                                          opensAt: "2027-01-15T01:00:00.000Z", closesAt: "2027-01-15T06:00:00.000Z",
+                                          performers: [.init(id: "p1", displayName: "DJ Kofi", role: "dj")], tiersWithRequests: tiers)
+        }
+        let tonight = NativeConciergeHelpPersonalizer.PartyPass(partyID: "a", title: "Rooftop", startsAt: Date(timeIntervalSince1970: 1_800_000_000))
+        let later = NativeConciergeHelpPersonalizer.PartyPass(partyID: "b", title: "Garden", startsAt: Date(timeIntervalSince1970: 1_800_100_000))
+        let open = eligibility("open", allowance: 3, used: 1)
+        XCTAssertEqual(NativeConciergeHelpPersonalizer.songRequest(parties: [tonight, later], eligibility: ["a": open]),
+                       NativeConciergeHelpPersonal(line: "Rooftop: 2 of 3 requests left.",
+                                                   actions: [.sendRequest(partyID: "a", partyTitle: "Rooftop", eligibility: open)]))
+        let none = eligibility("no-request-ticket", allowance: 0)
+        XCTAssertEqual(NativeConciergeHelpPersonalizer.songRequest(parties: [tonight, later], eligibility: ["a": none, "b": open])?.actions,
+                       [.sendRequest(partyID: "b", partyTitle: "Garden", eligibility: open)], "a party that can take a request wins")
+        XCTAssertEqual(NativeConciergeHelpPersonalizer.songRequest(parties: [tonight], eligibility: ["a": eligibility("not-started", allowance: 2)]),
+                       NativeConciergeHelpPersonal(line: "Rooftop: Your ticket includes 2 requests to the lineup. They open when the party starts.",
+                                                   actions: [.partyPass(partyID: "a", partyTitle: "Rooftop")]))
+        let vip = eligibility("no-request-ticket", allowance: 0, tiers: [.init(name: "VIP", priceCents: 5000, requestNotes: 2)])
+        XCTAssertEqual(NativeConciergeHelpPersonalizer.songRequest(parties: [tonight], eligibility: ["a": vip])?.line,
+                       "Your ticket for Rooftop doesn't include requests. VIP tickets include 2 requests to the lineup.")
+        XCTAssertEqual(NativeConciergeHelpPersonalizer.songRequest(parties: [], eligibility: [:])?.line, "You don't have a party pass coming up.")
+        XCTAssertNil(NativeConciergeHelpPersonalizer.songRequest(parties: [tonight], eligibility: [:]), "nothing was read, so Concierge says it couldn't check")
+
+        let rows = try JSONDecoder().decode([NativePartyCommercePass].self, from: Data(#"""
+        [{"id":"g1","status":"accepted","accessGranted":true,"ticketTierName":null,"checkedInAt":null,"party":{"id":"b","title":"Garden","startsAt":"2027-01-16T01:00:00.000Z","endsAt":null,"isPast":false,"closed":false}},
+         {"id":"g2","status":"accepted","accessGranted":true,"ticketTierName":null,"checkedInAt":null,"party":{"id":"a","title":"Rooftop","startsAt":"2027-01-15T01:00:00.000Z","endsAt":null,"isPast":false,"closed":false}},
+         {"id":"g3","status":"accepted","accessGranted":true,"ticketTierName":null,"checkedInAt":null,"party":{"id":"c","title":"Over","startsAt":"2026-01-01T01:00:00.000Z","endsAt":null,"isPast":true,"closed":false}},
+         {"id":"g4","status":"accepted","accessGranted":true,"ticketTierName":null,"checkedInAt":null,"party":{"id":"d","title":"Shut","startsAt":"2027-01-14T01:00:00.000Z","endsAt":null,"isPast":false,"closed":true}}]
+        """#.utf8))
+        XCTAssertEqual(NativeConciergeHelpPersonalizer.upcoming(rows).map(\.partyID), ["a", "b"], "past and closed rooms have no pass to show")
+
+        let now = Date(timeIntervalSince1970: 1_799_990_000)
+        func business(_ id: String, starts: TimeInterval, ends: TimeInterval) -> NativeBusinessPass {
+            NativeBusinessPass(id: id, kind: .ticket, title: "Sunday Special", subtitle: "", startsAt: Date(timeIntervalSince1970: starts),
+                               endsAt: Date(timeIntervalSince1970: ends), timeZone: nil, code: "AB2C3D4E", checkedIn: false,
+                               orderID: "o1", refundableUntil: nil, priceCents: 2500)
+        }
+        let soon = business("ticket:o1", starts: 1_799_995_000, ends: 1_800_005_000)
+        let ended = business("ticket:o0", starts: 1_799_900_000, ends: 1_799_980_000)
+        let next = NativeConciergeHelpPersonalizer.passes(parties: [tonight, later], business: [ended, soon], now: now)
+        XCTAssertEqual(next.actions, [.businessPass(soon), .partyPass(partyID: "a", partyTitle: "Rooftop")], "the two soonest, of either kind")
+        XCTAssertEqual(next.line, "Your next passes are ready to show.")
+        XCTAssertEqual(NativeConciergeHelpPersonalizer.passes(parties: [], business: [ended], now: now),
+                       NativeConciergeHelpPersonal(line: "You don't have an upcoming pass yet.", actions: [.wallet]))
+        XCTAssertEqual(NativeConciergeHelpAction.sendRequest(partyID: "a", partyTitle: "Rooftop", eligibility: open).title, "Send a request")
+        XCTAssertEqual(NativeConciergeHelpAction.businessPass(soon).title, "Show pass: Sunday Special")
+    }
+
     func testUnsignedModelDoesNotAppendPrivateHistoryOrStartSearch() {
         let model = NativeConciergeModel()
         model.draft = "Coffee near me"

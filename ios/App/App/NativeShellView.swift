@@ -2833,6 +2833,7 @@ private struct NativeArrivalLedgerPanel: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             NativePartyWalletSection()
+            NativeBusinessPassesSection()
             // Wallet remains separate from Discover's public invitation.
             if let openAccess {
                 Button(action: openAccess) {
@@ -6747,6 +6748,7 @@ private struct NativeWalletLedgerPreferenceSections: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             NativePartyWalletSection()
+            NativeBusinessPassesSection()
             NativePerformerInboxEntry()
             NativeManualCheckInWalletSection()
             if walletLedgerStore.snapshot.items.isEmpty {
@@ -21344,6 +21346,231 @@ enum NativeConciergeRegionPresentation {
     }
 }
 
+// MARK: - Concierge how-to answers
+
+/// Questions about using Bytspot itself. They are answered on this iPhone from written
+/// steps and are never sent to the place search or an AI service.
+enum NativeConciergeHelpTopic: String, CaseIterable, Equatable {
+    // Checked in this order: "a refund for my ticket" is about the refund, not finding the pass.
+    case songRequest, refund, rsvp, checkIn, pass
+
+    static func match(_ raw: String) -> NativeConciergeHelpTopic? {
+        let text = normalized(raw)
+        guard !text.isEmpty else { return nil }
+        return allCases.first { $0.matches(text) }
+    }
+
+    var title: String {
+        switch self {
+        case .songRequest: return "Request a song"
+        case .refund: return "Cancel and get a refund"
+        case .rsvp: return "RSVP to a party"
+        case .checkIn: return "Check in without a fob"
+        case .pass: return "Find your pass"
+        }
+    }
+
+    var steps: [String] {
+        switch self {
+        case .songRequest:
+            return ["Open the party, or your pass in Profile → Wallet → View my parties.",
+                    "Under The lineup, tap Send a request.",
+                    "Pick the DJ or MC, type your song, shout-out or dedication, then tap Send."]
+        case .refund:
+            return ["Party tickets: Profile → Wallet → View my parties, then tap Cancel & refund.",
+                    "Business tickets: Profile → Wallet → Business passes, open the ticket, then tap Cancel & refund.",
+                    "Bookings with a business: open the Plan it's on and tap Cancel booking."]
+        case .rsvp:
+            return ["Open the party from its link, Discover or the Map.",
+                    "Under Admission & purchases, tap Confirm free RSVP or Request host approval. For a paid party, choose a ticket and pay.",
+                    "Once you're in, your pass is in Profile → Wallet → View my parties."]
+        case .checkIn:
+            return ["You don't need a fob. Show your pass's QR code at the door and staff scan it.",
+                    "If a business uses fobs or bands, staff can link one to your pass. After that, tapping it works like scanning your pass.",
+                    "To check in at a place for points, open it and tap Check in while you're there."]
+        case .pass:
+            return ["Party passes: Profile → Wallet → View my parties, then open the party.",
+                    "Business tickets and bookings: Profile → Wallet → Business passes.",
+                    "Show the QR code at the door. If a party QR has expired, tap Refresh personal pass."]
+        }
+    }
+
+    var note: String? {
+        switch self {
+        case .songRequest: return "Requests open when the party starts, and only tickets that include them can send them. The DJ decides what to play."
+        case .refund: return "Tickets can be cancelled for a full refund until 24 hours before they start."
+        case .rsvp, .checkIn, .pass: return nil
+        }
+    }
+
+    /// Topics that also look up the guest's own passes once they are signed in.
+    var checksPasses: Bool { [.songRequest, .checkIn, .pass].contains(self) }
+
+    static func normalized(_ raw: String) -> String {
+        raw.lowercased()
+            .replacingOccurrences(of: "\u{2019}", with: "'")
+            .replacingOccurrences(of: "\u{2018}", with: "'")
+            .components(separatedBy: .whitespacesAndNewlines).filter { !$0.isEmpty }.joined(separator: " ")
+    }
+
+    private static let question = #"^(?:how|can|could|where|what|when|why|do|does|is|am|are|should|will|would|help)\b|\b(?:how (?:do|can|to|does)|can i|do i|should i|where (?:is|are|do|can)|i (?:can't|cannot|need|want) to)\b|\?$"#
+    /// Without a question, these words describe a place to find, not a thing to do in Bytspot.
+    private static let placeSearch = #"\b(?:near me|nearby|around me|bars?|clubs?|places?|venues?|spots?|restaurants?)\b"#
+
+    private static func has(_ text: String, _ pattern: String) -> Bool {
+        text.range(of: pattern, options: .regularExpression) != nil
+    }
+
+    private func matches(_ text: String) -> Bool {
+        let asked = Self.has(text, Self.question)
+        switch self {
+        case .songRequest:
+            if Self.has(text, Self.placeSearch) && !asked { return false }
+            return Self.has(text, #"\b(?:song|track|tune|music) ?requests?\b"#)
+                || Self.has(text, #"\brequest(?:s|ed|ing)? (?:a |my |our |the |some |any )?(?:song|track|tune|music)\b"#)
+                || Self.has(text, #"\b(?:ask|tell|get) (?:the )?(?:dj|mc|performer)\b"#)
+                || Self.has(text, #"\b(?:dj|mc|performer) to play\b"#)
+                || Self.has(text, #"\bplay (?:my|our) (?:song|track|tune|request)\b"#)
+                || Self.has(text, #"\b(?:shout ?-?outs?|dedications?|dedicate)\b"#)
+        case .refund:
+            return Self.has(text, #"\brefund(?:s|ed|ing)?\b"#)
+                || Self.has(text, #"\bmoney back\b"#)
+                || Self.has(text, #"\bcancel (?:my|a|the|our|this) (?:ticket|tickets|pass|booking|purchase|reservation)\b"#)
+        case .rsvp:
+            return Self.has(text, #"\br\.?s\.?v\.?p(?:s|ed|ing)?\b"#)
+                || Self.has(text, #"\brequest(?:ing)? (?:host )?approval\b"#)
+                || (asked && (Self.has(text, #"\b(?:join|attend|get into|get in to|go to) (?:a|the|this|that|their|my friends?'?s?) (?:party|event)\b"#)
+                                || Self.has(text, #"\bguest ?list\b"#)))
+        case .checkIn:
+            if Self.has(text, #"\b(?:hotels?|motels?|airbnbs?|stays?|rooms?|flights?|airports?|luggage)\b"#) { return false }
+            return Self.has(text, #"\b(?:key ?fobs?|fobs?|wrist ?bands?)\b"#)
+                || (asked && Self.has(text, #"\bcheck(?:ing|ed)?[- ]?(?:me )?in\b"#))
+        case .pass:
+            return Self.has(text, #"\bq\.?r\b"#)
+                || Self.has(text, #"\b(?:my|our) (?:pass|passes|ticket|tickets|booking|bookings|reservation|reservations)\b"#)
+                || Self.has(text, #"\b(?:door|entry) (?:pass|code)\b"#)
+                || Self.has(text, #"\bpass ?code\b"#)
+                || Self.has(text, #"\bshow (?:my|the|a) (?:pass|ticket|qr)\b"#)
+        }
+    }
+}
+
+/// A step the guest can take from a how-to answer. Opening a sheet sends nothing; the guest still taps Send there.
+enum NativeConciergeHelpAction: Equatable, Identifiable {
+    case sendRequest(partyID: String, partyTitle: String, eligibility: NativePartyRequestEligibility)
+    case partyPass(partyID: String, partyTitle: String)
+    case businessPass(NativeBusinessPass)
+    case wallet
+
+    var id: String {
+        switch self {
+        case let .sendRequest(partyID, _, _): return "request-\(partyID)"
+        case let .partyPass(partyID, _): return "party-\(partyID)"
+        case let .businessPass(pass): return "business-\(pass.id)"
+        case .wallet: return "wallet"
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .sendRequest: return "Send a request"
+        case let .partyPass(_, title): return "Show pass: \(title)"
+        case let .businessPass(pass): return "Show pass: \(pass.title)"
+        case .wallet: return "Open Wallet"
+        }
+    }
+
+    var isPrimary: Bool { if case .wallet = self { return false }; return true }
+}
+
+struct NativeConciergeHelpPersonal: Equatable {
+    let line: String?
+    let actions: [NativeConciergeHelpAction]
+    static let unavailable = NativeConciergeHelpPersonal(line: "I couldn't check your passes just now.", actions: [.wallet])
+}
+
+struct NativeConciergeHelpAnswer: Equatable {
+    let topic: NativeConciergeHelpTopic
+    var personal: NativeConciergeHelpPersonal?
+    /// The guest's passes are still being read.
+    var checking: Bool
+}
+
+/// Turns the guest's own passes into the line and buttons under a how-to answer.
+enum NativeConciergeHelpPersonalizer {
+    struct PartyPass: Equatable { let partyID: String; let title: String; let startsAt: Date }
+    /// Request allowances are read for at most this many of the soonest parties.
+    static let requestLookups = 3
+
+    static func upcoming(_ passes: [NativePartyCommercePass]) -> [PartyPass] {
+        passes.compactMap { pass -> PartyPass? in
+            guard pass.accessGranted, !pass.party.isPast, !pass.party.closed,
+                  let startsAt = ISO8601DateFormatter.partyControlDate(from: pass.party.startsAt) else { return nil }
+            return PartyPass(partyID: pass.party.id, title: pass.party.title, startsAt: startsAt)
+        }
+        .sorted { ($0.startsAt, $0.partyID) < ($1.startsAt, $1.partyID) }
+    }
+
+    /// Nil when no allowance could be read, so the caller says it couldn't check.
+    static func songRequest(parties: [PartyPass], eligibility: [String: NativePartyRequestEligibility]) -> NativeConciergeHelpPersonal? {
+        guard let soonest = parties.first else {
+            return NativeConciergeHelpPersonal(line: "You don't have a party pass coming up.", actions: [])
+        }
+        if let party = parties.first(where: { eligibility[$0.partyID]?.canSend == true }), let value = eligibility[party.partyID] {
+            return NativeConciergeHelpPersonal(line: "\(party.title): \(value.remaining) of \(value.allowance) requests left.",
+                                               actions: [.sendRequest(partyID: party.partyID, partyTitle: party.title, eligibility: value)])
+        }
+        if let party = parties.first(where: { (eligibility[$0.partyID]?.allowance ?? 0) > 0 }), let value = eligibility[party.partyID],
+           let headline = NativePartyRequestsContract.eligibilityHeadline(value) {
+            return NativeConciergeHelpPersonal(line: "\(party.title): \(headline)",
+                                               actions: [.partyPass(partyID: party.partyID, partyTitle: party.title)])
+        }
+        guard let value = eligibility[soonest.partyID] else { return nil }
+        let upgrade = value.tiersWithRequests.first.map {
+            " \($0.name) tickets include \(NativePartyRequestsContract.perTicketLabel($0.requestNotes).lowercased())."
+        } ?? ""
+        return NativeConciergeHelpPersonal(line: "Your ticket for \(soonest.title) doesn't include requests.\(upgrade)", actions: [])
+    }
+
+    /// The two soonest passes, party or business, each one tap from its QR.
+    static func passes(parties: [PartyPass], business: [NativeBusinessPass], now: Date = Date()) -> NativeConciergeHelpPersonal {
+        let partyPasses = parties.map { (startsAt: $0.startsAt, action: NativeConciergeHelpAction.partyPass(partyID: $0.partyID, partyTitle: $0.title)) }
+        let businessPasses = NativeBusinessPass.current(business, now: now).map { (startsAt: $0.startsAt, action: NativeConciergeHelpAction.businessPass($0)) }
+        let next = (partyPasses + businessPasses).sorted { $0.startsAt < $1.startsAt }.prefix(2).map { $0.action }
+        guard !next.isEmpty else { return NativeConciergeHelpPersonal(line: "You don't have an upcoming pass yet.", actions: [.wallet]) }
+        return NativeConciergeHelpPersonal(line: next.count == 1 ? "Your next pass is ready to show." : "Your next passes are ready to show.",
+                                           actions: Array(next))
+    }
+}
+
+enum NativeConciergeHelpLoader {
+    static func personal(for topic: NativeConciergeHelpTopic, client: BytspotAPIClient, now: Date = Date()) async -> NativeConciergeHelpPersonal? {
+        switch topic {
+        case .songRequest:
+            guard let page = try? await NativePartyCommerceAPI(client: client).mine("passes") else { return .unavailable }
+            let parties = Array(NativeConciergeHelpPersonalizer.upcoming(page.passes ?? []).prefix(NativeConciergeHelpPersonalizer.requestLookups))
+            let requests = NativePartyRequestsAPI(client: client)
+            var eligibility: [String: NativePartyRequestEligibility] = [:]
+            for party in parties {
+                if Task.isCancelled { return nil }
+                guard let value = try? await requests.eligibility(party.partyID) else { continue }
+                eligibility[party.partyID] = value
+                if value.canSend { break }
+            }
+            return NativeConciergeHelpPersonalizer.songRequest(parties: parties, eligibility: eligibility) ?? .unavailable
+        case .checkIn, .pass:
+            async let partyPage = NativePartyCommerceAPI(client: client).mine("passes")
+            async let business = NativeBusinessPassAPI(client: client).load(now: now)
+            let parties = (try? await partyPage).map { NativeConciergeHelpPersonalizer.upcoming($0.passes ?? []) }
+            let loaded = try? await business
+            guard parties != nil || loaded != nil else { return .unavailable }
+            return NativeConciergeHelpPersonalizer.passes(parties: parties ?? [], business: loaded?.passes ?? [], now: now)
+        case .refund, .rsvp:
+            return nil
+        }
+    }
+}
+
 /// View-owned, memory-only conversation. Publisher subscriptions invalidate synchronously,
 /// rather than relying on SwiftUI onChange (which can coalesce A → B → A).
 @MainActor
@@ -21351,6 +21578,9 @@ final class NativeConciergeModel: ObservableObject {
     struct Turn: Identifiable {
         let id = UUID()
         let message: NativeConciergeMessage
+        var help: NativeConciergeHelpAnswer? = nil
+        /// A how-to question or answer. Never part of the history sent to the search.
+        var isLocal = false
     }
     enum SearchState: Equatable { case idle, searching, results, empty, failed, stopped }
     /// The conversation lives only in memory. It survives tab changes and is deleted by
@@ -21410,6 +21640,7 @@ final class NativeConciergeModel: ObservableObject {
     private var photoGeneration = UUID()
     private var requestGuard = NativeConciergeRequestGuard()
     private var searchTask: Task<Void, Never>?
+    private var helpTask: Task<Void, Never>?
     private var observations = Set<AnyCancellable>()
     private weak var session: BytspotSessionStore?
     private weak var location: NativeLocationStore?
@@ -21507,6 +21738,8 @@ final class NativeConciergeModel: ObservableObject {
 
     private func clear(using origin: NativeLocationCoordinate?) {
         stop()
+        helpTask?.cancel()
+        helpTask = nil
         suggestionsTask?.cancel()
         suggestionsTask = nil
         planSaveTask?.cancel()
@@ -21819,6 +22052,10 @@ final class NativeConciergeModel: ObservableObject {
     func send(_ raw: String, suggestionNotes: [String] = []) {
         let text = NativeConciergeContract.boundedMessage(raw)
         guard !text.isEmpty, !isSearching else { return }
+        if let topic = NativeConciergeHelpTopic.match(text) {
+            answer(text, help: topic)
+            return
+        }
         guard canSearch else {
             notice = isSignedIn ? NativeConciergeContract.locationRequired : "Sign in to search for nearby places."
             return
@@ -21874,6 +22111,35 @@ final class NativeConciergeModel: ObservableObject {
         search()
     }
 
+    /// Written steps, then the guest's own passes when signed in. Nothing goes to the place search or an AI service.
+    private func answer(_ text: String, help topic: NativeConciergeHelpTopic) {
+        helpTask?.cancel()
+        helpTask = nil
+        result = nil
+        notice = nil
+        canRetry = false
+        activeSuggestionNotes = []
+        searchState = .idle
+        draft = ""
+        let checking = topic.checksPasses && isSignedIn
+        let personal = topic == .refund ? NativeConciergeHelpPersonal(line: nil, actions: [.wallet]) : nil
+        let reply = Turn(message: NativeConciergeMessage(role: .assistant, content: topic.title),
+                         help: NativeConciergeHelpAnswer(topic: topic, personal: personal, checking: checking), isLocal: true)
+        turns.append(Turn(message: NativeConciergeMessage(role: .user, content: text), isLocal: true))
+        turns.append(reply)
+        turns = Array(turns.suffix(NativeConciergeContract.maximumMessages))
+        guard checking, let session, let accountID = session.authenticatedUserID else { return }
+        let authorization = session.token
+        let replyID = reply.id
+        helpTask = Task { @MainActor [weak self] in
+            let found = await NativeConciergeHelpLoader.personal(for: topic, client: BytspotAPIClient(tokenProvider: { authorization }))
+            guard let self, !Task.isCancelled, self.session?.authenticatedUserID == accountID,
+                  let index = self.turns.firstIndex(where: { $0.id == replyID }) else { return }
+            self.turns[index].help = NativeConciergeHelpAnswer(topic: topic, personal: found, checking: false)
+            self.helpTask = nil
+        }
+    }
+
     func retry() {
         guard canRetry, !isSearching else { return }
         search() // Reuse the last user turn, never append a duplicate prompt.
@@ -21886,7 +22152,7 @@ final class NativeConciergeModel: ObservableObject {
             return
         }
         let coordinate = realLocation
-        guard let request = try? NativeConciergeRequest(messages: turns.map(\.message), location: coordinate,
+        guard let request = try? NativeConciergeRequest(messages: turns.filter { !$0.isLocal }.map(\.message), location: coordinate,
                                                        quizAnswers: .saved(), preferences: .saved(), smarter: smarterAnswers),
               let ticket = requestGuard.begin(accountID: accountID, location: coordinate) else { return }
         let authorization = session.token
@@ -21959,6 +22225,7 @@ private struct NativeConciergeView: View {
     @State private var signInAfterPlan = false
     @State private var askingListing: NativeWindowListing?
     @State private var openedPlan: NativeConciergeOpenedPlan?
+    @State private var helpSheet: NativeConciergeHelpSheet?
     @AppStorage(NativeConciergeHandoffStore.promptKey) private var handoffPrompt = ""
     @EnvironmentObject private var sessionStore: BytspotSessionStore
     @EnvironmentObject private var locationStore: NativeLocationStore
@@ -22022,6 +22289,23 @@ private struct NativeConciergeView: View {
             let client = BytspotAPIClient(tokenProvider: { [credential = sessionStore.token] in credential })
             NativeWindowAskSheet(listing: listing, windows: NativeWindowAskAPI(client: client), demand: NativePlanDemandAPI(client: client),
                                  fixedPlan: model.savedPlan.map { NativeWindowAskPlanChoice(id: $0.planID, title: $0.title) })
+        }
+        .sheet(item: $helpSheet) { sheet in
+            switch sheet {
+            case let .sendRequest(partyID, eligibility):
+                NativePartyRequestComposer(partyID: partyID, eligibility: eligibility) {}
+                    .environmentObject(sessionStore)
+            case let .partyPass(partyID):
+                NavigationView {
+                    NativePartyPersonalPassView(partyID: partyID)
+                        .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { helpSheet = nil } } }
+                }.navigationViewStyle(.stack).environmentObject(sessionStore)
+            case let .businessPass(pass):
+                NavigationView {
+                    NativeBusinessPassView(pass: pass)
+                        .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { helpSheet = nil } } }
+                }.navigationViewStyle(.stack).environmentObject(sessionStore)
+            }
         }
         .accessibilityIdentifier("native-concierge-preview")
         // Smarter answers asks inside its own settings sheet; this alert is the dish photo's.
@@ -22117,6 +22401,16 @@ private struct NativeConciergeView: View {
         }
     }
 
+    private func performHelp(_ action: NativeConciergeHelpAction) {
+        composerFocused = false
+        switch action {
+        case let .sendRequest(partyID, _, eligibility): helpSheet = .sendRequest(partyID: partyID, eligibility: eligibility)
+        case let .partyPass(partyID, _): helpSheet = .partyPass(partyID: partyID)
+        case let .businessPass(pass): helpSheet = .businessPass(pass)
+        case .wallet: openNativeAccess()
+        }
+    }
+
     private var chatTranscript: some View {
         ScrollViewReader { proxy in
             ScrollView {
@@ -22136,7 +22430,13 @@ private struct NativeConciergeView: View {
                         locationButton
                     }
                     ForEach(model.turns) { turn in
-                        NativeConciergeMessageBubble(message: turn.message).id(turn.id)
+                        Group {
+                            if let help = turn.help {
+                                NativeConciergeHelpCard(answer: help, perform: performHelp)
+                            } else {
+                                NativeConciergeMessageBubble(message: turn.message)
+                            }
+                        }.id(turn.id)
                     }
                     if let result = model.result {
                         ForEach(result.cards) { card in
@@ -22901,6 +23201,73 @@ private struct NativeConciergeMessageBubble: View {
         .accessibilityElement(children: .combine)
         .padding(isUser ? .leading : .trailing, inset)
         .frame(maxWidth: .infinity, alignment: isUser ? .trailing : .leading)
+    }
+}
+
+private enum NativeConciergeHelpSheet: Identifiable {
+    case sendRequest(partyID: String, eligibility: NativePartyRequestEligibility)
+    case partyPass(partyID: String)
+    case businessPass(NativeBusinessPass)
+
+    var id: String {
+        switch self {
+        case let .sendRequest(partyID, _): return "request-\(partyID)"
+        case let .partyPass(partyID): return "party-\(partyID)"
+        case let .businessPass(pass): return "business-\(pass.id)"
+        }
+    }
+}
+
+/// A how-to answer: written steps, then what applies to the guest's own passes.
+private struct NativeConciergeHelpCard: View {
+    let answer: NativeConciergeHelpAnswer
+    let perform: (NativeConciergeHelpAction) -> Void
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    var body: some View {
+        let inset: CGFloat = dynamicTypeSize.isAccessibilitySize ? 0 : 48
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Concierge").font(.caption.weight(.semibold)).foregroundColor(NativeTheme.textSecondary)
+            Text(answer.topic.title).font(.headline).accessibilityAddTraits(.isHeader)
+            ForEach(Array(answer.topic.steps.enumerated()), id: \.offset) { index, step in
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text("\(index + 1).").font(.body.weight(.semibold)).foregroundColor(NativeTheme.cyan)
+                    Text(step).font(.body).fixedSize(horizontal: false, vertical: true)
+                }
+                .accessibilityElement(children: .combine)
+            }
+            if let note = answer.topic.note {
+                Text(note).font(.footnote).foregroundColor(NativeTheme.textSecondary).fixedSize(horizontal: false, vertical: true)
+            }
+            if answer.checking {
+                HStack(spacing: 8) {
+                    ProgressView()
+                    Text("Checking your passes…").font(.footnote)
+                }
+                .accessibilityElement(children: .combine)
+            } else if let personal = answer.personal {
+                if let line = personal.line {
+                    Text(line).font(.subheadline.weight(.semibold)).fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("native-concierge-help-personal")
+                }
+                if !personal.actions.isEmpty {
+                    NativeConciergeActionGrid {
+                        ForEach(personal.actions) { action in
+                            Button(action.title) { perform(action) }
+                                .buttonStyle(NativeConciergeChipStyle(prominent: action.isPrimary))
+                                .accessibilityIdentifier("native-concierge-help-\(action.id)")
+                        }
+                    }
+                }
+            }
+        }
+        .padding(14)
+        .background(NativePolish.elevatedSurface)
+        .clipShape(RoundedRectangle(cornerRadius: 22))
+        .accessibilityElement(children: .contain)
+        .padding(.trailing, inset)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityIdentifier("native-concierge-help-\(answer.topic.rawValue)")
     }
 }
 

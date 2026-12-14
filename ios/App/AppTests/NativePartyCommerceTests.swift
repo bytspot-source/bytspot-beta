@@ -326,6 +326,53 @@ struct NativePartyCommerceTests {
             Issue.record("Unsafe checkout URL was accepted")
         } catch { /* Expected; no browser is used by this test. */ }
     }
+
+    @Test func businessPassesShowOnlyPaidTicketsAndAcceptedBookingsSoonestFirst() throws {
+        let now = try #require(ISO8601DateFormatter.partyControlDate(from: "2026-12-14T18:00:00.000Z"))
+        func ticket(_ id: String, payment: String = "paid", pass: String? = "ab2c3d4e5f6g", startsAt: String = "2026-12-15T01:00:00.000Z",
+                    endsAt: String = "2026-12-15T04:00:00.000Z", refundableUntil: String? = "2026-12-14T01:00:00.000Z") -> [String: Any] {
+            var row: [String: Any] = ["orderId": id, "title": "Sunday Special", "sellerName": "Corner Cafe LLC", "place": "Corner Cafe",
+                                      "startsAt": startsAt, "endsAt": endsAt, "timezone": "America/New_York", "priceCents": 2500,
+                                      "payment": payment, "checkedIn": false]
+            if let pass { row["pass"] = pass }
+            if let refundableUntil { row["refundableUntil"] = refundableUntil }
+            return row
+        }
+        let tickets: [String: Any] = ["data": [
+            ticket("o1"),
+            ticket("o2", payment: "paying", pass: nil),
+            ticket("o3", payment: "refunded"),
+            ticket("o4", pass: "ZZZZ2222", startsAt: "2026-12-13T01:00:00.000Z", endsAt: "2026-12-13T04:00:00.000Z"),
+            ticket("o5", pass: "SHORT"),
+        ]]
+        let asks: [[String: Any]] = [
+            ["id": "d1", "state": "BOOKED", "partySize": 4, "askedOf": ["sellerName": "Lucian Group", "place": "Lucian"], "offers": [
+                ["id": "f1", "where": "Lucian", "startsAt": "2026-12-14T23:00:00.000Z", "durationMins": 90, "accepted": true, "pass": "QRST2345", "checkedIn": true],
+                ["id": "f2", "where": "Lucian", "startsAt": "2026-12-14T23:30:00.000Z", "durationMins": 90, "accepted": false],
+            ]],
+            ["id": "d2", "state": "OPEN", "offers": [["id": "f3", "where": "Cafe", "startsAt": "2026-12-15T15:00:00.000Z", "durationMins": 30, "accepted": false, "pass": "WXYZ2345"]]],
+        ]
+        let passes = NativeBusinessPass.current(NativeBusinessPass.tickets(tickets) + NativeBusinessPass.bookings(asks), now: now)
+        #expect(passes.map(\.id) == ["booking:f1", "ticket:o1"], "unpaid, refunded, ended, malformed and unaccepted rows never become a pass")
+        let booking = try #require(passes.first)
+        #expect(booking.title == "Lucian")
+        #expect(booking.subtitle == "Lucian Group · Booking for 4")
+        #expect(booking.checkedIn)
+        #expect(booking.endsAt.timeIntervalSince(booking.startsAt) == 90 * 60)
+        #expect(!booking.canCancel(now: now), "a booking is cancelled from its Plan, never here")
+        let paid = try #require(passes.last)
+        #expect(paid.code == "AB2C3D4E5F6G")
+        #expect(paid.codeLabel == "AB2C-3D4E-5F6G")
+        #expect(paid.qrValue == "BYTSPOT-PASS:AB2C3D4E5F6G", "the door scanner reads the same QR the web shows")
+        #expect(paid.subtitle == "Corner Cafe LLC · Corner Cafe")
+        #expect(paid.whenLabel(now: now).hasPrefix("Today · "), "8 PM in New York is still today there")
+        #expect(paid.whenLabel(now: paid.startsAt.addingTimeInterval(60)).hasPrefix("Now · until "))
+        #expect(!paid.canCancel(now: now), "past the 24-hour cutoff")
+        #expect(paid.canCancel(now: now.addingTimeInterval(-18 * 3600)))
+        #expect(NativeBusinessPass.validCode("qrst2345") == "QRST2345")
+        #expect(NativeBusinessPass.validCode("QRST-2345") == nil)
+        #expect(NativeBusinessPass.tickets("not a list").isEmpty)
+    }
 }
 
 @Suite("Host payouts")

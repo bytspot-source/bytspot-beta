@@ -676,6 +676,316 @@ public struct NativePartyWalletSection: View {
     }
 }
 
+// MARK: - Business passes
+
+/// A business's pass: a paid ticket or an accepted booking. Staff scan the QR or type the code.
+struct NativeBusinessPass: Identifiable, Equatable {
+    enum Kind: String, Equatable { case ticket, booking }
+    /// The scanner ignores any QR without it, as on the web.
+    static let qrPrefix = "BYTSPOT-PASS:"
+
+    let id: String
+    let kind: Kind
+    let title: String
+    let subtitle: String
+    let startsAt: Date
+    let endsAt: Date
+    let timeZone: TimeZone?
+    let code: String
+    let checkedIn: Bool
+    /// A paid ticket's order, which can be cancelled until `refundableUntil`. Never a booking.
+    let orderID: String?
+    let refundableUntil: Date?
+    let priceCents: Int?
+
+    var qrValue: String { Self.qrPrefix + code }
+    var codeLabel: String {
+        var groups: [String] = []
+        var rest = Substring(code)
+        while !rest.isEmpty { groups.append(String(rest.prefix(4))); rest = rest.dropFirst(4) }
+        return groups.joined(separator: "-")
+    }
+
+    func canCancel(now: Date = Date()) -> Bool {
+        kind == .ticket && orderID != nil && !checkedIn && (refundableUntil.map { $0 > now } ?? false)
+    }
+
+    func whenLabel(now: Date = Date()) -> String {
+        let zone = timeZone ?? .current
+        let time = Date.FormatStyle(date: .omitted, time: .shortened, timeZone: zone)
+        if startsAt <= now && endsAt > now { return "Now · until \(endsAt.formatted(time))" }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = zone
+        if calendar.isDate(startsAt, inSameDayAs: now) { return "Today · \(startsAt.formatted(time))" }
+        return startsAt.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened, timeZone: zone))
+    }
+
+    /// Server codes are 12 characters; codes issued before that are 8.
+    static func validCode(_ raw: Any?) -> String? {
+        guard let code = (raw as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).uppercased(),
+              [8, 12].contains(code.count), code.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber) }) else { return nil }
+        return code
+    }
+
+    private static func text(_ raw: Any?) -> String? {
+        guard let value = (raw as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty else { return nil }
+        return value
+    }
+
+    private static func date(_ raw: Any?) -> Date? {
+        text(raw).flatMap { ISO8601DateFormatter.partyControlDate(from: $0) }
+    }
+
+    private static func joined(_ parts: [String?]) -> String {
+        var seen = Set<String>()
+        return parts.compactMap { $0 }.filter { seen.insert($0.lowercased()).inserted }.joined(separator: " · ")
+    }
+
+    /// `tickets.mine`. Only a paid ticket carries a pass.
+    static func tickets(_ payload: Any) -> [NativeBusinessPass] {
+        guard let rows = NativeTRPCList.rows(payload) as? [[String: Any]] else { return [] }
+        return rows.compactMap { row in
+            guard row["payment"] as? String == "paid", let code = validCode(row["pass"]), let orderID = text(row["orderId"]),
+                  let title = text(row["title"]), let startsAt = date(row["startsAt"]), let endsAt = date(row["endsAt"]),
+                  endsAt > startsAt else { return nil }
+            return NativeBusinessPass(id: "ticket:\(orderID)", kind: .ticket, title: title,
+                                      subtitle: joined([text(row["sellerName"]), text(row["place"])]),
+                                      startsAt: startsAt, endsAt: endsAt, timeZone: text(row["timezone"]).flatMap(TimeZone.init(identifier:)),
+                                      code: code, checkedIn: row["checkedIn"] as? Bool == true, orderID: orderID,
+                                      refundableUntil: date(row["refundableUntil"]), priceCents: row["priceCents"] as? Int)
+        }
+    }
+
+    /// `demand.mine`. Only the accepted offer of a booked request carries a pass.
+    static func bookings(_ payload: Any) -> [NativeBusinessPass] {
+        guard let rows = NativeTRPCList.rows(payload) as? [[String: Any]] else { return [] }
+        return rows.flatMap { row -> [NativeBusinessPass] in
+            let seller = (row["askedOf"] as? [String: Any]).flatMap { text($0["sellerName"]) }
+            let size = (row["partySize"] as? Int).flatMap { $0 > 0 ? "Booking for \($0)" : nil } ?? "Booking"
+            return (row["offers"] as? [[String: Any]] ?? []).compactMap { offer in
+                guard offer["accepted"] as? Bool == true, let code = validCode(offer["pass"]), let id = text(offer["id"]),
+                      let place = text(offer["where"]), let startsAt = date(offer["startsAt"]),
+                      let minutes = offer["durationMins"] as? Int, minutes > 0 else { return nil }
+                return NativeBusinessPass(id: "booking:\(id)", kind: .booking, title: place, subtitle: joined([seller, size]),
+                                          startsAt: startsAt, endsAt: startsAt.addingTimeInterval(Double(minutes) * 60), timeZone: nil,
+                                          code: code, checkedIn: offer["checkedIn"] as? Bool == true, orderID: nil,
+                                          refundableUntil: nil, priceCents: nil)
+            }
+        }
+    }
+
+    /// Passes still worth showing at a door, soonest first.
+    static func current(_ passes: [NativeBusinessPass], now: Date = Date()) -> [NativeBusinessPass] {
+        var seen = Set<String>()
+        return passes.filter { $0.endsAt > now && seen.insert($0.id).inserted }
+            .sorted { ($0.startsAt, $0.id) < ($1.startsAt, $1.id) }
+    }
+}
+
+struct NativeBusinessPassAPI {
+    struct Loaded: Equatable {
+        let passes: [NativeBusinessPass]
+        /// One of the two lists couldn't be read; the passes shown may not be all of them.
+        let incomplete: Bool
+    }
+
+    let client: BytspotAPIClient
+
+    func load(now: Date = Date()) async throws -> Loaded {
+        async let tickets = client.trpcQueryPayload(path: "/trpc/tickets.mine", input: [:])
+        async let bookings = client.trpcQueryPayload(path: "/trpc/demand.mine", input: [:])
+        let ticketPayload = try? await tickets
+        let bookingPayload = try? await bookings
+        guard ticketPayload != nil || bookingPayload != nil else { throw BytspotAPIClient.APIError.invalidResponse }
+        let passes = (ticketPayload.map(NativeBusinessPass.tickets) ?? []) + (bookingPayload.map(NativeBusinessPass.bookings) ?? [])
+        return Loaded(passes: NativeBusinessPass.current(passes, now: now), incomplete: ticketPayload == nil || bookingPayload == nil)
+    }
+
+    /// A full refund. The server enforces the 24-hour cutoff and says why when it refuses.
+    func cancel(orderID: String) async throws {
+        _ = try await client.trpcPayload(path: "/trpc/tickets.cancel", method: "POST", input: ["orderId": orderID])
+    }
+}
+
+/// Wallet's tickets and bookings with Bytspot businesses, soonest first.
+@MainActor
+struct NativeBusinessPassesSection: View {
+    static let limit = 6
+    private struct LoadKey: Equatable { let scope: NativePartyCommerceScope; let revision: UUID }
+    private enum LoadState { case idle, loading, loaded, failed }
+    @EnvironmentObject private var sessionStore: BytspotSessionStore
+    @State private var passes: [NativeBusinessPass] = []
+    @State private var incomplete = false
+    @State private var state = LoadState.idle
+    @State private var loadedScope: NativePartyCommerceScope?
+    @State private var revision = UUID()
+    @State private var shown: NativeBusinessPass?
+    private var scope: NativePartyCommerceScope { NativePartyCommerceScope(sessionStore) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Business passes").font(.headline)
+            Text("Tickets and bookings with Bytspot businesses. Staff scan the QR or type the code.").font(.subheadline)
+            if !scope.signedIn {
+                Text("Sign in to see your business passes.").font(.footnote)
+            } else if state == .failed {
+                Text("Couldn't load your business passes.").font(.footnote)
+                Button("Try again") { revision = UUID() }.frame(minHeight: 44)
+            } else if passes.isEmpty {
+                if state == .loaded { Text("No upcoming business passes.").font(.footnote) } else { ProgressView() }
+            } else {
+                ForEach(passes.prefix(Self.limit)) { pass in
+                    Button { shown = pass } label: { NativeBusinessPassRow(pass: pass) }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("native-business-pass-\(pass.id)")
+                }
+                if incomplete { Text("Some passes couldn't be loaded. Try again later.").font(.footnote) }
+            }
+        }
+        .task(id: LoadKey(scope: scope, revision: revision)) { await load() }
+        .sheet(item: $shown) { pass in
+            NavigationView {
+                NativeBusinessPassView(pass: pass) { revision = UUID() }
+                    .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { shown = nil } } }
+            }.navigationViewStyle(.stack).environmentObject(sessionStore)
+        }
+        .accessibilityIdentifier("native-business-passes-section")
+    }
+
+    private func load() async {
+        let captured = scope
+        if loadedScope != captured { passes = []; incomplete = false; shown = nil }
+        loadedScope = captured
+        guard captured.signedIn else { state = .idle; return }
+        if passes.isEmpty { state = .loading }
+        do {
+            let loaded = try await NativeBusinessPassAPI(client: captured.client).load()
+            guard !Task.isCancelled, captured == scope else { return }
+            passes = loaded.passes; incomplete = loaded.incomplete; state = .loaded
+        } catch {
+            guard !Task.isCancelled, captured == scope else { return }
+            state = .failed
+        }
+    }
+}
+
+private struct NativeBusinessPassRow: View {
+    let pass: NativeBusinessPass
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: pass.kind == .ticket ? "ticket.fill" : "calendar").foregroundColor(NativeTheme.cyan)
+                .frame(width: 24).accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(pass.title).font(.subheadline.weight(.semibold)).fixedSize(horizontal: false, vertical: true)
+                Text(pass.whenLabel()).font(.footnote)
+                if !pass.subtitle.isEmpty {
+                    Text(pass.subtitle).font(.footnote).foregroundColor(NativeTheme.textSecondary).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            Spacer(minLength: 4)
+            Text(pass.checkedIn ? "Checked in" : "Show pass").font(.footnote.weight(.semibold)).foregroundColor(NativeTheme.cyan)
+            Image(systemName: "chevron.right").font(.caption.bold()).foregroundColor(NativeTheme.textSecondary).accessibilityHidden(true)
+        }
+        .frame(minHeight: 48).contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+        .accessibilityHint("Opens the QR code to show at the door.")
+    }
+}
+
+/// The pass itself: a QR the door scans and the code staff can type instead.
+@MainActor
+struct NativeBusinessPassView: View {
+    let pass: NativeBusinessPass
+    var onChanged: () -> Void = {}
+    @EnvironmentObject private var sessionStore: BytspotSessionStore
+    @State private var qr: UIImage?
+    @State private var confirmingCancel = false
+    @State private var cancelling = false
+    @State private var cancelled = false
+    @State private var message = ""
+
+    private var price: String? { pass.priceCents.map { NativePartyCommerceFormat.money($0) } }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                Text(pass.title).font(.title.bold()).accessibilityAddTraits(.isHeader).fixedSize(horizontal: false, vertical: true)
+                Text(pass.whenLabel()).font(.headline)
+                if !pass.subtitle.isEmpty { Text(pass.subtitle).font(.subheadline).foregroundColor(NativeTheme.textSecondary) }
+                if cancelled {
+                    Label("Cancelled. This pass no longer works.", systemImage: "xmark.circle").font(.headline)
+                } else {
+                    if pass.checkedIn {
+                        Label("Checked in", systemImage: "checkmark.seal.fill").font(.headline).foregroundColor(NativeTheme.emerald)
+                    }
+                    if let qr {
+                        Image(uiImage: qr).interpolation(.none).resizable().scaledToFit()
+                            .frame(maxWidth: 260).padding(16).background(Color.white)
+                            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                            .frame(maxWidth: .infinity)
+                            .accessibilityLabel("Your pass QR code. Show this at the door.")
+                    }
+                    Text(pass.codeLabel).font(.system(.title2, design: .monospaced).weight(.bold))
+                        .frame(maxWidth: .infinity).textSelection(.enabled)
+                        .accessibilityLabel("Pass code \(pass.code.map { String($0) }.joined(separator: " "))")
+                    Text("Show this at the door. Staff can scan the QR or type the code.").font(.footnote)
+                    if pass.canCancel() {
+                        Button(cancelling ? "Cancelling…" : price.map { "Cancel & refund \($0)" } ?? "Cancel & refund", role: .destructive) {
+                            confirmingCancel = true
+                        }
+                        .frame(minHeight: 44).disabled(cancelling)
+                    }
+                }
+                if !message.isEmpty { Text(message).font(.footnote).accessibilityIdentifier("native-business-pass-message") }
+            }
+            .padding(20)
+        }
+        .navigationTitle("Your pass").navigationBarTitleDisplayMode(.inline)
+        .onAppear { if qr == nil { qr = Self.qrImage(pass.qrValue) } }
+        .confirmationDialog("Cancel this ticket?", isPresented: $confirmingCancel, titleVisibility: .visible) {
+            Button(price.map { "Cancel & refund \($0)" } ?? "Cancel & refund", role: .destructive) { cancel() }
+            Button("Keep it", role: .cancel) {}
+        } message: {
+            Text("You get the full price back to your card in 5–10 days. Your pass stops working.")
+        }
+        .accessibilityIdentifier("native-business-pass")
+    }
+
+    static func qrImage(_ value: String) -> UIImage? {
+        let filter = CIFilter.qrCodeGenerator()
+        filter.message = Data(value.utf8)
+        filter.correctionLevel = "M"
+        guard let output = filter.outputImage else { return nil }
+        let scaled = output.transformed(by: CGAffineTransform(scaleX: 8, y: 8))
+        guard let image = CIContext().createCGImage(scaled, from: scaled.extent) else { return nil }
+        return UIImage(cgImage: image)
+    }
+
+    private func cancel() {
+        guard let orderID = pass.orderID, !cancelling else { return }
+        let captured = NativePartyCommerceScope(sessionStore)
+        guard captured.signedIn else { message = "Sign in to cancel this ticket."; return }
+        cancelling = true
+        message = ""
+        Task { @MainActor in
+            do {
+                try await NativeBusinessPassAPI(client: captured.client).cancel(orderID: orderID)
+                guard captured == NativePartyCommerceScope(sessionStore) else { return }
+                cancelling = false
+                cancelled = true
+                qr = nil
+                message = price.map { "Cancelled. You'll get \($0) back to your card in 5–10 days." } ?? "Cancelled. Your refund is on its way."
+                onChanged()
+            } catch {
+                guard captured == NativePartyCommerceScope(sessionStore) else { return }
+                cancelling = false
+                message = NativePartyCommerceFormat.cancelFailure(error)
+            }
+        }
+    }
+}
+
 @MainActor
 struct NativePartyWalletView: View {
     var partyID: String? = nil

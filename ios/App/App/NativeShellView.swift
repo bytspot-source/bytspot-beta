@@ -503,7 +503,7 @@ struct BytspotNativeShellView: View {
                     }
                     if selectedTab == .concierge || keptAliveTabs.contains(.concierge) {
                         keptAliveTab(.concierge) {
-                            NativeConciergeView(model: conciergeModel, openNativeTab: selectNativeTab, openNativeAccess: { openNativeEquivalent(for: .access) }, openNativeAuth: { openNativeAuth(mode: .login) }, openDirectRoute: { venue in NativeAppleMapsHandoff.open(venue) })
+                            NativeConciergeView(model: conciergeModel, openNativeTab: selectNativeTab, openNativeAccess: { openNativeEquivalent(for: .access) }, openNativeAuth: { openNativeAuth(mode: .login) }, openDirectRoute: { venue in NativeAppleMapsHandoff.open(venue) }, openProfilePanel: { openNativeProfile(panel: $0) })
                         }
                     }
                     if selectedTab == .plan || keptAliveTabs.contains(.plan) {
@@ -21349,10 +21349,12 @@ enum NativeConciergeRegionPresentation {
 // MARK: - Concierge how-to answers
 
 /// Questions about using Bytspot itself. They are answered on this iPhone from written
-/// steps and are never sent to the place search or an AI service.
+/// steps, instantly, and are never sent to the place search or an AI service.
 enum NativeConciergeHelpTopic: String, CaseIterable, Equatable {
-    // Checked in this order: "a refund for my ticket" is about the refund, not finding the pass.
-    case songRequest, refund, rsvp, checkIn, pass
+    // Checked in this order; the first that fits answers. A host's question comes before the
+    // guest's version of it, and "a refund for my ticket" is about the refund, not the pass.
+    case lineup, songRequest, refund, rsvp, doorCheckIn, checkIn, getPaid, hostParty, privateSale, invite, findFriends
+    case flight, calendar, addStop, bookTable, startPlan, pass, save, points, notifications, safety, deleteAccount
 
     static func match(_ raw: String) -> NativeConciergeHelpTopic? {
         let text = normalized(raw)
@@ -21362,16 +21364,37 @@ enum NativeConciergeHelpTopic: String, CaseIterable, Equatable {
 
     var title: String {
         switch self {
+        case .lineup: return "Add a DJ or MC, and take song requests"
         case .songRequest: return "Request a song"
         case .refund: return "Cancel and get a refund"
         case .rsvp: return "RSVP to a party"
+        case .doorCheckIn: return "Check guests in at the door"
         case .checkIn: return "Check in without a fob"
+        case .getPaid: return "Get paid for tickets"
+        case .hostParty: return "Host a party"
+        case .privateSale: return "Sell an item"
+        case .invite: return "Invite friends"
+        case .findFriends: return "Find friends on Bytspot"
+        case .flight: return "Add your flight"
+        case .calendar: return "Add a Plan to your calendar"
+        case .addStop: return "Add a stop to a Plan"
+        case .bookTable: return "Book a table or ask a business"
+        case .startPlan: return "Start a Plan"
         case .pass: return "Find your pass"
+        case .save: return "Save a place"
+        case .points: return "Earn Bytspot Points"
+        case .notifications: return "Notifications"
+        case .safety: return "Report or block someone"
+        case .deleteAccount: return "Delete your account"
         }
     }
 
     var steps: [String] {
         switch self {
+        case .lineup:
+            return ["Publish your party, then open it from Profile → Network → Hosting and tap Control.",
+                    "Tap DJ / MC lineup, then pick them from your connections or paste their Bytspot ID.",
+                    "To take song requests, choose how many requests each paid ticket includes in Host Studio. They arrive under Requests in Party Control."]
         case .songRequest:
             return ["Open the party, or your pass in Profile → Wallet → View my parties.",
                     "Under The lineup, tap Send a request.",
@@ -21384,22 +21407,111 @@ enum NativeConciergeHelpTopic: String, CaseIterable, Equatable {
             return ["Open the party from its link, Discover or the Map.",
                     "Under Admission & purchases, tap Confirm free RSVP or Request host approval. For a paid party, choose a ticket and pay.",
                     "Once you're in, your pass is in Profile → Wallet → View my parties."]
+        case .doorCheckIn:
+            return ["Open your party from Profile → Network → Hosting and tap Control.",
+                    "Under At the door, tap Door Mode and scan each guest's QR code.",
+                    "Each pass checks in once. Tap Close Door Mode when you're done."]
         case .checkIn:
             return ["You don't need a fob. Show your pass's QR code at the door and staff scan it.",
                     "If a business uses fobs or bands, staff can link one to your pass. After that, tapping it works like scanning your pass.",
                     "To check in at a place for points, open it and tap Check in while you're there."]
+        case .getPaid:
+            return ["Open Profile → Get paid.",
+                    "Follow the steps with Stripe to add your payout details.",
+                    "Once Stripe approves the account, paid tickets pay out to it after each party."]
+        case .hostParty:
+            return ["Tap Host in the tab bar to open Host Studio.",
+                    "Choose your edition, set the details, then choose guest access: RSVP, a paid ticket or host approval.",
+                    "Review your party and tap Publish party. You get a share link and a Party Pass."]
+        case .privateSale:
+            return ["Open Profile → Network → Hosting.",
+                    "Under Private Sales, tap New private sale, then add a photo, the item, a meet window and a meet point.",
+                    "Share the link. Buyers see the meet point only after you approve them, and they pay you directly."]
+        case .invite:
+            return ["To a Plan: open it from Profile → My Plans, tap ••• and choose Share invite link or Invite Bytspot connections.",
+                    "To a party you host: open Profile → Network → Hosting and tap Share on the room.",
+                    "To Bytspot: open Profile → Network and tap Invite friends."]
+        case .findFriends:
+            return ["Open Profile → Network.",
+                    "Tap Find people from contacts. Your phone sends only one-way codes, never your contacts' names.",
+                    "Not here yet? Tap Invite friends to send them a link."]
+        case .flight:
+            return ["Open your Plan from Profile → My Plans.",
+                    "Tap Add your flight, then enter the flight number and departure date.",
+                    "Bytspot tells you when to leave and about delays and gate changes."]
+        case .calendar:
+            return ["Open the Plan from Profile → My Plans.",
+                    "Tap ••• and choose Add to Calendar.",
+                    "Check the details in your calendar, then tap Add."]
+        case .addStop:
+            return ["Open the Plan from Profile → My Plans, or start one with Start Plan.",
+                    "Under Itinerary, tap Add a stop and search by name or city.",
+                    "Tap Add on each place, then Done. You can also tap Add to Plan on any place's page."]
+        case .bookTable:
+            return ["If a place shows Book on OpenTable, Resy or another site, tap it to book there.",
+                    "Back from a Plan stop's booking site, tap Yes, I booked it to note it on your Plan.",
+                    "For a Bytspot partner business, tap Ask under Still to plan in your Plan, then accept the offer you want."]
+        case .startPlan:
+            return ["Tap Start Plan in the middle of the tab bar.",
+                    "Pick an idea, then tap Next: Details and add what you know: time, place, group size and stops.",
+                    "Tap Review plan, then Create plan."]
         case .pass:
             return ["Party passes: Profile → Wallet → View my parties, then open the party.",
                     "Business tickets and bookings: Profile → Wallet → Business passes.",
                     "Show the QR code at the door. If a party QR has expired, tap Refresh personal pass."]
+        case .save:
+            return ["Tap Save on a place's card or page.",
+                    "Find everything you saved in Profile → Saved."]
+        case .points:
+            return ["Open a place and tap Check in while you're there.",
+                    "A check-in made at the place earns 10 points. One made from farther away earns none.",
+                    "See your points in Profile → Wallet → Points."]
+        case .notifications:
+            return ["Open Profile → Notifications to choose what Bytspot sends you.",
+                    "If nothing arrives, allow notifications for Bytspot in your iPhone's Settings."]
+        case .safety:
+            return ["On the person, party or sale, open its menu and tap Report.",
+                    "Choose a reason and tap Submit. They won't know who reported them.",
+                    "You can also block them. Unblock anyone in Profile → Blocked people."]
+        case .deleteAccount:
+            return ["Open Profile → Delete Account.",
+                    "Read what is removed, then confirm."]
         }
     }
 
     var note: String? {
         switch self {
+        case .lineup: return "The DJ or MC accepts before they appear, and they decide what to play."
         case .songRequest: return "Requests open when the party starts, and only tickets that include them can send them. The DJ decides what to play."
         case .refund: return "Tickets can be cancelled for a full refund until 24 hours before they start."
-        case .rsvp, .checkIn, .pass: return nil
+        case .doorCheckIn: return "Only the host's own account can scan in Door Mode."
+        case .getPaid: return "Stripe collects your identity, tax and bank details."
+        case .hostParty: return "Selling paid tickets needs payouts set up in Profile → Get paid."
+        case .calendar: return "The Plan needs a start time first."
+        case .addStop, .startPlan: return "Nothing is booked and no one is invited until you choose to."
+        case .bookTable: return "Nothing is booked until you book on the provider's site or accept a business's offer."
+        case .safety: return "In an emergency, call 911."
+        case .rsvp, .checkIn, .privateSale, .invite, .findFriends, .flight, .pass, .save, .points, .notifications, .deleteAccount: return nil
+        }
+    }
+
+    /// Screens the answer opens in one tap. A pass lookup, when it runs, replaces these.
+    var shortcuts: [NativeConciergeHelpAction] {
+        switch self {
+        case .songRequest: return []
+        case .refund, .checkIn, .pass: return [.wallet]
+        case .rsvp: return [.tab(.discover)]
+        case .lineup, .doorCheckIn, .privateSale, .findFriends: return [.profile(nil)]
+        case .getPaid: return [.profile(.getPaid)]
+        case .hostParty: return [.tab(.host)]
+        case .invite, .flight, .calendar: return [.profile(.plans)]
+        case .addStop, .bookTable: return [.profile(.plans), .tab(.discover)]
+        case .startPlan: return [.tab(.plan)]
+        case .save: return [.profile(.savedSpots)]
+        case .points: return [.profile(.points)]
+        case .notifications: return [.profile(.notifications)]
+        case .safety: return [.profile(.blockedPeople)]
+        case .deleteAccount: return [.profile(.deleteAccount)]
         }
     }
 
@@ -21421,37 +21533,100 @@ enum NativeConciergeHelpTopic: String, CaseIterable, Equatable {
         text.range(of: pattern, options: .regularExpression) != nil
     }
 
-    private func matches(_ text: String) -> Bool {
-        let asked = Self.has(text, Self.question)
+    /// A topic fits when any `any` pattern matches, or the guest asked a question and an
+    /// `askedAny` pattern matches. `unless` and a place search without a question rule it out.
+    private struct Rule {
+        var any: [String] = []
+        var askedAny: [String] = []
+        var unless: [String] = []
+        var placeGuard = false
+    }
+
+    private var rule: Rule {
         switch self {
+        case .lineup:
+            return Rule(any: [#"\b(?:add|invite|book) (?:a |my |the |our )?(?:dj|mc|performer)s?\b"#,
+                              #"\b(?:my|our) lineup\b"#, #"\b(?:add|edit|manage|set up) (?:a |the |my |our )?lineup\b"#,
+                              #"\b(?:let|allow|enable|turn on) (?:my )?(?:guests? )?(?:to )?(?:send |make )?(?:song )?requests?\b"#,
+                              #"\btake (?:song )?requests\b"#],
+                        placeGuard: true)
         case .songRequest:
-            if Self.has(text, Self.placeSearch) && !asked { return false }
-            return Self.has(text, #"\b(?:song|track|tune|music) ?requests?\b"#)
-                || Self.has(text, #"\brequest(?:s|ed|ing)? (?:a |my |our |the |some |any )?(?:song|track|tune|music)\b"#)
-                || Self.has(text, #"\b(?:ask|tell|get) (?:the )?(?:dj|mc|performer)\b"#)
-                || Self.has(text, #"\b(?:dj|mc|performer) to play\b"#)
-                || Self.has(text, #"\bplay (?:my|our) (?:song|track|tune|request)\b"#)
-                || Self.has(text, #"\b(?:shout ?-?outs?|dedications?|dedicate)\b"#)
+            return Rule(any: [#"\b(?:song|track|tune|music) ?requests?\b"#,
+                              #"\brequest(?:s|ed|ing)? (?:a |my |our |the |some |any )?(?:song|track|tune|music)\b"#,
+                              #"\b(?:ask|tell|get) (?:the )?(?:dj|mc|performer)\b"#, #"\b(?:dj|mc|performer) to play\b"#,
+                              #"\bplay (?:my|our) (?:song|track|tune|request)\b"#, #"\b(?:shout ?-?outs?|dedications?|dedicate)\b"#],
+                        placeGuard: true)
         case .refund:
-            return Self.has(text, #"\brefund(?:s|ed|ing)?\b"#)
-                || Self.has(text, #"\bmoney back\b"#)
-                || Self.has(text, #"\bcancel (?:my|a|the|our|this) (?:ticket|tickets|pass|booking|purchase|reservation)\b"#)
+            return Rule(any: [#"\brefund(?:s|ed|ing)?\b"#, #"\bmoney back\b"#,
+                              #"\bcancel (?:my|a|the|our|this) (?:ticket|tickets|pass|booking|purchase|reservation)\b"#])
         case .rsvp:
-            return Self.has(text, #"\br\.?s\.?v\.?p(?:s|ed|ing)?\b"#)
-                || Self.has(text, #"\brequest(?:ing)? (?:host )?approval\b"#)
-                || (asked && (Self.has(text, #"\b(?:join|attend|get into|get in to|go to) (?:a|the|this|that|their|my friends?'?s?) (?:party|event)\b"#)
-                                || Self.has(text, #"\bguest ?list\b"#)))
+            return Rule(any: [#"\br\.?s\.?v\.?p(?:s|ed|ing)?\b"#, #"\brequest(?:ing)? (?:host )?approval\b"#,
+                              #"\b(?:accept|got|received|have) (?:an |the |this |my )?invit(?:e|ation)\b"#],
+                        askedAny: [#"\b(?:join|attend|get into|get in to|go to) (?:a|an|the|this|that|their|my friends?'?s?) (?:party|event)\b"#,
+                                   #"\bguest ?list\b"#])
+        case .doorCheckIn:
+            return Rule(any: [#"\bdoor mode\b"#, #"\bparty control\b"#,
+                              #"\b(?:check|scan|let) (?:in )?(?:my |the |our )?guests?(?: in)?\b"#,
+                              #"\bscan (?:a |the |their |guests?'? |people'?s? )?(?:qr|qr codes?|pass|passes|tickets?)\b"#])
         case .checkIn:
-            if Self.has(text, #"\b(?:hotels?|motels?|airbnbs?|stays?|rooms?|flights?|airports?|luggage)\b"#) { return false }
-            return Self.has(text, #"\b(?:key ?fobs?|fobs?|wrist ?bands?)\b"#)
-                || (asked && Self.has(text, #"\bcheck(?:ing|ed)?[- ]?(?:me )?in\b"#))
+            return Rule(any: [#"\b(?:key ?fobs?|fobs?|wrist ?bands?)\b"#],
+                        askedAny: [#"\bcheck(?:ing|ed)?[- ]?(?:me )?in\b"#],
+                        unless: [#"\b(?:hotels?|motels?|airbnbs?|stays?|rooms?|flights?|airports?|luggage)\b"#])
+        case .getPaid:
+            return Rule(any: [#"\bget paid\b"#, #"\bpayouts?\b"#, #"\b(?:connect|link|add) (?:my )?(?:stripe|bank(?: account)?)\b"#, #"\bstripe\b"#])
+        case .hostParty:
+            return Rule(any: [#"\b(?:host|throw|create|make|start|publish) (?:a |an |my |our )?(?:party|event|gathering|room|listening party)\b"#,
+                              #"\bsell (?:tickets?|passes?)\b"#, #"\bhost studio\b"#, #"\bbecome a host\b"#,
+                              #"\bhow (?:do|can) i (?:host|start hosting)\b"#])
+        case .privateSale:
+            return Rule(any: [#"\bprivate sales?\b"#, #"\bsell (?:my |an? |some |something|stuff|items?)\b(?!.*\btickets?\b)"#])
+        case .invite:
+            return Rule(any: [#"\binvite\b"#, #"\badd (?:a |my )?friends? to (?:my |the |a |our )?(?:plan|party)\b"#,
+                              #"\bshare (?:my |the |a |this |our )?(?:plan|party|invite|link)\b"#])
+        case .findFriends:
+            return Rule(any: [#"\bfind (?:my )?friends\b"#, #"\bfriends? on bytspot\b"#, #"\bcontacts\b"#, #"\bbytspot id\b"#,
+                              #"\badd (?:a |my )?friends?\b(?! to)"#, #"\bfollow (?:my )?friends\b"#])
+        case .flight:
+            return Rule(any: [#"\b(?:add|track|follow|enter|put) (?:in )?(?:my |a |our )?flight\b"#,
+                              #"\bflight (?:number|tracking|alerts?|reminders?|status)\b"#, #"\bmy flight\b"#])
+        case .calendar:
+            return Rule(any: [#"\bcalendar\b"#])
+        case .addStop:
+            return Rule(askedAny: [#"\badd (?:a |another |more )?stops?\b"#,
+                                   #"\badd (?:a |an |this |that |the |another )?(?:place|restaurant|bar|cafe|spot|venue|stop|activity) to (?:my |the |a |our )?plan\b"#,
+                                   #"\badd (?:places|restaurants|stops) to (?:my |the |a |our )?plan\b"#])
+        case .bookTable:
+            return Rule(any: [#"\bhow (?:do|can) i (?:book|reserve|make a reservation|get a reservation|get a table)\b"#,
+                              #"\bhow does booking work\b"#, #"\bhow (?:do|can) i ask (?:a |the )?(?:venue|business|restaurant|place)s?\b"#,
+                              #"\bask venues\b"#])
+        case .startPlan:
+            return Rule(any: [#"\bstart plan\b"#, #"\bhow (?:do|can) i (?:start|make|create) (?:a |an |my |our )?(?:new )?plan\b"#,
+                              #"\bhow does (?:a |the )?plan work\b"#])
         case .pass:
-            return Self.has(text, #"\bq\.?r\b"#)
-                || Self.has(text, #"\b(?:my|our) (?:pass|passes|ticket|tickets|booking|bookings|reservation|reservations)\b"#)
-                || Self.has(text, #"\b(?:door|entry) (?:pass|code)\b"#)
-                || Self.has(text, #"\bpass ?code\b"#)
-                || Self.has(text, #"\bshow (?:my|the|a) (?:pass|ticket|qr)\b"#)
+            return Rule(any: [#"\bq\.?r\b"#, #"\b(?:my|our) (?:pass|passes|ticket|tickets|booking|bookings|reservation|reservations)\b"#,
+                              #"\b(?:door|entry) (?:pass|code)\b"#, #"\bpass ?code\b"#, #"\bshow (?:my|the|a) (?:pass|ticket|qr)\b"#])
+        case .save:
+            return Rule(any: [#"\bsaved (?:places|spots)\b"#, #"\bhow (?:do|can) i save (?:a |places|spots|this place)\b"#,
+                              #"\bwhere (?:are|is|do i find) my saved\b"#])
+        case .points:
+            return Rule(any: [#"\b(?:my|earn|get|redeem|use) (?:bytspot )?points\b"#, #"\bpoints balance\b"#],
+                        askedAny: [#"\bpoints\b"#])
+        case .notifications:
+            return Rule(any: [#"\bnotifications?\b"#, #"\b(?:turn (?:on|off)|stop|mute|enable|disable) (?:the |my )?(?:alerts?|reminders?|push)\b"#])
+        case .safety:
+            return Rule(any: [#"\b(?:report|block|unblock) (?:a |this |that |the )?(?:someone|somebody|user|member|person|host|guest|party|sale|seller|buyer|people|account|profile)\b"#,
+                              #"\bblocked (?:people|users|someone)\b"#, #"\bharass(?:ed|ing|ment)?\b"#])
+        case .deleteAccount:
+            return Rule(any: [#"\b(?:delete|close|deactivate|remove) (?:my )?account\b"#, #"\bdeactivate\b"#])
         }
+    }
+
+    private func matches(_ text: String) -> Bool {
+        let rule = self.rule
+        let asked = Self.has(text, Self.question)
+        if rule.unless.contains(where: { Self.has(text, $0) }) { return false }
+        if rule.placeGuard && !asked && Self.has(text, Self.placeSearch) { return false }
+        return rule.any.contains { Self.has(text, $0) } || (asked && rule.askedAny.contains { Self.has(text, $0) })
     }
 }
 
@@ -21461,6 +21636,9 @@ enum NativeConciergeHelpAction: Equatable, Identifiable {
     case partyPass(partyID: String, partyTitle: String)
     case businessPass(NativeBusinessPass)
     case wallet
+    case tab(BytspotNativeTab)
+    /// Nil opens Profile itself.
+    case profile(NativeProfilePanel?)
 
     var id: String {
         switch self {
@@ -21468,6 +21646,8 @@ enum NativeConciergeHelpAction: Equatable, Identifiable {
         case let .partyPass(partyID, _): return "party-\(partyID)"
         case let .businessPass(pass): return "business-\(pass.id)"
         case .wallet: return "wallet"
+        case let .tab(tab): return "tab-\(tab.rawValue)"
+        case let .profile(panel): return "profile-\(panel?.rawValue ?? "home")"
         }
     }
 
@@ -21477,10 +21657,20 @@ enum NativeConciergeHelpAction: Equatable, Identifiable {
         case let .partyPass(_, title): return "Show pass: \(title)"
         case let .businessPass(pass): return "Show pass: \(pass.title)"
         case .wallet: return "Open Wallet"
+        case .tab(.plan): return "Open Start Plan"
+        case .tab(.host): return "Open Host Studio"
+        case let .tab(tab): return "Open \(tab.title)"
+        case let .profile(panel): return panel.map { "Open \($0.title)" } ?? "Open Profile"
         }
     }
 
-    var isPrimary: Bool { if case .wallet = self { return false }; return true }
+    /// The guest's own pass or request leads; screens follow.
+    var isPrimary: Bool {
+        switch self {
+        case .sendRequest, .partyPass, .businessPass: return true
+        case .wallet, .tab, .profile: return false
+        }
+    }
 }
 
 struct NativeConciergeHelpPersonal: Equatable {
@@ -21550,13 +21740,17 @@ enum NativeConciergeHelpLoader {
             guard let page = try? await NativePartyCommerceAPI(client: client).mine("passes") else { return .unavailable }
             let parties = Array(NativeConciergeHelpPersonalizer.upcoming(page.passes ?? []).prefix(NativeConciergeHelpPersonalizer.requestLookups))
             let requests = NativePartyRequestsAPI(client: client)
-            var eligibility: [String: NativePartyRequestEligibility] = [:]
-            for party in parties {
-                if Task.isCancelled { return nil }
-                guard let value = try? await requests.eligibility(party.partyID) else { continue }
-                eligibility[party.partyID] = value
-                if value.canSend { break }
+            // Read together, so the answer waits for one round trip rather than one per party.
+            let eligibility = await withTaskGroup(of: (String, NativePartyRequestEligibility?).self,
+                                                  returning: [String: NativePartyRequestEligibility].self) { group in
+                for party in parties {
+                    group.addTask { (party.partyID, try? await requests.eligibility(party.partyID)) }
+                }
+                var found: [String: NativePartyRequestEligibility] = [:]
+                for await (partyID, value) in group { if let value { found[partyID] = value } }
+                return found
             }
+            if Task.isCancelled { return nil }
             return NativeConciergeHelpPersonalizer.songRequest(parties: parties, eligibility: eligibility) ?? .unavailable
         case .checkIn, .pass:
             async let partyPage = NativePartyCommerceAPI(client: client).mine("passes")
@@ -21565,7 +21759,7 @@ enum NativeConciergeHelpLoader {
             let loaded = try? await business
             guard parties != nil || loaded != nil else { return .unavailable }
             return NativeConciergeHelpPersonalizer.passes(parties: parties ?? [], business: loaded?.passes ?? [], now: now)
-        case .refund, .rsvp:
+        default:
             return nil
         }
     }
@@ -22122,7 +22316,8 @@ final class NativeConciergeModel: ObservableObject {
         searchState = .idle
         draft = ""
         let checking = topic.checksPasses && isSignedIn
-        let personal = topic == .refund ? NativeConciergeHelpPersonal(line: nil, actions: [.wallet]) : nil
+        let personal: NativeConciergeHelpPersonal? = checking || topic.shortcuts.isEmpty
+            ? nil : NativeConciergeHelpPersonal(line: nil, actions: topic.shortcuts)
         let reply = Turn(message: NativeConciergeMessage(role: .assistant, content: topic.title),
                          help: NativeConciergeHelpAnswer(topic: topic, personal: personal, checking: checking), isLocal: true)
         turns.append(Turn(message: NativeConciergeMessage(role: .user, content: text), isLocal: true))
@@ -22215,6 +22410,7 @@ private struct NativeConciergeView: View {
     let openNativeAccess: () -> Void
     var openNativeAuth: (() -> Void)? = nil
     var openDirectRoute: ((NativeVenueSummary) -> Void)? = nil
+    var openProfilePanel: ((NativeProfilePanel?) -> Void)? = nil
     @FocusState private var composerFocused: Bool
     @State private var showingPrivacyNotice = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -22408,6 +22604,9 @@ private struct NativeConciergeView: View {
         case let .partyPass(partyID, _): helpSheet = .partyPass(partyID: partyID)
         case let .businessPass(pass): helpSheet = .businessPass(pass)
         case .wallet: openNativeAccess()
+        case let .tab(tab): openNativeTab(tab)
+        case let .profile(panel):
+            if let openProfilePanel { openProfilePanel(panel) } else { openNativeTab(.profile) }
         }
     }
 

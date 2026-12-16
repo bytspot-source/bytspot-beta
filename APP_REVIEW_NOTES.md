@@ -28,7 +28,10 @@ Thank you for reviewing Bytspot.
 - Bytspot is an invitation and access app for parties and venues. A host
   publishes a Party, shares a link, and guests hold a pass to get in.
 - The main reviewable flows for this build are:
-  - **Party Pass** — open a party invitation, RSVP, and view the resulting pass
+  - **Party Pass** — open a party invitation, RSVP, and view the resulting pass.
+    After a confirmed RSVP the pass opens with its door QR and Apple's **Add to
+    Apple Wallet** button; the Wallet pass carries the same single-use code
+  - **Ride and Car pickup** — in a Plan, **Add a stop → Ride** or **Car pickup**
   - **Host Studio** — create and publish a Party, then share its link
   - **Party Control** — the host's view of their guest list, admissions, and
     share-link expiry
@@ -86,17 +89,25 @@ Thank you for reviewing Bytspot.
   a Safari view. A pass is granted only after the server confirms payment.
   Paid venue offers on a Plan use the same Stripe Checkout. No digital content
   or subscriptions are sold, so In-App Purchase is not used.
+- **Ride and Car pickup** only open Uber or Lyft (with the drop-off filled in),
+  or Turo, Zipcar, Enterprise, Hertz or Avis, in their own app or website.
+  Bytspot books, quotes and charges nothing for them. The Plan lists the ride
+  or car as Not booked; the member can mark it booked themselves, and the app
+  labels that as their own report.
 
 ## Suggested Quick Path
 
 1. Open the app and sign in with `appreview+1@bytspot.com`
 2. From **Home**, open **Host Studio** and publish a Party, then share its link
-3. Open that link to see the Party Pass and RSVP flow
+3. Open that link to see the Party Pass and RSVP flow, then tap **Add to Apple
+   Wallet**
 4. Open **Party Control** to review the guest list, admissions, and share-link
    expiry
-5. Review **Home**, **Discover**, **Map**, and **Concierge**
-6. From **Home**, open **Profile** for account settings and legal links
-7. Sign out, sign in with `appreview+2@bytspot.com`, and test **Delete
+5. Start a Plan, then **Add a stop → Ride** to open the Get a ride sheet, or
+   **Car pickup** to choose a car provider
+6. Review **Home**, **Discover**, **Map**, and **Concierge**
+7. From **Home**, open **Profile** for account settings and legal links
+8. Sign out, sign in with `appreview+2@bytspot.com`, and test **Delete
    Account**; sign in again with the same credentials to see the restoration
 
 ## App Clip

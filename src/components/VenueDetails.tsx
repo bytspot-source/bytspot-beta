@@ -1,6 +1,7 @@
 import { motion, AnimatePresence } from 'motion/react';
 import { X, Navigation, Phone, MessageCircle, Car, Heart, Share2, MapPin, Clock, Star, Users, Zap, ChevronLeft, ChevronRight, ExternalLink, CheckCircle, Ticket, Sparkles, Globe, Send } from 'lucide-react';
 import { useState, useEffect } from 'react';
+import { QRCodeSVG } from 'qrcode.react';
 import { saveSpot, isSpotSaved, removeSavedSpot, type SpotType } from '../utils/savedSpots';
 import { trpc } from '../utils/trpc';
 import { toast } from 'sonner@2.0.3';
@@ -14,6 +15,7 @@ import { AskSheet } from './AskSheet';
 import { menusFrom, placeOffersFrom, placeOffersQuery, vendorVideoFrom, type PlaceOffer, type VendorInventoryCard } from '../utils/vendorExperienceCards';
 import { tableBookingFrom } from '../utils/tableBooking';
 import { crowdRecordedAt, isLiveOccupancyReading, typicalCrowdCurve, type TypicalCrowdPoint } from '../utils/occupancyLabel';
+import { passQrValue } from '../utils/guestAsk';
 
 interface VenueDetailsProps {
   venue: any;
@@ -1068,7 +1070,16 @@ export function VenueDetails({ venue, isDarkMode, onClose, onOpenConcierge, onOp
               )}
             </div>
 
-            {isTicketedVenue ? (
+            {isTicketedVenue && activePass ? (
+              <button
+                onClick={handleOpenTicketFlow}
+                data-testid="venue-pass-chip"
+                className="mb-3 inline-flex items-center gap-1.5 rounded-full border border-emerald-400/40 bg-emerald-500/15 px-3 py-1.5"
+              >
+                <CheckCircle className="h-3.5 w-3.5 text-emerald-300" strokeWidth={2.5} />
+                <span className="text-[12px] text-emerald-200" style={{ fontWeight: 700 }}>Your pass · show code</span>
+              </button>
+            ) : isTicketedVenue ? (
               <motion.button
                 onClick={handleOpenTicketFlow}
                 data-testid="venue-ticket-cta"
@@ -1324,13 +1335,13 @@ export function VenueDetails({ venue, isDarkMode, onClose, onOpenConcierge, onOp
 
                 {ticketFlowStep === 'confirmed' && activePass && (
                   <div className="p-5" data-testid="ticket-flow-confirmed">
-                    <div className="w-14 h-14 rounded-full bg-emerald-500/15 border border-emerald-400/30 flex items-center justify-center mx-auto mb-4">
-                      <CheckCircle className="w-7 h-7 text-emerald-300" strokeWidth={2.5} />
-                    </div>
-                    <p className="text-[24px] text-white text-center mb-2" style={{ fontWeight: 700 }}>{isEventAccess ? 'Event Pass Confirmed' : 'Entry Pass Confirmed'}</p>
-                    <p className="text-[13px] text-white/65 text-center mb-5" style={{ fontWeight: 400 }}>
-                      Your pass is stored in Profile → My Access and ready whenever you need it.
+                    <p className="text-[20px] text-white text-center mb-1" style={{ fontWeight: 700 }}>{isEventAccess ? 'Event Pass Confirmed' : 'Entry Pass Confirmed'}</p>
+                    <p className="text-[13px] text-white/65 text-center mb-4" style={{ fontWeight: 400 }}>
+                      Show this code at the door. It stays in Profile → My Access.
                     </p>
+                    <div className="mx-auto mb-5 w-fit rounded-[20px] bg-white p-4" data-testid="ticket-flow-qr">
+                      <QRCodeSVG value={passQrValue(activePass.orderNumber)} size={196} level="M" aria-label="Pass QR code" />
+                    </div>
 
                     <div className="rounded-[20px] p-4 border border-white/15 bg-gradient-to-br from-cyan-500/10 via-purple-500/10 to-fuchsia-500/10 space-y-3 mb-5">
                       <div className="flex items-center justify-between gap-3 text-[14px] text-white">

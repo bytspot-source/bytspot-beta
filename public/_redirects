@@ -6,6 +6,8 @@
 
 /support    /support/index.html   200
 /support/   /support/index.html   200
+/faq    /faq/index.html   200
+/faq/   /faq/index.html   200
 
 # A missing text or XML file must not be rewritten to the homepage.
 /*.txt   /404.html   404

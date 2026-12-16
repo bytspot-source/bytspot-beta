@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Fail fast when TestFlight signing profiles do not match production targets."""
+import fnmatch
 import os
 import plistlib
 import subprocess
@@ -69,6 +70,16 @@ def associated_domains_allowed(required_domains: set[str], profile_domains: set[
     return "*" in profile_domains or required_domains.issubset(profile_domains)
 
 
+def missing_pass_types(app_entitlements: dict, profile_entitlements: dict, team_id: str) -> list[str]:
+    """Wallet pass types the app reads that the profile does not grant, wildcards included."""
+    granted = profile_entitlements.get("com.apple.developer.pass-type-identifiers", [])
+    required = [
+        value.replace("$(TeamIdentifierPrefix)", f"{team_id}.")
+        for value in app_entitlements.get("com.apple.developer.pass-type-identifiers", [])
+    ]
+    return [value for value in required if not any(fnmatch.fnmatchcase(value, pattern) for pattern in granted)]
+
+
 def missing_capabilities(app_entitlements: dict, profile_entitlements: dict) -> list[str]:
     """Capabilities the app turns on (true) that the profile does not grant."""
     return sorted(
@@ -104,6 +115,13 @@ def check_profile(spec: dict, team_id: str) -> None:
     required_groups = set(app_entitlements.get("com.apple.security.application-groups", []))
     profile_groups = set(profile_entitlements.get("com.apple.security.application-groups", []))
     require(required_groups.issubset(profile_groups), f"{label} profile is missing application-group entitlements")
+
+    missing_passes = missing_pass_types(app_entitlements, profile_entitlements, team_id)
+    require(
+        not missing_passes,
+        f"{label} profile does not grant Wallet pass type {', '.join(missing_passes)}. The profile predates Wallet: "
+        "regenerate it in the Apple Developer portal and replace the profile secret.",
+    )
 
     missing = missing_capabilities(app_entitlements, profile_entitlements)
     require(

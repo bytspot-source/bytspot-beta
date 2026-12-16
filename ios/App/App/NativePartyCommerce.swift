@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import PassKit
 import CoreImage.CIFilterBuiltins
 import CryptoKit
 
@@ -292,6 +293,115 @@ struct NativePartyCommerceAPI {
               let expiry = NativePartyCommerceCredential.displayDeadline(row["expiresAt"], requestedAt: requestedAt, now: Date()) else { throw BytspotAPIClient.APIError.invalidResponse }
         return NativePartyCommerceCredential(value: value, expiresAt: expiry)
     }
+    /// The signed Apple Wallet pass. It carries the same credential as the door QR.
+    func walletPass(_ partyID: String) async throws -> PKPass {
+        let payload = try await client.trpcPayload(path: "/trpc/events.pass.walletPass", method: "POST", input: ["partyId": partyID])
+        guard let row = payload as? [String: Any], row["partyId"] as? String == partyID,
+              let encoded = row["pkpass"] as? String, let data = Data(base64Encoded: encoded) else { throw BytspotAPIClient.APIError.invalidResponse }
+        let pass = try PKPass(data: data)
+        guard NativeAppleWallet.matches(passTypeIdentifier: pass.passTypeIdentifier, userInfo: pass.userInfo, partyID: partyID) else { throw BytspotAPIClient.APIError.invalidResponse }
+        return pass
+    }
+}
+
+/// Party passes in Apple Wallet. The app sees its own passes only when it is
+/// entitled to the pass type; without that, `libraryPass` is nil and the
+/// in-app pass is used instead.
+enum NativeAppleWallet {
+    static let passTypeIdentifier = "pass.com.bytspot.app"
+    static func matches(passTypeIdentifier: String, userInfo: [AnyHashable: Any]?, partyID: String) -> Bool {
+        passTypeIdentifier == Self.passTypeIdentifier && (userInfo?["partyId"] as? String) == partyID
+    }
+    static func libraryPass(partyID: String) -> PKPass? {
+        guard PKPassLibrary.isPassLibraryAvailable() else { return nil }
+        return PKPassLibrary().passes().first { matches(passTypeIdentifier: $0.passTypeIdentifier, userInfo: $0.userInfo, partyID: partyID) }
+    }
+    static func open(_ pass: PKPass) {
+        guard let url = pass.passURL else { return }
+        UIApplication.shared.open(url)
+    }
+}
+
+/// Apple's own Add to Apple Wallet button, which Wallet's guidelines require.
+struct NativeAddToWalletButton: UIViewRepresentable {
+    let action: () -> Void
+    func makeCoordinator() -> Coordinator { Coordinator(action: action) }
+    func makeUIView(context: Context) -> PKAddPassButton {
+        let button = PKAddPassButton(addPassButtonStyle: .black)
+        button.addTarget(context.coordinator, action: #selector(Coordinator.tap), for: .touchUpInside)
+        return button
+    }
+    func updateUIView(_ uiView: PKAddPassButton, context: Context) { context.coordinator.action = action }
+    final class Coordinator: NSObject {
+        var action: () -> Void
+        init(action: @escaping () -> Void) { self.action = action }
+        @objc func tap() { action() }
+    }
+}
+
+struct NativeAddPassSheet: UIViewControllerRepresentable {
+    let pass: PKPass
+    let onFinish: () -> Void
+    func makeCoordinator() -> Coordinator { Coordinator(onFinish: onFinish) }
+    func makeUIViewController(context: Context) -> UIViewController {
+        guard let controller = PKAddPassesViewController(pass: pass) else { return UIViewController() }
+        controller.delegate = context.coordinator
+        return controller
+    }
+    func updateUIViewController(_ uiViewController: UIViewController, context: Context) {}
+    final class Coordinator: NSObject, PKAddPassesViewControllerDelegate {
+        let onFinish: () -> Void
+        init(onFinish: @escaping () -> Void) { self.onFinish = onFinish }
+        func addPassesViewControllerDidFinish(_ controller: PKAddPassesViewController) { onFinish() }
+    }
+}
+
+/// Add to Apple Wallet, or Open in Apple Wallet once the pass is there.
+struct NativeAppleWalletControl: View {
+    let partyID: String
+    @EnvironmentObject private var sessionStore: BytspotSessionStore
+    @State private var inWallet: PKPass?
+    @State private var pending: PKPass?
+    @State private var busy = false
+    @State private var message = ""
+
+    var body: some View {
+        VStack(spacing: 8) {
+            if let inWallet {
+                Button { NativeAppleWallet.open(inWallet) } label: { Label("Open in Apple Wallet", systemImage: "wallet.pass") }
+                    .buttonStyle(.borderedProminent).frame(minHeight: 44)
+                    .accessibilityIdentifier("native-party-open-wallet")
+            } else if PKAddPassesViewController.canAddPasses() {
+                NativeAddToWalletButton { add() }
+                    .frame(width: 260, height: 48)
+                    .allowsHitTesting(!busy)
+                    .accessibilityLabel("Add to Apple Wallet")
+                    .accessibilityIdentifier("native-party-add-wallet")
+                if busy { ProgressView() }
+            }
+            if !message.isEmpty { Text(message).font(.footnote) }
+        }
+        .onAppear { inWallet = NativeAppleWallet.libraryPass(partyID: partyID) }
+        .sheet(isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } })) {
+            if let pending {
+                NativeAddPassSheet(pass: pending) {
+                    self.pending = nil
+                    inWallet = NativeAppleWallet.libraryPass(partyID: partyID)
+                }
+            }
+        }
+    }
+
+    private func add() {
+        guard !busy else { return }
+        let client = NativePartyCommerceScope(sessionStore).client
+        busy = true; message = ""
+        Task { @MainActor in
+            defer { busy = false }
+            do { pending = try await NativePartyCommerceAPI(client: client).walletPass(partyID) }
+            catch { message = "Your pass could not be added to Apple Wallet. Try again." }
+        }
+    }
 }
 
 /// Only UUID retry keys are persisted, never auth, URLs, pass credentials or
@@ -426,6 +536,8 @@ struct NativePartyCommerceControls: View {
     @State private var operation: Task<Void, Never>?
     @ObservedObject private var pushService = NativePushService.shared
     @ObservedObject private var checkoutReturns = NativePartyCheckoutReturns.shared
+    @State private var showPass = false
+    @State private var walletPass: PKPass?
     private var scope: NativePartyCommerceScope { NativePartyCommerceScope(sessionStore) }
     private var current: Bool { loadedScope == scope }
 
@@ -442,6 +554,16 @@ struct NativePartyCommerceControls: View {
                 if let openAuth { Button("Sign in", action: openAuth).frame(minHeight: 44) }
             } else if current, let admission, let offer {
                 Text(admission.statusLabel).font(.headline)
+                if admission.confirmed {
+                    Button(action: openPass) {
+                        Label(walletPass == nil ? "Your pass · show QR" : "Open in Apple Wallet", systemImage: walletPass == nil ? "qrcode" : "wallet.pass")
+                            .font(.subheadline.weight(.semibold))
+                            .padding(.horizontal, 14).padding(.vertical, 8)
+                            .background(Capsule().fill(Color.green.opacity(0.18)))
+                    }
+                    .frame(minHeight: 44)
+                    .accessibilityIdentifier("native-party-pass-chip")
+                }
                 if admission.canRSVP {
                     Button(admission.action == "request-approval" ? "Request host approval" : "Confirm free RSVP") { startRSVP() }
                         .buttonStyle(.borderedProminent).frame(minHeight: 44).disabled(busy)
@@ -499,6 +621,10 @@ struct NativePartyCommerceControls: View {
             }
         }
         .disabled(busy)
+        .sheet(isPresented: $showPass, onDismiss: { walletPass = NativeAppleWallet.libraryPass(partyID: partyID) }) {
+            NavigationView { NativePartyPersonalPassView(partyID: partyID) }.environmentObject(sessionStore)
+        }
+        .onAppear { walletPass = NativeAppleWallet.libraryPass(partyID: partyID) }
         .task(id: NativePartyCommerceLoadKey(scope: scope, revision: revision, partyID: partyID)) { await load() }
         .onChange(of: scenePhase) { phase in if phase == .active { refresh() } }
         .task(id: checkoutReturns.outcome(for: partyID)) { await followCheckoutReturn() }
@@ -592,6 +718,10 @@ struct NativePartyCommerceControls: View {
             message = "Admission and availability could not be checked. Refresh before purchasing."
         }
     }
+    private func openPass() {
+        if let pass = NativeAppleWallet.libraryPass(partyID: partyID) { NativeAppleWallet.open(pass) }
+        else { showPass = true }
+    }
     private func startRSVP() {
         guard !busy, current, admission?.canRSVP == true, let userID = scope.userID else { return }
         let captured = scope, request = generation.id
@@ -602,6 +732,8 @@ struct NativePartyCommerceControls: View {
                 try await NativePartyCommerceAPI(client: captured.client).rsvp(partyID, key: key)
                 guard !Task.isCancelled, generation.accepts(request, captured: captured, current: scope) else { return }
                 await load()
+                // A request awaiting host approval is not admission, so only a confirmed RSVP shows the pass.
+                if admission?.confirmed == true { showPass = true }
                 await NativePushService.shared.offerReminderPrompt(signedIn: captured.signedIn)
             } catch {
                 guard !Task.isCancelled, generation.accepts(request, captured: captured, current: scope) else { return }
@@ -1196,6 +1328,7 @@ struct NativePartyPersonalPassView: View {
                             .accessibilityLabel("Your personal admission QR. Show this to the host at the door.")
                         Text("For your admission only. Keep this pass private. Table purchases and claims are listed separately in My parties.").font(.subheadline)
                     }
+                    if admission.confirmed { NativeAppleWalletControl(partyID: partyID) }
                 } else if message.isEmpty { ProgressView("Verifying your pass…") }
                 if !message.isEmpty { Text(message) }
                 if loadedScope == scope, scope.signedIn, ledgerReady {

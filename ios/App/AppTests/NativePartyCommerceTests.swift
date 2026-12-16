@@ -757,4 +757,11 @@ struct NativePartyMusicTests {
         let silent = NativePartyDraftInput(templateID: .listeningParty, title: "Afro Night", tagline: "", startsAt: start, venueName: "Aster Room", capacity: 40, accessMode: .freeRSVP, requiredMembershipTier: .green, audienceCircleIDs: [], itinerary: [], ticketTiers: [], cohosts: [], templateConfiguration: .listeningParty(.listeningSession), music: draft.music)
         #expect(silent.rpcInput["music"] == nil)
     }
+
+    @Test func appleWalletFindsOnlyThisPartysBytspotPass() {
+        #expect(NativeAppleWallet.matches(passTypeIdentifier: "pass.com.bytspot.app", userInfo: ["partyId": "party-1"], partyID: "party-1"))
+        #expect(!NativeAppleWallet.matches(passTypeIdentifier: "pass.com.bytspot.app", userInfo: ["partyId": "party-2"], partyID: "party-1"))
+        #expect(!NativeAppleWallet.matches(passTypeIdentifier: "pass.com.example.other", userInfo: ["partyId": "party-1"], partyID: "party-1"))
+        #expect(!NativeAppleWallet.matches(passTypeIdentifier: "pass.com.bytspot.app", userInfo: nil, partyID: "party-1"))
+    }
 }

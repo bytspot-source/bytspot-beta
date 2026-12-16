@@ -959,4 +959,32 @@ final class NativePlanTimelineTests: XCTestCase {
         let area = try XCTUnwrap(NativePlanDisplay.rideDropoff(plan))
         XCTAssertEqual([area.name, String(area.latitude)], ["Midtown", "33.77"])
     }
+
+    func testStartPlanSendsItsRidesAndCarsWithTheCreate() throws {
+        let midtown = try XCTUnwrap(NativePlanPlace(label: "Midtown", latitude: 33.78, longitude: -84.38))
+        var ride = NativePlanDraftHandoff(kind: .ride, provider: "uber", dropoff: NativeValetPlace(name: "Lucian", subtitle: "", latitude: 33.77, longitude: -84.39))
+        let car = NativePlanDraftHandoff(kind: .car, provider: "turo", dropoff: nil)
+        XCTAssertEqual(ride.title(area: midtown), "Ride to Lucian · Uber")
+        XCTAssertEqual(car.title(area: midtown), "Car near Midtown · Turo")
+        XCTAssertEqual(car.title(area: nil), "Car pickup · Turo")
+
+        let plain = NativePlanContract.createRequest(idempotencyKey: "k", title: "T", intent: "I", startsAt: nil, partySize: nil, needs: [], bookableSelections: [])
+        XCTAssertEqual(plain.path, "/trpc/plans.create", "a plan with nothing chosen keeps the plain create")
+        XCTAssertNil(plain.input["handoffs"])
+
+        ride.booked = true
+        ride.bookedFor = Date(timeIntervalSince1970: 1_766_190_600)
+        let request = NativePlanContract.createRequest(idempotencyKey: "k", title: "T", intent: "I", startsAt: nil, partySize: nil, needs: [],
+                                                       bookableSelections: [], place: midtown, handoffs: [ride, car])
+        XCTAssertEqual(request.path, "/trpc/plans.createWithBookables", "lines are created with the plan in one write")
+        XCTAssertEqual((request.input["bookableSelections"] as? [Any])?.count, 0)
+        let lines = try XCTUnwrap(request.input["handoffs"] as? [[String: Any]])
+        XCTAssertEqual(lines.map { $0["provider"] as? String }, ["uber", "turo"])
+        XCTAssertEqual(lines[0]["kind"] as? String, "ride")
+        XCTAssertEqual((lines[0]["dropoff"] as? [String: Any])?["label"] as? String, "Lucian")
+        XCTAssertEqual(lines[0]["booked"] as? Bool, true)
+        XCTAssertEqual(lines[0]["bookedFor"] as? String, "2025-12-20T00:30:00Z")
+        XCTAssertNil(lines[1]["dropoff"], "a car names no drop-off")
+        XCTAssertNil(lines[1]["booked"])
+    }
 }

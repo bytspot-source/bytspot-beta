@@ -247,6 +247,12 @@ enum NativePlanTransport: String, CaseIterable {
 
     var title: String { self == .ride ? "Ride" : "Car pickup" }
 
+    static func providerName(_ id: String) -> String {
+        if id == "uber" { return "Uber" }
+        if id == "lyft" { return "Lyft" }
+        return carProviders.first { $0.id == id }?.name ?? id.capitalized
+    }
+
     struct CarProvider { let id: String; let name: String; let detail: String }
     static let carProviders: [CarProvider] = [
         .init(id: "turo", name: "Turo", detail: "Cars from local hosts"),
@@ -354,9 +360,44 @@ struct NativeDiscoverPlanSelection: Identifiable, Equatable {
 }
 
 /// In-memory only. Opening or cancelling a picker never issues a write.
+/// A ride or car chosen while starting a Plan. It becomes a Plan line when the Plan is created.
+struct NativePlanDraftHandoff: Equatable, Identifiable {
+    let id = UUID()
+    let kind: NativePlanTransport
+    let provider: String
+    /// Only a ride has one.
+    let dropoff: NativeValetPlace?
+    /// The guest's own word that they booked it during Start plan.
+    var bookedFor: Date?
+    var booked = false
+
+    var providerName: String { NativePlanTransport.providerName(provider) }
+
+    func title(area: NativePlanPlace?) -> String {
+        if kind == .ride, let dropoff { return "Ride to \(dropoff.name) · \(providerName)" }
+        if let area, area.label != NativePlanPlace.fallbackLabel { return "Car near \(area.label) · \(providerName)" }
+        return "Car pickup · \(providerName)"
+    }
+
+    var input: [String: Any] {
+        var line: [String: Any] = ["kind": kind.rawValue, "provider": provider]
+        if kind == .ride, let dropoff {
+            line["dropoff"] = ["label": NativePlanDisplay.clamped(dropoff.name, utf16Limit: 80), "latitude": dropoff.latitude, "longitude": dropoff.longitude]
+        }
+        if booked {
+            line["booked"] = true
+            if let bookedFor { line["bookedFor"] = ISO8601DateFormatter().string(from: bookedFor) }
+        }
+        return line
+    }
+}
+
 struct NativePlanBookableDraft: Equatable {
     static let limit = 12
+    static let handoffLimit = 4
     private(set) var offerings: [NativePlanBookableOffering] = []
+    /// Rides and cars chosen while starting a Plan.
+    var handoffs: [NativePlanDraftHandoff] = []
     var selections: [NativePlanBookableSelection] { offerings.map(\.selection) }
     func contains(_ offering: NativePlanBookableOffering) -> Bool {
         selections.contains(offering.selection)
@@ -946,15 +987,17 @@ enum NativePlanContract {
     static func createRequest(
         idempotencyKey: String, title: String, intent: String, startsAt: Date?,
         partySize: Int?, needs: Set<String>, bookableSelections: [NativePlanBookableSelection],
-        place: NativePlanPlace? = nil
+        place: NativePlanPlace? = nil, handoffs: [NativePlanDraftHandoff] = []
     ) -> NativePlanWriteRequest {
         var input = createInput(idempotencyKey: idempotencyKey, title: title, intent: intent,
                                 startsAt: startsAt, partySize: partySize, needs: needs, place: place)
         let selections = selectionInput(bookableSelections)
         // Preserve the existing no-selection create contract. Selected creation
         // is ONE atomic write, never create followed by a series of attaches.
-        if !selections.isEmpty { input["bookableSelections"] = selections }
-        return NativePlanWriteRequest(path: selections.isEmpty ? "/trpc/plans.create" : "/trpc/plans.createWithBookables", input: input)
+        let selected = !selections.isEmpty || !handoffs.isEmpty
+        if selected { input["bookableSelections"] = selections }
+        if !handoffs.isEmpty { input["handoffs"] = handoffs.map(\.input) }
+        return NativePlanWriteRequest(path: selected ? "/trpc/plans.createWithBookables" : "/trpc/plans.create", input: input)
     }
 
     static func addRequest(planID: String, selections: [NativePlanBookableSelection]) -> NativePlanWriteRequest {
@@ -1286,6 +1329,15 @@ enum NativePlanDisplay {
             return NativeValetPlace(name: destination.name, subtitle: destination.address ?? "", latitude: destination.lat, longitude: destination.lng)
         }
         guard let place = plan.place else { return nil }
+        return NativeValetPlace(name: place.label, subtitle: "", latitude: place.latitude, longitude: place.longitude)
+    }
+
+    /// The same rule while starting a Plan: the first picked stop with a known place, else the Plan's place.
+    static func rideDropoff(stops: [NativePlanBookableOffering], place: NativePlanPlace?) -> NativeValetPlace? {
+        if let stop = stops.first(where: { $0.latitude != nil && $0.longitude != nil }), let lat = stop.latitude, let lng = stop.longitude {
+            return NativeValetPlace(name: stop.title, subtitle: stop.subtitle ?? "", latitude: lat, longitude: lng)
+        }
+        guard let place else { return nil }
         return NativeValetPlace(name: place.label, subtitle: "", latitude: place.latitude, longitude: place.longitude)
     }
 
@@ -2226,15 +2278,13 @@ private struct NativePlanBookablesPickerSheet: View {
                     .buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
                     .accessibilityIdentifier("native-plan-bookables-category-\(option.rawValue)")
                 }
-                if planID != nil {
-                    ForEach(NativePlanTransport.allCases, id: \.self) { option in
-                        let selected = transport == option
-                        Button {
-                            transport = option; handoffMessage = nil; searchFocused = false
-                        } label: { railPill(option.title, selected: selected) }
-                        .buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
-                        .accessibilityIdentifier("native-plan-bookables-transport-\(option.rawValue)")
-                    }
+                ForEach(NativePlanTransport.allCases, id: \.self) { option in
+                    let selected = transport == option
+                    Button {
+                        transport = option; handoffMessage = nil; searchFocused = false
+                    } label: { railPill(option.title, selected: selected) }
+                    .buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
+                    .accessibilityIdentifier("native-plan-bookables-transport-\(option.rawValue)")
                 }
             }
         }.accessibilityIdentifier("native-plan-bookables-category")
@@ -2284,7 +2334,9 @@ private struct NativePlanBookablesPickerSheet: View {
         if let handoffMessage {
             Text(handoffMessage).font(.subheadline).foregroundColor(NativeTheme.amber).fixedSize(horizontal: false, vertical: true)
         }
-        Text("It's added to your plan as Not booked. Bytspot can't see bookings made there, so you can mark it booked when you're back.")
+        Text(planID == nil && option == .car
+             ? "It's added to your plan as Not booked. Once the plan is created, Book on opens the site, and you can mark it booked."
+             : "It's added to your plan as Not booked. Bytspot can't see bookings made there, so you can mark it booked when you're back.")
             .font(.footnote).foregroundColor(NativeTheme.textSecondary).fixedSize(horizontal: false, vertical: true)
     }
 
@@ -2293,8 +2345,23 @@ private struct NativePlanBookablesPickerSheet: View {
         return NativePlanAPI(client: BytspotAPIClient().pinned(to: credential))
     }
 
+    /// Start plan keeps the line with the draft; the Plan is created with it.
+    private func draftHandoff(_ line: NativePlanDraftHandoff) -> Bool {
+        guard planID == nil else { return false }
+        guard draft.handoffs.count < NativePlanBookableDraft.handoffLimit else {
+            handoffMessage = "You can add up to \(NativePlanBookableDraft.handoffLimit) rides or cars while starting a plan."
+            return true
+        }
+        draft.handoffs.append(line)
+        onSelected(draft)
+        if line.kind == .ride { onHandoffAdded?(line.id.uuidString) }
+        close()
+        return true
+    }
+
     private func addRide(provider: String, dropoff: NativeValetPlace) {
         showRide = false
+        if draftHandoff(.init(kind: .ride, provider: provider, dropoff: dropoff)) { return }
         guard let planID, let api = handoffAPI(), !handoffBusy else { return }
         handoffBusy = true; handoffMessage = nil
         Task { @MainActor in
@@ -2309,6 +2376,7 @@ private struct NativePlanBookablesPickerSheet: View {
     }
 
     private func addCar(_ provider: String) {
+        if draftHandoff(.init(kind: .car, provider: provider, dropoff: nil)) { return }
         guard let planID, let api = handoffAPI(), !handoffBusy else { return }
         handoffBusy = true; handoffMessage = nil
         Task { @MainActor in
@@ -4790,6 +4858,11 @@ struct NativePlanCreateSheet: View {
     @State private var step = NativePlanCreationStep.idea
     @State private var submission = NativePlanWriteDraft()
     @State private var bookableDraft = NativePlanBookableDraft()
+    @Environment(\.scenePhase) private var scenePhase
+    /// A ride opened from Start plan, asked about once the guest is back.
+    @State private var pendingDraftRide: UUID?
+    @State private var askDraftRide: NativePlanDraftHandoff?
+    @State private var recordingDraftRide: NativePlanDraftHandoff?
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
@@ -4887,7 +4960,9 @@ struct NativePlanCreateSheet: View {
             case .stops:
                 // No planID: the picker edits its own copy; only Done returns it.
                 NativePlanBookablesPickerSheet(sessionStore: sessionStore, initialDraft: bookableDraft, planPlace: place, planTitle: ideaDraft.name,
-                                               initialCategory: ideaDraft.tile.stopCategory?.rawValue) {
+                                               initialCategory: ideaDraft.tile.stopCategory?.rawValue,
+                                               rideDropoff: NativePlanDisplay.rideDropoff(stops: bookableDraft.offerings, place: place),
+                                               onHandoffAdded: { pendingDraftRide = UUID(uuidString: $0) }) {
                     bookableDraft = $0
                 }
             case .types, .needs:
@@ -4895,6 +4970,31 @@ struct NativePlanCreateSheet: View {
             }
         }
         .task(id: place) { await adoptPlaceTimeZone() }
+        .onChange(of: scenePhase) { phase in
+            guard phase == .active, let id = pendingDraftRide else { return }
+            pendingDraftRide = nil
+            askDraftRide = bookableDraft.handoffs.first { $0.id == id && !$0.booked }
+        }
+        .confirmationDialog(
+            askDraftRide.map { "Did you book \($0.title(area: place))?" } ?? "",
+            isPresented: Binding(get: { askDraftRide != nil }, set: { if !$0 { askDraftRide = nil } }),
+            titleVisibility: .visible,
+            presenting: askDraftRide
+        ) { line in
+            Button("Yes, I booked it") { recordingDraftRide = line }
+            Button("No", role: .cancel) {}
+        } message: { line in
+            Text("Bytspot can't see bookings made on \(line.providerName), so this only notes it on your Plan.")
+        }
+        .sheet(item: $recordingDraftRide) { line in
+            NativePlanGuestBookingSheet(title: line.title(area: place), provider: line.providerName,
+                                        suggested: setsTime ? startsAt : Date()) { bookedFor in
+                recordingDraftRide = nil
+                guard let index = bookableDraft.handoffs.firstIndex(where: { $0.id == line.id }) else { return }
+                bookableDraft.handoffs[index].booked = true
+                bookableDraft.handoffs[index].bookedFor = bookedFor
+            }
+        }
     }
 
     /// A Plan's times are its place's clock times: 7 PM picked before choosing Los Angeles stays 7 PM there.
@@ -5009,9 +5109,10 @@ struct NativePlanCreateSheet: View {
     }
 
     @ViewBuilder private func stopRows(removable: Bool) -> some View {
-        if bookableDraft.offerings.isEmpty {
+        if bookableDraft.offerings.isEmpty && bookableDraft.handoffs.isEmpty {
             Text("No stops yet. You can add one later.").font(.subheadline).foregroundColor(secondaryInk)
         } else {
+            handoffRows(removable: removable)
             ForEach(bookableDraft.offerings, id: \.selection.id) { stop in
                 HStack(spacing: 12) {
                     Image(systemName: "mappin.and.ellipse").foregroundColor(NativeTheme.cyan).accessibilityHidden(true)
@@ -5036,6 +5137,27 @@ struct NativePlanCreateSheet: View {
                     }
                 }.padding(12).background(cardBackground)
             }
+        }
+    }
+
+    @ViewBuilder private func handoffRows(removable: Bool) -> some View {
+        ForEach(bookableDraft.handoffs) { line in
+            HStack(spacing: 12) {
+                Image(systemName: line.kind == .ride ? "car.fill" : "car.side.fill").foregroundColor(NativeTheme.cyan).accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(line.title(area: place)).font(.headline)
+                    Text("\(NativePlanDisplay.needLabel("mobility")) · \(line.booked ? "Booked (by you)" : NativePlanDisplay.unbookedLabel)")
+                        .font(.footnote).foregroundColor(secondaryInk)
+                }.accessibilityElement(children: .combine)
+                Spacer(minLength: 0)
+                if removable {
+                    Button { bookableDraft.handoffs.removeAll { $0.id == line.id } } label: {
+                        Image(systemName: "minus.circle").frame(width: 44, height: 44)
+                    }
+                    .accessibilityLabel("Remove \(line.title(area: place))")
+                    .accessibilityIdentifier("native-plan-handoff-remove-\(line.provider)")
+                }
+            }.padding(12).background(cardBackground)
         }
     }
 
@@ -5180,7 +5302,8 @@ struct NativePlanCreateSheet: View {
                 HStack {
                     sectionHeader("Itinerary")
                     Spacer()
-                    Text("\(bookableDraft.offerings.count) \(bookableDraft.offerings.count == 1 ? "stop" : "stops")")
+                    let count = bookableDraft.offerings.count + bookableDraft.handoffs.count
+                    Text("\(count) \(count == 1 ? "stop" : "stops")")
                         .font(.footnote).foregroundColor(secondaryInk)
                 }
                 stopRows(removable: false)
@@ -5369,7 +5492,8 @@ struct NativePlanCreateSheet: View {
         guard let request = submission.begin(NativePlanContract.createRequest(
             idempotencyKey: idempotencyKey, title: ideaDraft.name, intent: ideaDraft.idea,
             startsAt: setsTime ? startsAt : nil, partySize: setsPartySize ? partySize : nil,
-            needs: ideaDraft.needs, bookableSelections: bookableDraft.selections, place: place
+            needs: ideaDraft.needs, bookableSelections: bookableDraft.selections, place: place,
+            handoffs: bookableDraft.handoffs
         )) else { return }
         onSavingChanged(true)
         let api = NativePlanAPI(client: BytspotAPIClient().pinned(to: owner.credential))

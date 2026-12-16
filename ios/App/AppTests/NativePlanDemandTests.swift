@@ -920,4 +920,43 @@ final class NativePlanTimelineTests: XCTestCase {
         XCTAssertEqual(points.keys.sorted(), ["a"])
         XCTAssertEqual(points["a"]?.latitude, 33.78)
     }
+
+    func testARideOrCarLineBooksOnlyOnItsOwnProvider() {
+        var ride = NativePlan.Item(id: "r1", needKind: "mobility", title: "Ride to Lucian · Lyft", partyId: nil, coffeeReservationId: nil,
+                                   capability: "details", status: "available", reservation: nil)
+        ride.handoff = .init(kind: "ride", provider: "lyft", label: "Lyft", url: "https://ride.lyft.com/u?id=lyft&destination%5Blatitude%5D=33.78")
+        XCTAssertEqual(NativePlanDisplay.stopBooking(ride, details: nil)?.title, "Book on Lyft")
+        XCTAssertEqual(NativePlanDisplay.itemOptions(ride, isCreator: true, canEdit: true), [.markBooked, .remove])
+
+        ride.guestBooking = .init(reportedAt: "2026-12-16T19:00:00Z", bookedFor: "2026-12-20T00:30:00Z")
+        XCTAssertNil(NativePlanDisplay.stopBooking(ride, details: nil), "a reported ride is not offered again")
+        XCTAssertEqual(NativePlanDisplay.itemStatusLabel(ride, isCreator: true), "Booked (by you)")
+
+        var spoofed = ride
+        spoofed.guestBooking = nil
+        spoofed.handoff = .init(kind: "ride", provider: "lyft", label: "Lyft", url: "https://evil.example/u")
+        XCTAssertNil(NativePlanDisplay.stopBooking(spoofed, details: nil), "a link off the provider's host is never a button")
+        spoofed.handoff = .init(kind: "car", provider: "turo", label: "Turo", url: "http://turo.com/us/en/search")
+        XCTAssertNil(NativePlanDisplay.stopBooking(spoofed, details: nil), "only HTTPS")
+        spoofed.handoff = .init(kind: "car", provider: "empower", label: "Empower", url: "https://turo.com/us/en/search")
+        XCTAssertNil(NativePlanDisplay.stopBooking(spoofed, details: nil), "an unknown provider has no host")
+    }
+
+    func testARideStartsAtThePlansFirstPlaceThenItsArea() throws {
+        let stop = NativePlan.Item(id: "s1", needKind: "dining", title: "Lucian", partyId: nil, coffeeReservationId: nil,
+                                   capability: "details", status: "available", reservation: nil,
+                                   destination: .init(name: "Lucian", address: "1 Peachtree", lat: 33.78, lng: -84.38))
+        var plan = NativePlan(id: "p1", title: "Friday", intent: "Out", creatorUserId: "u1", startsAt: nil, endsAt: nil, areaLabel: "Midtown",
+                              partySize: nil, needs: [], lifecycle: "proposed", state: "proposed",
+                              readiness: .init(going: 1, maybe: 0, pending: 0, declined: 0, total: 1),
+                              openNeeds: [], participants: [], items: [stop], joinToken: nil, latitude: 33.77, longitude: -84.39)
+        XCTAssertEqual(try XCTUnwrap(NativePlanDisplay.rideDropoff(plan)).name, "Lucian")
+
+        plan = NativePlan(id: "p1", title: "Friday", intent: "Out", creatorUserId: "u1", startsAt: nil, endsAt: nil, areaLabel: "Midtown",
+                          partySize: nil, needs: [], lifecycle: "proposed", state: "proposed",
+                          readiness: .init(going: 1, maybe: 0, pending: 0, declined: 0, total: 1),
+                          openNeeds: [], participants: [], items: [], joinToken: nil, latitude: 33.77, longitude: -84.39)
+        let area = try XCTUnwrap(NativePlanDisplay.rideDropoff(plan))
+        XCTAssertEqual([area.name, String(area.latitude)], ["Midtown", "33.77"])
+    }
 }

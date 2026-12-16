@@ -10034,6 +10034,18 @@ private enum NativeRideHandoff {
     }
 }
 
+/// Get a ride for a Plan: the same sheet, reporting the app the guest opened
+/// and where the ride drops off so the Plan can list it.
+struct NativePlanRideSheet: View {
+    let dropoff: NativeValetPlace?
+    let onHandoff: (String, NativeValetPlace) -> Void
+
+    var body: some View {
+        NativeValetPremiumRideSheet(openNativeTab: { _ in }, openNativeAccess: {}, openNativeAuth: {},
+                                    initialDropoff: dropoff, onHandoff: onHandoff)
+    }
+}
+
 private enum NativeValetRideState: Equatable {
     case intro, serviceSelection, routeEntry, quoting, quoteReady, requesting, requestReceived, tracking, cancelled, failed
 }
@@ -11501,6 +11513,10 @@ private struct NativeValetPremiumRideSheet: View {
     let openNativeTab: (BytspotNativeTab) -> Void
     let openNativeAccess: () -> Void
     let openNativeAuth: () -> Void
+    /// Where the drop-off starts when no venue opened the sheet.
+    var initialDropoff: NativeValetPlace? = nil
+    /// Told which app opened and where it drops off, once the handoff succeeds.
+    var onHandoff: ((String, NativeValetPlace) -> Void)? = nil
     @Environment(\.dismiss) private var dismiss
     @EnvironmentObject private var sessionStore: BytspotSessionStore
     @State private var state: NativeValetRideState = .intro
@@ -11561,6 +11577,8 @@ private struct NativeValetPremiumRideSheet: View {
     private func prepareRideHandoff() {
         if let venue = initialVenue, venue.hasKnownCoordinates, dropoffPlace == nil {
             apply(NativeValetPlace(name: venue.name, subtitle: venue.address, latitude: venue.latitude, longitude: venue.longitude), to: .dropoff)
+        } else if let initialDropoff, dropoffPlace == nil {
+            apply(initialDropoff, to: .dropoff)
         }
         if pickupPlace == nil { currentLocation.requestCurrentLocation() }
     }
@@ -11795,6 +11813,7 @@ private struct NativeValetPremiumRideSheet: View {
         }
         if NativeRideHandoff.open(provider, route: rideAppRoute) {
             statusMessage = NativeRideHandoff.handoffMessage
+            if let dropoffPlace { onHandoff?(provider.rawValue, dropoffPlace) }
         } else {
             statusMessage = NativeRideHandoff.unavailableMessage
         }

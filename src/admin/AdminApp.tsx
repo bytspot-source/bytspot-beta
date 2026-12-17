@@ -1795,6 +1795,85 @@ function FeeRateCard({ scope, title, appliesTo, bytspotPaysCardFee }: { scope: F
   );
 }
 
+interface HostBandHolding {
+  hostUserId: string;
+  email: string;
+  name: string | null;
+  total: number;
+  active: number;
+  lost: number;
+  ranges: string[];
+}
+
+/** Bands and event fobs for hosts' own parties, assigned to a member by their account email. */
+function HostBandsTab() {
+  const [hosts, setHosts] = useState<HostBandHolding[] | null>(null);
+  const [email, setEmail] = useState('');
+  const [from, setFrom] = useState('');
+  const [to, setTo] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    try {
+      const result = await trpc.admin.hostBands.list.query();
+      setHosts(result.hosts);
+    } catch (err) {
+      setError(errorText(err));
+      setHosts([]);
+    }
+  }, []);
+  useEffect(() => { void load(); }, [load]);
+
+  const run = async (release: boolean) => {
+    const range = { email: email.trim(), from: from.trim(), to: to.trim() || from.trim() };
+    if (!range.email || !range.from) { setError('Enter the host\'s email and the first band number, like BYT424-0301.'); return; }
+    setBusy(true); setError(null); setNote(null);
+    try {
+      if (release) {
+        const result = await trpc.admin.hostBands.release.mutate(range);
+        setNote(`Took back ${result.released}.${result.kept ? ` ${result.kept} already set up or lost, so kept.` : ''}`);
+      } else {
+        const result = await trpc.admin.hostBands.assign.mutate(range);
+        setNote(`Assigned ${result.added}.${result.alreadyHere ? ` ${result.alreadyHere} were already theirs.` : ''}`);
+      }
+      setFrom(''); setTo('');
+      await load();
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="admin-stack">
+      <Card>
+        <div className="admin-stack">
+          <p className="admin-strong">Assign bands to a host</p>
+          <p className="admin-small">For a member hosting their own parties. They set each one up as a band or an event fob in Party Control. A band held by a business can't be given to a host.</p>
+          <div className="admin-inline">
+            <input className={input} type="email" placeholder="Host's account email" value={email} onChange={(e) => setEmail(e.target.value)} />
+            <input className={input} placeholder="First band, e.g. BYT424-0301" value={from} onChange={(e) => setFrom(e.target.value)} />
+            <input className={input} placeholder="Last band, e.g. BYT424-0400" value={to} onChange={(e) => setTo(e.target.value)} />
+            <Button kind="quiet" disabled={busy} onClick={() => run(false)}>Assign bands</Button>
+            <Button kind="quiet" disabled={busy} onClick={() => run(true)}>Take back</Button>
+          </div>
+          {note && <p className="admin-small">{note}</p>}
+          {error && <p className="admin-warn">{error}</p>}
+        </div>
+      </Card>
+      {hosts === null ? <p className="admin-small">Loading…</p> : hosts.length === 0 ? <p className="admin-small">No host has bands yet.</p> : hosts.map((host) => (
+        <Card key={host.hostUserId}>
+          <p className="admin-strong">{host.name?.trim() || host.email}</p>
+          <p className="admin-small">{host.email} · Bands: {host.total} ({host.active} set up, {host.lost} lost) · {host.ranges.join(', ')}</p>
+        </Card>
+      ))}
+    </div>
+  );
+}
+
 function FeesTab() {
   return (
     <div className="admin-stack">
@@ -1827,7 +1906,7 @@ function Dashboard() {
 export default function AdminApp() {
   const [signedIn, setSignedIn] = useState(() => Boolean(localStorage.getItem(TOKEN_KEY)));
   const [access, setAccess] = useState<'checking' | 'ok' | string>('checking');
-  const [tab, setTab] = useState<'places' | 'vendors' | 'reports' | 'fees' | 'growth'>('places');
+  const [tab, setTab] = useState<'places' | 'vendors' | 'hostBands' | 'reports' | 'fees' | 'growth'>('places');
   const [awaiting, setAwaiting] = useState(0);
   const [openReports, setOpenReports] = useState(0);
 
@@ -1872,6 +1951,7 @@ export default function AdminApp() {
                 <Button kind={tab === 'vendors' ? 'primary' : 'quiet'} onClick={() => setTab('vendors')}>
                   Vendors{awaiting > 0 ? ` (${awaiting} waiting)` : ''}
                 </Button>
+                <Button kind={tab === 'hostBands' ? 'primary' : 'quiet'} onClick={() => setTab('hostBands')}>Host bands</Button>
                 <Button kind={tab === 'reports' ? 'primary' : 'quiet'} onClick={() => setTab('reports')}>
                   Reports{openReports > 0 ? ` (${openReports} open)` : ''}
                 </Button>
@@ -1879,6 +1959,7 @@ export default function AdminApp() {
                 <Button kind={tab === 'growth' ? 'primary' : 'quiet'} onClick={() => setTab('growth')}>Growth</Button>
               </nav>
               {tab === 'places' ? <PlacesTab /> : tab === 'vendors' ? <VendorsTab onCount={setAwaiting} />
+                : tab === 'hostBands' ? <HostBandsTab />
                 : tab === 'reports' ? <ReportsTab onCount={setOpenReports} /> : tab === 'growth' ? <GrowthTab /> : <FeesTab />}
             </>
           )}

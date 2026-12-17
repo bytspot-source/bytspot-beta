@@ -176,4 +176,32 @@ final class NativeSecureBandTests: XCTestCase {
         XCTAssertFalse(NativeBandTapScreen.showsSecureAction(vendorSignedIn: false, vendorSessionPersists: true))
         XCTAssertTrue(NativeBandTapScreen.showsSecureAction(vendorSignedIn: true, vendorSessionPersists: true))
     }
+
+    private func hostBand(_ state: String, form: String = "band", holder: String? = nil, party: String? = nil, secured: Bool = true) -> NativeHostBand {
+        NativeHostBand(id: "hb-1", serial: "BYT424-0301", form: form, state: state, holder: holder, partyTitle: party, linkedUntil: nil, secured: secured)
+    }
+
+    func testHostBandsReadAsTheHostNeedsThem() {
+        XCTAssertEqual(hostBand("assigned").statusLabel, "Not set up")
+        XCTAssertEqual(hostBand("active").statusLabel, "Ready")
+        XCTAssertEqual(hostBand("active", secured: false).statusLabel, "Ready · not secured")
+        XCTAssertEqual(hostBand("active", holder: "Ada", party: "First Listen").statusLabel, "With Ada · First Listen")
+        XCTAssertEqual(hostBand("lost").statusLabel, "Lost")
+        XCTAssertEqual(hostBand("active", form: "event_fob").formLabel, "Event fob")
+        XCTAssertEqual(NativeHostBandForm.allCases.map(\.rawValue), ["band", "event_fob"], "a host sets up only bands and event fobs")
+    }
+
+    func testABandTapSaysWhetherTheGuestIsInNowOrAlready() {
+        XCTAssertEqual(NativeHostBandsAPI.doorText(.init(status: "checked-in", guestName: "Ada", checkedInAt: nil)), "Checked in Ada.")
+        XCTAssertEqual(NativeHostBandsAPI.doorText(.init(status: "already-in", guestName: "Ada", checkedInAt: nil)), "Ada is already in.")
+        let again = NativeHostBandsAPI.doorText(.init(status: "already-in", guestName: "Ada", checkedInAt: "2026-12-20T02:41:00.000Z"))
+        XCTAssertTrue(again.hasPrefix("Ada is already in, since "), again)
+    }
+
+    func testAHostBandRefusalShowsTheServersWords() {
+        let body = #"{"error":{"message":"BYT424-0301 is linked to another guest. Give this guest another band","code":-32603}}"#
+        XCTAssertEqual(NativeHostBandsAPI.message(for: BytspotAPIClient.APIError.server(status: 409, body: body)),
+                       "BYT424-0301 is linked to another guest. Give this guest another band")
+        XCTAssertEqual(NativeHostBandsAPI.message(for: SecureBandError.tagLost), SecureBandError.holdStill)
+    }
 }

@@ -118,11 +118,12 @@ final class NativeSecureBandReader: NSObject, NFCTagReaderSessionDelegate {
         Task { await secure(tag, in: session) }
     }
 
-    private func secure(_ tag: NFCTag, in session: NFCTagReaderSession) async {
+    /// Connects to the tapped item and reads the link it gives now, or says why it can't.
+    static func open(_ tag: NFCTag, in session: NFCTagReaderSession, noLink: String = NativeSecureBandReader.noLink) async -> NativeBandTagOpening {
         do {
             try await session.connect(to: tag)
         } catch {
-            return fail(SecureBandError.holdStill, in: session)
+            return .failed(SecureBandError.holdStill)
         }
         let uid: Data
         let ndef: NFCNDEFTag
@@ -145,15 +146,24 @@ final class NativeSecureBandReader: NSObject, NFCTagReaderSessionDelegate {
                 return body + Data([sw1, sw2])
             }
         default:
-            return fail(Self.notBytspot, in: session)
+            return .failed(notBytspot)
         }
         session.alertMessage = "Hold the band still…"
-        guard let link = await Self.link(on: ndef) else { return fail(Self.noLink, in: session) }
-        let relay = SecureBandRelay(send: send, post: api.secure, progress: { round in
+        guard let link = await link(on: ndef) else { return .failed(noLink) }
+        return .opened(NativeBandTag(link: link, uid: uid.secureBandHex, send: send))
+    }
+
+    private func secure(_ tag: NFCTag, in session: NFCTagReaderSession) async {
+        let item: NativeBandTag
+        switch await Self.open(tag, in: session) {
+        case .failed(let message): return fail(message, in: session)
+        case .opened(let opened): item = opened
+        }
+        let relay = SecureBandRelay(send: item.send, post: api.secure, progress: { round in
             session.alertMessage = round == 1 ? "Hold the band still…" : "Securing… keep holding it still."
         })
         do {
-            let band = try await relay.run(band: link, uid: uid.secureBandHex)
+            let band = try await relay.run(band: item.link, uid: item.uid)
             session.alertMessage = "Secured \(band.serial)"
             session.invalidate()
             await onSecured(band)
@@ -171,6 +181,95 @@ final class NativeSecureBandReader: NSObject, NFCTagReaderSessionDelegate {
     static func link(on tag: NFCNDEFTag) async -> String? {
         guard let message = try? await tag.readNDEF() else { return nil }
         return message.records.lazy.compactMap { $0.wellKnownTypeURIPayload()?.absoluteString }.first
+    }
+}
+
+/// One tapped item: the link it gives now, with its fresh code, its UID, and a
+/// way to send it APDUs while it is held.
+struct NativeBandTag {
+    let link: String
+    let uid: String
+    let send: (Data) async throws -> Data
+}
+
+enum NativeBandTagOpening {
+    case opened(NativeBandTag)
+    case failed(String)
+}
+
+/// Lets the work done during a tap update the system sheet's text.
+struct NativeBandProgress {
+    let say: (String) -> Void
+}
+
+/// Party Control's reader: one tap of a host's band, then `handle` does the
+/// rest while it is held, and its answer closes the system sheet. `onDone`
+/// gets that answer, or the failure, or neither when the host cancels.
+final class NativeHostBandReader: NSObject, NFCTagReaderSessionDelegate {
+    static let noLink = "This item has no Bytspot link on it."
+
+    private let prompt: String
+    private let handle: (NativeBandTag, NativeBandProgress) async throws -> String
+    private let onDone: @MainActor (String?, String?) -> Void
+    private var session: NFCTagReaderSession?
+    private var finished = false
+
+    init(prompt: String,
+         handle: @escaping (NativeBandTag, NativeBandProgress) async throws -> String,
+         onDone: @escaping @MainActor (String?, String?) -> Void) {
+        self.prompt = prompt
+        self.handle = handle
+        self.onDone = onDone
+    }
+
+    func begin() {
+        guard NativeSecureBandReader.isAvailable, let session = NFCTagReaderSession(pollingOption: .iso14443, delegate: self, queue: nil) else { return }
+        session.alertMessage = prompt
+        self.session = session
+        session.begin()
+    }
+
+    func tagReaderSessionDidBecomeActive(_ session: NFCTagReaderSession) {}
+
+    func tagReaderSession(_ session: NFCTagReaderSession, didInvalidateWithError error: Error) {
+        self.session = nil
+        guard !finished else { return }
+        finished = true
+        Task { await onDone(nil, nil) }
+    }
+
+    func tagReaderSession(_ session: NFCTagReaderSession, didDetect tags: [NFCTag]) {
+        guard tags.count == 1, let tag = tags.first else {
+            session.alertMessage = "Hold only one band near the phone."
+            session.restartPolling()
+            return
+        }
+        Task { await run(tag, in: session) }
+    }
+
+    private func run(_ tag: NFCTag, in session: NFCTagReaderSession) async {
+        switch await NativeSecureBandReader.open(tag, in: session, noLink: Self.noLink) {
+        case .failed(let message):
+            finish(nil, message, in: session)
+        case .opened(let item):
+            do {
+                let answer = try await handle(item, NativeBandProgress(say: { session.alertMessage = $0 }))
+                finish(answer, nil, in: session)
+            } catch {
+                finish(nil, NativeHostBandsAPI.message(for: error), in: session)
+            }
+        }
+    }
+
+    private func finish(_ answer: String?, _ failure: String?, in session: NFCTagReaderSession) {
+        finished = true
+        if let failure {
+            session.invalidate(errorMessage: failure)
+        } else {
+            session.alertMessage = answer ?? ""
+            session.invalidate()
+        }
+        Task { await onDone(answer, failure) }
     }
 }
 

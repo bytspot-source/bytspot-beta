@@ -32,6 +32,10 @@ Thank you for reviewing Bytspot.
     After a confirmed RSVP the pass opens with its door QR and Apple's **Add to
     Apple Wallet** button; the Wallet pass carries the same single-use code
   - **Ride and Car pickup** — in a Plan, **Add a stop → Ride** or **Car pickup**
+  - **Host bands** — in **Party Control → Bands & fobs**, a host sets up Bytspot
+    NFC bands assigned to their account, then links one to a guest at the door
+    and taps it to check them in. Needs an iPhone with NFC and physical bands, so
+    it may not be reviewable without them; the QR pass remains the main door flow
   - **Host Studio** — create and publish a Party, then share its link
   - **Party Control** — the host's view of their guest list, admissions, and
     share-link expiry

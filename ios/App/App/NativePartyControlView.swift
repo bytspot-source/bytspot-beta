@@ -73,6 +73,226 @@ struct NativePartyCheckInResult: Codable, Equatable {
     let guestName: String
 }
 
+/// A band or event fob Bytspot assigned to this host, for their parties.
+struct NativeHostBand: Decodable, Identifiable, Equatable {
+    let id: String
+    let serial: String
+    let form: String
+    let state: String
+    let holder: String?
+    let partyTitle: String?
+    let linkedUntil: String?
+    let secured: Bool
+
+    var formLabel: String { form == "event_fob" ? "Event fob" : "Band" }
+
+    var statusLabel: String {
+        switch state {
+        case "lost": return "Lost"
+        case "active":
+            if let holder { return "With \(holder)" + (partyTitle.map { " · \($0)" } ?? "") }
+            return secured ? "Ready" : "Ready · not secured"
+        default: return "Not set up"
+        }
+    }
+}
+
+enum NativeHostBandForm: String, CaseIterable, Identifiable {
+    case band
+    case eventFob = "event_fob"
+    var id: String { rawValue }
+    var title: String { self == .band ? "Band" : "Event fob" }
+    var withArticle: String { self == .band ? "a band" : "an event fob" }
+}
+
+struct NativeHostBandCheckIn: Decodable, Equatable {
+    let status: String
+    let guestName: String
+    let checkedInAt: String?
+}
+
+/// The guest whose pass was just scanned, so a band can be linked to them.
+struct NativeDoorGuest: Equatable {
+    let credential: String
+    let name: String
+}
+
+/// events.bands: the host's own bands, set up and used from Party Control.
+struct NativeHostBandsAPI {
+    let client: BytspotAPIClient
+
+    private struct BandList: Decodable { let bands: [NativeHostBand] }
+    private struct Activated: Decodable { let band: NativeHostBand }
+    struct Linked: Decodable { let band: NativeHostBand; let guestName: String }
+
+    private func post<T: Decodable>(_ type: T.Type, _ path: String, _ input: [String: Any]) async throws -> T {
+        let payload = try await client.trpcPayload(path: path, method: "POST", input: input)
+        return try JSONDecoder().decode(T.self, from: JSONSerialization.data(withJSONObject: payload))
+    }
+
+    func list() async throws -> [NativeHostBand] {
+        let payload = try await client.trpcQueryPayload(path: "/trpc/events.bands.list", input: [:])
+        return try JSONDecoder().decode(BandList.self, from: JSONSerialization.data(withJSONObject: payload)).bands
+    }
+
+    func activate(band: String, form: NativeHostBandForm) async throws -> NativeHostBand {
+        try await post(Activated.self, "/trpc/events.bands.activate", ["band": band, "form": form.rawValue]).band
+    }
+
+    func lost(id: String) async throws {
+        _ = try await client.trpcPayload(path: "/trpc/events.bands.lost", method: "POST", input: ["id": id])
+    }
+
+    func link(partyID: String, attendeeCredential: String, band: String) async throws -> Linked {
+        try await post(Linked.self, "/trpc/events.bands.link", ["partyId": partyID, "attendeeCredential": attendeeCredential, "band": band])
+    }
+
+    func checkIn(partyID: String, band: String) async throws -> NativeHostBandCheckIn {
+        try await post(NativeHostBandCheckIn.self, "/trpc/events.bands.checkIn", ["partyId": partyID, "band": band])
+    }
+
+    /// One round of securing the chip, read the same way as a business's.
+    func secure(_ request: SecureBandRequest) async throws -> SecureBandReply {
+        do {
+            let payload = try await client.trpcPayload(path: "/trpc/events.bands.secure", method: "POST", input: request.jsonObject())
+            return try SecureBandReplyParser.parse(status: 200, data: JSONSerialization.data(withJSONObject: payload))
+        } catch BytspotAPIClient.APIError.server(_, let body) {
+            let text = NativeAuthDataAPI.serverMessage(in: body)
+            throw SecureBandError.refused(text.isEmpty ? SecureBandReplyParser.fallbackRefusal : text)
+        }
+    }
+
+    /// What the host reads when a band step fails.
+    static func message(for error: Error) -> String {
+        if let band = error as? SecureBandError { return band.staffMessage }
+        if case BytspotAPIClient.APIError.server(_, let body) = error {
+            let text = NativeAuthDataAPI.serverMessage(in: body)
+            if !text.isEmpty { return text }
+        }
+        return "Couldn't reach Bytspot. Check your connection and try again."
+    }
+
+    /// What the door shows after a band tap: in now, or already in and since when.
+    static func doorText(_ result: NativeHostBandCheckIn) -> String {
+        if result.status == "checked-in" { return "Checked in \(result.guestName)." }
+        let parser = ISO8601DateFormatter()
+        parser.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        if let raw = result.checkedInAt, let at = parser.date(from: raw) {
+            return "\(result.guestName) is already in, since \(at.formatted(date: .omitted, time: .shortened))."
+        }
+        return "\(result.guestName) is already in."
+    }
+}
+
+/// Party Control → Bands & fobs: the host's bands, and setting one up with a tap.
+struct NativeHostBandsSheet: View {
+    @EnvironmentObject private var sessionStore: BytspotSessionStore
+    @Environment(\.dismiss) private var dismiss
+    @State private var bands: [NativeHostBand] = []
+    @State private var loaded = false
+    @State private var message = ""
+    @State private var form: NativeHostBandForm = .band
+    @State private var reader: NativeHostBandReader?
+    @State private var losing: NativeHostBand?
+
+    private var api: NativeHostBandsAPI {
+        NativeHostBandsAPI(client: BytspotAPIClient(tokenProvider: { [weak sessionStore] in sessionStore?.token }))
+    }
+
+    var body: some View {
+        NavigationView {
+            List {
+                Section {
+                    if NativeSecureBandReader.isAvailable {
+                        Picker("Set up as", selection: $form) {
+                            ForEach(NativeHostBandForm.allCases) { Text($0.title).tag($0) }
+                        }
+                        .pickerStyle(.segmented)
+                        Button { setUp() } label: { Label("Tap a band to set it up", systemImage: "wave.3.right") }
+                            .frame(minHeight: 44)
+                            .disabled(reader != nil)
+                            .accessibilityIdentifier("native-host-bands-set-up")
+                    } else {
+                        Text("Setting up and tapping bands needs an iPhone that can read NFC.")
+                    }
+                    if !message.isEmpty { Text(message).font(.footnote).accessibilityIdentifier("native-host-bands-message") }
+                } footer: {
+                    Text("Setting up secures the band's chip, so only a real tap opens it. At the door, scan a guest's pass, then link a band to them. Links end when the party does, so bands can be used again.")
+                }
+                Section("Your bands") {
+                    if !loaded {
+                        ProgressView()
+                    } else if bands.isEmpty {
+                        Text("No bands yet. Ask Bytspot to assign bands to your account.")
+                    }
+                    ForEach(bands) { band in
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(band.serial).font(.headline.monospaced())
+                            Text("\(band.formLabel) · \(band.statusLabel)").font(.footnote).foregroundColor(.secondary)
+                        }
+                        .accessibilityElement(children: .combine)
+                        .swipeActions {
+                            if band.state != "lost" { Button("Lost", role: .destructive) { losing = band } }
+                        }
+                    }
+                }
+            }
+            .navigationTitle("Bands & fobs")
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } } }
+            .task { await load() }
+            .refreshable { await load() }
+            .confirmationDialog(
+                losing.map { "Mark \($0.serial) lost?" } ?? "",
+                isPresented: Binding(get: { losing != nil }, set: { if !$0 { losing = nil } }),
+                titleVisibility: .visible,
+                presenting: losing
+            ) { band in
+                Button("Mark lost", role: .destructive) { Task { await markLost(band) } }
+                Button("Keep it", role: .cancel) {}
+            } message: { _ in
+                Text("A lost band never opens anything again, even if it turns up.")
+            }
+        }
+        .accessibilityIdentifier("native-host-bands-sheet")
+    }
+
+    @MainActor private func load() async {
+        do {
+            bands = try await api.list()
+        } catch {
+            message = NativeHostBandsAPI.message(for: error)
+        }
+        loaded = true
+    }
+
+    @MainActor private func markLost(_ band: NativeHostBand) async {
+        do {
+            try await api.lost(id: band.id)
+            message = "\(band.serial) is marked lost."
+        } catch {
+            message = NativeHostBandsAPI.message(for: error)
+        }
+        await load()
+    }
+
+    private func setUp() {
+        let api = self.api, form = self.form
+        message = ""
+        let reader = NativeHostBandReader(prompt: "Hold the band against the top of your iPhone.", handle: { item, progress in
+            _ = try await api.activate(band: item.link, form: form)
+            progress.say("Securing… keep holding it still.")
+            let secured = try await SecureBandRelay(send: item.send, post: api.secure).run(band: item.link, uid: item.uid)
+            return "\(secured.serial) is ready as \(form.withArticle)."
+        }, onDone: { answer, failure in
+            self.reader = nil
+            if let text = answer ?? failure { message = text }
+            Task { await load() }
+        })
+        self.reader = reader
+        reader.begin()
+    }
+}
+
 enum NativePartyDoorPassInput {
     /// Door Mode receives the opaque QR payload exactly as scanned. It only
     /// trims surrounding whitespace; it must never parse a URL or alter the
@@ -239,6 +459,9 @@ struct NativePartyControlView: View {
     @State private var guests: [NativePartyControlGuest] = []
     @State private var message = ""; @State private var showingDoor = false; @State private var scanning = false; @State private var passText = ""; @State private var closeConfirmation = false
     @State private var isCheckingIn = false
+    @State private var doorGuest: NativeDoorGuest?
+    @State private var bandReader: NativeHostBandReader?
+    @State private var showingBands = false
     @State private var recap: NativePartyRecap?
     @State private var recapStore: NativeAuthenticatedImageStore?
     @State private var pickingRecap = false
@@ -259,8 +482,13 @@ struct NativePartyControlView: View {
 
             controlSection("At the door") {
                 HStack(spacing: 10) { Button(showingDoor ? "Close Door Mode" : "Door Mode") { showingDoor.toggle() }.controlButton(color: NativeTheme.purple); Button((summary?.admissionPaused ?? false) ? "Resume RSVPs" : "Pause RSVPs") { Task { await setPaused() } }.controlButton(color: NativeTheme.orange) }
-                if showingDoor { doorMode }
+                if showingDoor { doorMode; doorBands }
                 pendingGuests
+            }
+
+            controlSection("Bands & fobs") {
+                Button("My bands") { showingBands = true }.controlButton(color: NativeTheme.cyan)
+                    .accessibilityIdentifier("native-party-control-bands")
             }
 
             controlSection("Lineup & requests") { lineupCard }
@@ -300,6 +528,9 @@ struct NativePartyControlView: View {
         .onChange(of: sessionStore.token) { _ in forgetRecap(); Task { await loadRecap() } }
         .sheet(isPresented: $showingSessions) {
             NativePartySessionAuthoringView(partyID: partyID).environmentObject(sessionStore)
+        }
+        .sheet(isPresented: $showingBands) {
+            NativeHostBandsSheet().environmentObject(sessionStore)
         }
         .sheet(isPresented: $editingMusic, onDismiss: { Task { await reload() } }) {
             if let summary {
@@ -650,6 +881,59 @@ struct NativePartyControlView: View {
 
     @MainActor private func setShareExpiry(_ date: Date?) async { guard let token = sessionStore.token else { return }; do { try await NativePartyControlAPI(client: BytspotAPIClient(tokenProvider: { token })).setShareLinkExpiry(partyID, expiresAt: date.map { ISO8601DateFormatter.partyControlInstant.string(from: $0) }); await reload() } catch { message = "Share link expiry could not change." } }
     @MainActor private func decide(_ guest: NativePartyControlGuest, _ approved: Bool) async { guard let token = sessionStore.token else { return }; do { try await NativePartyControlAPI(client: BytspotAPIClient(tokenProvider: { token })).decide(partyID, guestID: guest.id, approved: approved); await reload() } catch { message = "Guest status could not change." } }
+    @ViewBuilder private var doorBands: some View {
+        if NativeSecureBandReader.isAvailable {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("BANDS").partyControlLabel()
+                Text("Tap a guest's band to check them in, or to see they're already in.")
+                    .font(.system(size: 11, weight: .semibold)).foregroundColor(.white.opacity(0.55))
+                Button("Tap a band") { tapBand() }.controlButton(color: NativeTheme.cyan)
+                    .disabled(bandReader != nil)
+                    .accessibilityIdentifier("native-party-control-tap-band")
+                if let doorGuest {
+                    Button("Link a band to \(doorGuest.name)") { linkBand(to: doorGuest) }.controlButton(color: NativeTheme.purple)
+                        .disabled(bandReader != nil)
+                        .accessibilityIdentifier("native-party-control-link-band")
+                }
+            }.padding(14).partyControlSurface()
+        }
+    }
+
+    private func bandsAPI() -> NativeHostBandsAPI? {
+        guard let token = sessionStore.token else { return nil }
+        return NativeHostBandsAPI(client: BytspotAPIClient(tokenProvider: { token }))
+    }
+
+    private func tapBand() {
+        guard let api = bandsAPI() else { return }
+        let partyID = self.partyID
+        let reader = NativeHostBandReader(prompt: "Hold the guest's band against the top of your iPhone.", handle: { item, _ in
+            let result = try await api.checkIn(partyID: partyID, band: item.link)
+            return NativeHostBandsAPI.doorText(result)
+        }, onDone: { answer, failure in
+            bandReader = nil
+            if let text = answer ?? failure { message = text }
+            if answer != nil { Task { await reload() } }
+        })
+        bandReader = reader
+        reader.begin()
+    }
+
+    private func linkBand(to guest: NativeDoorGuest) {
+        guard let api = bandsAPI() else { return }
+        let partyID = self.partyID
+        let reader = NativeHostBandReader(prompt: "Hold the band for \(guest.name) against the top of your iPhone.", handle: { item, _ in
+            let linked = try await api.link(partyID: partyID, attendeeCredential: guest.credential, band: item.link)
+            return "Linked \(linked.band.serial) to \(linked.guestName)."
+        }, onDone: { answer, failure in
+            bandReader = nil
+            if let text = answer ?? failure { message = text }
+            if answer != nil { doorGuest = nil }
+        })
+        bandReader = reader
+        reader.begin()
+    }
+
     @MainActor private func checkIn(_ value: String) async {
         guard !isCheckingIn, let token = sessionStore.token else { return }
         guard let attendeeCredential = NativePartyDoorPassInput.normalized(value) else {
@@ -662,9 +946,11 @@ struct NativePartyControlView: View {
             let result = try await NativePartyControlAPI(client: BytspotAPIClient(tokenProvider: { token })).checkIn(partyID, attendeeCredential: attendeeCredential)
             passText = ""
             message = "Checked in \(result.guestName)."
+            doorGuest = NativeDoorGuest(credential: attendeeCredential, name: result.guestName)
             await reload()
         } catch BytspotAPIClient.APIError.server(let status, _) where status == 409 {
             message = "This attendee has already been checked in."
+            doorGuest = NativeDoorGuest(credential: attendeeCredential, name: "this guest")
         } catch {
             message = "That door pass is not recognized. Ask the guest to refresh their pass."
         }

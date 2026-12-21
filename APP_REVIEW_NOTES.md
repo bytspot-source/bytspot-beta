@@ -31,6 +31,9 @@ Thank you for reviewing Bytspot.
   - **Party Pass** — open a party invitation, RSVP, and view the resulting pass.
     After a confirmed RSVP the pass opens with its door QR and Apple's **Add to
     Apple Wallet** button; the Wallet pass carries the same single-use code
+  - **Plan Budget and trip dates** — in **Start Plan → Details**, or **Edit** on a
+    saved Plan, set a start and end date, a group size and a budget. Costs are the
+    member's own estimates plus any Bytspot offers they accepted
   - **Ride and Car pickup** — in a Plan, **Add a stop → Ride** or **Car pickup**
   - **Host bands** — in **Party Control → Bands & fobs**, a host sets up Bytspot
     NFC bands assigned to their account, then links one to a guest at the door
@@ -93,6 +96,8 @@ Thank you for reviewing Bytspot.
   a Safari view. A pass is granted only after the server confirms payment.
   Paid venue offers on a Plan use the same Stripe Checkout. No digital content
   or subscriptions are sold, so In-App Purchase is not used.
+- **Plan Budget** is a calculator. It does not hold, move or lend money, and it
+  shows no live prices from airlines, hotels or car companies.
 - **Ride and Car pickup** only open Uber or Lyft (with the drop-off filled in),
   or Turo, Zipcar, Enterprise, Hertz or Avis, in their own app or website.
   Bytspot books, quotes and charges nothing for them. The Plan lists the ride
@@ -107,7 +112,8 @@ Thank you for reviewing Bytspot.
    Wallet**
 4. Open **Party Control** to review the guest list, admissions, and share-link
    expiry
-5. Start a Plan, then **Add a stop → Ride** to open the Get a ride sheet, or
+5. Start a Plan and set dates, group size and **Plan Budget** under **Details**,
+   then **Add a stop → Ride** to open the Get a ride sheet, or
    **Car pickup** to choose a car provider
 6. Review **Home**, **Discover**, **Map**, and **Concierge**
 7. From **Home**, open **Profile** for account settings and legal links

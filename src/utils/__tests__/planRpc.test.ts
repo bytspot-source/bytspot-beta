@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createPlanApi, createPlanInput, emptyPlanDraft, localDateTimeInput, parsePlaceMatches, parsePlan, planDraftError, planEditDraft, planEditError, planEditInput, planErrorMessage, planErrorRetryable, PLAN_IDEAS, PLAN_NEEDS, PLAN_STEPS, type PlansTransport } from '../planRpc.ts';
+import { budgetSummary, createPlanApi, createPlanInput, emptyPlanDraft, localDateTimeInput, parsePlaceMatches, parsePlan, planDraftError, planEditDraft, planEditError, planEditInput, planErrorMessage, planErrorRetryable, PLAN_IDEAS, PLAN_NEEDS, PLAN_STEPS, type PlansTransport } from '../planRpc.ts';
 
 const key = '62de4f5f-9440-4921-af86-e086289ac7e5';
 const now = new Date('2026-10-26T12:00:30Z');
@@ -16,6 +16,39 @@ test('Plan normalizes optional date, group size and duplicate needs', () => {
   assert.deepEqual(createPlanInput({ ...validDraft(), startsAt: '2027-01-05T19:00:00Z', partySize: '4', needs: ['dining', 'dining'] }, key, now), {
     idempotencyKey: key, title: 'Dinner', intent: 'Meet friends', startsAt: '2027-01-05T19:00:00.000Z', partySize: 4, needs: ['dining'],
   });
+});
+
+test('Multi-day plans preserve both instants, reject impossible windows and clear optional amounts independently', () => {
+  const draft = { ...validDraft(), startsAt: '2027-03-13T19:00:00-05:00', endsAt: '2027-03-15T08:00:00-04:00',
+    budget: '4000', sharedEstimate: '1200.01', eachEstimate: '599,99', partySize: '4' };
+  const input = createPlanInput(draft, key, now);
+  assert.equal(input.startsAt, '2027-03-14T00:00:00.000Z');
+  assert.equal(input.endsAt, '2027-03-15T12:00:00.000Z');
+  assert.deepEqual([input.budgetCents, input.sharedEstimateCents, input.eachEstimateCents], [400000, 120001, 59999]);
+  const saved = parsePlan({ ...plan(), ...input });
+  const edit = planEditDraft(saved);
+  assert.deepEqual(planEditInput(saved, edit, now), {});
+  assert.deepEqual(planEditInput(saved, { ...edit, endsAt: '', budget: '', eachEstimate: '0' }, now), { endsAt: null, budgetCents: null, eachEstimateCents: 0 });
+  assert.deepEqual(planEditInput(saved, { ...edit, startsAt: '', endsAt: '' }, now), { startsAt: null, endsAt: null });
+  for (const endsAt of [draft.startsAt, '2027-03-09T10:00', '2027-02-31T10:00', 'bad']) assert.ok(planDraftError({ ...draft, endsAt }, now));
+  assert.match(planDraftError({ ...draft, startsAt: '' }, now)!, /start/);
+  for (const budget of ['1.234', '100000.01', '-4', '1e3', 'invalid']) assert.throws(() => createPlanInput({ ...draft, budget }, key, now));
+  assert.equal(createPlanInput({ ...draft, budget: '0' }, key, now).budgetCents, 0);
+});
+
+test('Plan Budget recomputes shared costs once and per-person costs by size; only active offers count', () => {
+  const values = { sharedEstimateCents: 120000, eachEstimateCents: 60000, budgetCents: 400000 };
+  assert.match(budgetSummary(values, 4).join(' '), /\$3,600.00 · about \$900.00 each/);
+  assert.match(budgetSummary(values, 3).join(' '), /\$3,000.00 · about \$1,000.00 each/);
+  const item = { id: '1', title: 'Table', needKind: 'dining', status: 'booked', booked: true };
+  const saved = parsePlan({ ...plan(), items: [{ ...item, offerPriceCents: 0 }, { ...item, id: '2' },
+    { ...item, id: '3', offerPriceCents: 20000 }, { ...item, id: '4', offerPriceCents: 10000, status: 'cancelled' }] });
+  const text = budgetSummary(values, 4, saved.items).join(' ');
+  assert.match(text, /Accepted offers: \$200.00 per person/);
+  assert.match(text, /\$400.00 over budget/);
+  assert.match(text, /without an offer price: 1/);
+  assert.match(budgetSummary(values, null).join(' '), /Set a group size/);
+  assert.doesNotMatch(budgetSummary({ budgetCents: 0 }, 3, [item]).join(' '), /Estimated so far/);
 });
 
 test('Plan sends an area only with a real map point', () => {

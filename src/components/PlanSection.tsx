@@ -2,7 +2,7 @@ import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, ArrowRight, Check, ChevronDown, MapPin, Plus, Sparkles } from 'lucide-react';
 import { DeepSpaceSurface } from './DeepSpaceGround';
-import { PLAN_IDEAS, PLAN_NEEDS, PLAN_STEPS, createPlanInput, emptyPlanDraft, localDateTimeInput, planArea, planDraftError, planEditDraft, planEditError, planEditInput, planErrorMessage, planErrorRetryable, planItemStatus, validPlanCoords, type CreatePlanInput, type Plan, type PlanApi, type PlanCoords, type PlanDraft, type PlanEditDraft, type PlanPlaceMatch } from '../utils/planRpc';
+import { PLAN_IDEAS, PLAN_NEEDS, PLAN_STEPS, amountError, budgetSummary, planAmounts, planMoney, createPlanInput, emptyPlanDraft, localDateTimeInput, planArea, planDraftError, planEditDraft, planEditError, planEditInput, planErrorMessage, planErrorRetryable, planItemStatus, validPlanCoords, type CreatePlanInput, type Plan, type PlanApi, type PlanCoords, type PlanDraft, type PlanEditDraft, type PlanPlaceMatch } from '../utils/planRpc';
 
 const spring = { type: 'spring' as const, stiffness: 320, damping: 30, mass: 0.8 };
 interface PlanSectionProps {
@@ -14,6 +14,29 @@ interface PlanSectionProps {
   onExploreNeed: (need: string) => void;
 }
 const dateLabel = (date: string | null) => date ? new Date(date).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : 'Time to be decided';
+
+const dateRange = (start: string | null, end: string | null) => end ? `${dateLabel(start)} – ${dateLabel(end)}` : dateLabel(start);
+
+function PlanDetailsFields({ draft, patch, disabled, items }: {
+  draft: PlanEditDraft; patch: (values: Partial<PlanEditDraft>) => void; disabled: boolean; items?: Plan['items'];
+}) {
+  const minStart = localDateTimeInput(new Date());
+  const error = amountError(draft);
+  return <>
+    <label>Start date & time<input type="datetime-local" min={minStart} disabled={disabled} value={draft.startsAt}
+      onChange={event => patch({ startsAt: event.target.value, ...(!event.target.value && { endsAt: '' }) })} /></label>
+    <label>End date & time (optional)<input type="datetime-local" min={draft.startsAt || minStart} disabled={disabled || !draft.startsAt} value={draft.endsAt}
+      onChange={event => patch({ endsAt: event.target.value })} /></label>
+    <p className="plan-footnote">Times use {Intl.DateTimeFormat().resolvedOptions().timeZone}. Pick a later day for a multi-day plan.</p>
+    <label>Group size<input type="number" inputMode="numeric" min={1} max={200} step={1} disabled={disabled} value={draft.partySize} onChange={event => patch({ partySize: event.target.value })} placeholder="To be decided" /></label>
+    <h3>Plan Budget · USD</h3>
+    <p className="plan-footnote">Visible to the group. Estimate the entire trip, excluding accepted Bytspot offers. Shared costs count once.</p>
+    <label>Group budget<input inputMode="decimal" placeholder="Optional" disabled={disabled} value={draft.budget} onChange={event => patch({ budget: event.target.value })} /></label>
+    <label>Shared costs (hotel, car)<input inputMode="decimal" placeholder="Optional" disabled={disabled} value={draft.sharedEstimate} onChange={event => patch({ sharedEstimate: event.target.value })} /></label>
+    <label>Other costs per person (flight, meals)<input inputMode="decimal" placeholder="Optional" disabled={disabled} value={draft.eachEstimate} onChange={event => patch({ eachEstimate: event.target.value })} /></label>
+    <div aria-live="polite" className="plan-footnote">{error || budgetSummary(planAmounts(draft), Number(draft.partySize), items).map(line => <p key={line}>{line}</p>)}</div>
+  </>;
+}
 
 function WhereFields({ areaLabel, coords, disabled, locating, note, search, onArea, onPick, onLocate, onClear }: {
   areaLabel: string; coords: PlanCoords | null; disabled: boolean; locating: boolean; note: string;
@@ -82,6 +105,7 @@ export function PlanSection({ api, authenticated, viewerId, groundDrawn = false,
   const [createdId, setCreatedId] = useState<string | null>(null);
   const [editing, setEditing] = useState<PlanEditDraft | null>(null);
   const [locating, setLocating] = useState(false);
+  const [refreshNote, setRefreshNote] = useState('');
   const [locationNote, setLocationNote] = useState('');
   const request = useRef(0);
   const busyRef = useRef(false);
@@ -151,7 +175,7 @@ export function PlanSection({ api, authenticated, viewerId, groundDrawn = false,
   async function create() {
     if (busyRef.current) return;
     if (!authenticated) { onSignIn(); return; }
-    const problem = planDraftError(draft);
+    const problem = pendingInput ? null : planDraftError(draft);
     if (problem) { setError(problem); return; }
     // Once sent, retry the same payload/key. A timeout may have committed on
     // the server. Never turn a retry into a second plan or change its intent.
@@ -206,7 +230,33 @@ export function PlanSection({ api, authenticated, viewerId, groundDrawn = false,
   const press = reducedMotion ? undefined : { scale: 0.97 };
   const patchDraft = (values: Partial<PlanDraft>) => setDraft(current => ({ ...current, ...values }));
   const patchEdit = (values: Partial<PlanEditDraft>) => setEditing(current => current && { ...current, ...values });
-  const minStart = localDateTimeInput(new Date());
+  const selectedId = selected?.id;
+  const refreshPlan = useRef<(() => Promise<void>) | null>(null);
+  useEffect(() => {
+    setRefreshNote('');
+    if (!selectedId || !activePlan || editing || !authenticated) return;
+    let current = true;
+    let pending = false;
+    async function refresh() {
+      if (!selectedId || pending || busyRef.current || document.hidden) return;
+      pending = true;
+      const version = request.current;
+      try {
+        const fresh = await api.get(selectedId);
+        if (current && request.current === version) {
+          setSelected(fresh);
+          setPlans(rows => rows.map(row => row.id === selectedId ? fresh : row));
+          setRefreshNote(`Plan refreshed at ${new Date().toLocaleTimeString()}.`);
+        }
+      } catch {
+        if (current && request.current === version) setRefreshNote('Could not refresh. Showing the last saved figures.');
+      } finally { pending = false; }
+    }
+    refreshPlan.current = refresh;
+    const timer = setInterval(refresh, 60_000);
+    document.addEventListener('visibilitychange', refresh);
+    return () => { current = false; refreshPlan.current = null; clearInterval(timer); document.removeEventListener('visibilitychange', refresh); };
+  }, [selectedId, activePlan, editing, authenticated, viewerId, api]);
 
   return <DeepSpaceSurface alreadyDrawn={groundDrawn}>
     <section className="plan-section" aria-label="Plan" data-testid="plan-section">
@@ -238,7 +288,7 @@ export function PlanSection({ api, authenticated, viewerId, groundDrawn = false,
                   : loading ? <p role="status">Loading your plans…</p>
                     : loadError ? <div className="plan-panel" role="alert"><p>{loadError}</p><button className="plan-button" onClick={() => void reload()}>Retry loading plans</button></div>
                       : !plans.length ? <div className="plan-panel"><h3>Room for your next idea</h3><p>No plans yet. Start one above, then decide the details with your people.</p></div>
-                        : plans.map(plan => <button key={plan.id} className="plan-panel plan-row" disabled={busy} onClick={() => void run(async () => { setSelected(await api.get(plan.id)); })}><span><strong>{plan.title}</strong><span className="plan-footnote">{dateLabel(plan.startsAt)}</span><span className="plan-footnote">{plan.readiness.going} going · {plan.readiness.pending} pending</span></span><span className="plan-badge">{plan.state}</span></button>)}
+                        : plans.map(plan => <button key={plan.id} className="plan-panel plan-row" disabled={busy} onClick={() => void run(async () => { setSelected(await api.get(plan.id)); })}><span><strong>{plan.title}</strong><span className="plan-footnote">{dateRange(plan.startsAt, plan.endsAt)}</span><span className="plan-footnote">{plan.readiness.going} going · {plan.readiness.pending} pending</span></span><span className="plan-badge">{plan.state}</span></button>)}
               </section>
             </>}
             {creating && step === 0 && <div className="plan-panel plan-stack">
@@ -249,25 +299,29 @@ export function PlanSection({ api, authenticated, viewerId, groundDrawn = false,
             </div>}
             {creating && step === 1 && <>
               <div className="plan-panel plan-stack"><h2>What should this plan include?</h2><p>Choose what you still need. Nothing is held or booked here.</p><div className="plan-needs">{PLAN_NEEDS.map(need => <motion.button key={need} aria-pressed={draft.needs.includes(need)} className="plan-button plan-choice" whileTap={press} transition={transition} disabled={!editable} onClick={() => patchDraft({ needs: draft.needs.includes(need) ? draft.needs.filter(item => item !== need) : [...draft.needs, need] })}>{draft.needs.includes(need) && <Check aria-hidden="true" size={16} />}{need}</motion.button>)}</div></div>
-              <div className="plan-panel"><button className="plan-disclosure" aria-expanded={showDetails} aria-controls="plan-timing-fields" onClick={() => setShowDetails(value => !value)}>Time & group size · optional<ChevronDown aria-hidden="true" size={20} /></button><AnimatePresence initial={false}>{showDetails && <motion.div id="plan-timing-fields" className="plan-stack plan-disclosure-content" initial={{ height: 0, opacity: 0 }} animate={{ height: 'auto', opacity: 1 }} exit={{ height: 0, opacity: 0 }} transition={transition}>
-                <label>Date & time<input type="datetime-local" min={minStart} disabled={!editable} value={draft.startsAt} onChange={event => patchDraft({ startsAt: event.target.value })} /></label>
-                <label>Group size<input type="number" inputMode="numeric" min={1} max={200} step={1} disabled={!editable} value={draft.partySize} onChange={event => patchDraft({ partySize: event.target.value })} placeholder="To be decided" /></label>
+              <div className="plan-panel"><button className="plan-disclosure" aria-expanded={showDetails} aria-controls="plan-timing-fields" onClick={() => setShowDetails(value => !value)}>Dates, group size & budget · optional<ChevronDown aria-hidden="true" size={20} /></button><AnimatePresence initial={false}>{showDetails && <motion.div id="plan-timing-fields" className="plan-stack plan-disclosure-content" initial={{ height: 0, opacity: 0 }} animate={{ height: 'auto', opacity: 1 }} exit={{ height: 0, opacity: 0 }} transition={transition}>
+                <PlanDetailsFields draft={draft} patch={patchDraft} disabled={!editable} />
               </motion.div>}</AnimatePresence></div>
               <div className="plan-panel plan-stack"><h2>Where</h2><p>Optional. Pick a place so venues near your group can be asked.</p><WhereFields areaLabel={draft.areaLabel} coords={draft.coords} disabled={!editable} locating={locating} note={locationNote} search={api.searchPlaces} onArea={areaLabel => patchDraft({ areaLabel })} onPick={match => patchDraft({ areaLabel: match.name, coords: match.coords })} onLocate={() => locate(coords => patchDraft({ areaLabel: '', coords }))} onClear={() => patchDraft({ areaLabel: '', coords: null })} /></div>
             </>}
-            {creating && step === 2 && <div className="plan-panel plan-stack"><h2>{draft.title}</h2><p>{draft.intent}</p><dl className="plan-summary"><dt>When</dt><dd>{dateLabel(draft.startsAt || null)}</dd><dt>People</dt><dd>{draft.partySize || 'To be decided'}</dd><dt>Where</dt><dd>{planArea(draft.areaLabel, draft.coords) ?? 'To be decided'}</dd><dt>Still to arrange</dt><dd>{draft.needs.join(', ') || 'No needs selected'}</dd></dl><p className="plan-footnote">This creates a proposed plan. Attendance, bookings, and payments are confirmed separately.</p>{pendingInput && <p role="status">{createdId ? 'Your plan was created. Retry to load it.' : 'An attempt was sent. Retry safely with the same details.'}</p>}</div>}
+            {creating && step === 2 && <div className="plan-panel plan-stack"><h2>{draft.title}</h2><p>{draft.intent}</p><dl className="plan-summary"><dt>When</dt><dd>{dateRange(draft.startsAt, draft.endsAt)}</dd><dt>People</dt><dd>{draft.partySize || 'To be decided'}</dd><dt>Where</dt><dd>{planArea(draft.areaLabel, draft.coords) ?? 'To be decided'}</dd><dt>Still to arrange</dt><dd>{draft.needs.join(', ') || 'No needs selected'}</dd></dl>{(draft.budget || draft.eachEstimate || draft.sharedEstimate) && <div><h3>Plan Budget</h3>{budgetSummary(planAmounts(draft), Number(draft.partySize)).map(line => <p key={line}>{line}</p>)}</div>}<p className="plan-footnote">This creates a proposed plan. Attendance, bookings, and payments are confirmed separately.</p>{pendingInput && <p role="status">{createdId ? 'Your plan was created. Retry to load it.' : 'An attempt was sent. Retry safely with the same details.'}</p>}</div>}
             {selected && !creating && <>
-              <div className="plan-panel plan-stack"><span className="plan-badge">{selected.state}</span><p>{selected.intent}</p><dl className="plan-summary"><dt>When</dt><dd>{dateLabel(selected.startsAt)}</dd><dt>Group size</dt><dd>{selected.partySize ?? 'To be decided'}</dd><dt>Where</dt><dd>{selected.areaLabel ?? 'To be decided'}</dd><dt>Attendance</dt><dd>{selected.readiness.going} going · {selected.readiness.maybe} maybe · {selected.readiness.pending} pending</dd></dl>{selected.expiresAt && (selected.state === 'proposed' || selected.state === 'confirmed') && <p className="plan-footnote">{selected.state === 'proposed' ? `Confirm before ${dateLabel(selected.expiresAt)} or this plan expires.` : `Invite link and plan close ${dateLabel(selected.expiresAt)}.`}</p>}<p className="plan-footnote">Plan confirmation is the organizer's decision—not a booking or everyone's RSVP.</p>{owner && activePlan && !editing && <button className="plan-button" disabled={busy} onClick={() => { setEditing(planEditDraft(selected)); setError(''); setLocationNote(''); setCancelPrompt(false); }}>Edit details</button>}</div>
+              <div className="plan-panel plan-stack"><span className="plan-badge">{selected.state}</span><p>{selected.intent}</p><dl className="plan-summary"><dt>When</dt><dd>{dateRange(selected.startsAt, selected.endsAt)}</dd><dt>Group size</dt><dd>{selected.partySize ?? 'To be decided'}</dd><dt>Where</dt><dd>{selected.areaLabel ?? 'To be decided'}</dd><dt>Attendance</dt><dd>{selected.readiness.going} going · {selected.readiness.maybe} maybe · {selected.readiness.pending} pending</dd></dl>{selected.expiresAt && (selected.state === 'proposed' || selected.state === 'confirmed') && <p className="plan-footnote">{selected.state === 'proposed' ? `Confirm before ${dateLabel(selected.expiresAt)} or this plan expires.` : `Invite link and plan close ${dateLabel(selected.expiresAt)}.`}</p>}<p className="plan-footnote">Plan confirmation is the organizer's decision—not a booking or everyone's RSVP.</p>{owner && activePlan && !editing && <button className="plan-button" disabled={busy} onClick={() => { setEditing(planEditDraft(selected)); setError(''); setLocationNote(''); setCancelPrompt(false); }}>Edit details</button>}</div>
+              {!editing && <div className="plan-panel plan-stack"><h2>Plan Budget</h2>
+                {budgetSummary(selected, selected.partySize, selected.items).map(line => <p key={line}>{line}</p>)}
+                <p className="plan-footnote">Outside prices are estimates. Check them with the provider when dates change, and remove any costs now covered by accepted offers.</p>
+                {activePlan && <button className="plan-button" disabled={busy} onClick={() => void refreshPlan.current?.()}>Refresh plan</button>}
+                {refreshNote && <p className="plan-footnote" role="status">{refreshNote}</p>}
+              </div>}
               {owner && activePlan && editing && <div className="plan-panel plan-stack" role="group" aria-labelledby="plan-edit-heading"><h2 id="plan-edit-heading">Edit details</h2>
-                <label>Date & time<input type="datetime-local" min={minStart} disabled={busy} value={editing.startsAt} onChange={event => patchEdit({ startsAt: event.target.value })} /></label>
-                <label>Group size<input type="number" inputMode="numeric" min={1} max={200} step={1} disabled={busy} value={editing.partySize} onChange={event => patchEdit({ partySize: event.target.value })} placeholder="To be decided" /></label>
+                <PlanDetailsFields draft={editing} patch={patchEdit} disabled={busy} items={selected.items} />
                 <WhereFields areaLabel={editing.areaLabel} coords={editing.coords} disabled={busy} locating={locating} note={locationNote} search={api.searchPlaces} onArea={areaLabel => patchEdit({ areaLabel })} onPick={match => patchEdit({ areaLabel: match.name, coords: match.coords })} onLocate={() => locate(coords => patchEdit({ areaLabel: '', coords }))} onClear={() => patchEdit({ areaLabel: '', coords: null })} />
                 <p className="plan-footnote">Clear a field to leave it undecided.</p>
                 <button className="plan-button plan-primary" disabled={busy || locating} onClick={() => void saveEdit()}>{busy ? 'Saving…' : 'Save changes'}</button>
                 <button className="plan-button" disabled={busy} onClick={() => { setEditing(null); setError(''); setLocationNote(''); }}>Cancel</button>
               </div>}
               <div className="plan-panel plan-stack"><h2>Still to arrange</h2>{selected.openNeeds.length ? selected.openNeeds.map(need => <button className="plan-button plan-choice" key={need} onClick={() => onExploreNeed(need)}>Explore {need}<ArrowRight size={16} aria-hidden="true" /></button>) : <p>No open needs. Check individual items for booking status.</p>}<p className="plan-footnote">Exploring does not attach or book an option.</p></div>
-              {!!selected.items.length && <div className="plan-panel plan-stack"><h2>In this plan</h2>{selected.items.map(item => <div key={item.id}><h3>{item.title}</h3><p>{planItemStatus(item)}{item.guestBooking?.bookedFor && item.status !== 'cancelled' && !item.booked ? ` for ${dateLabel(item.guestBooking.bookedFor)}` : ''} · {item.needKind}</p>{item.tableBooking && item.status !== 'cancelled' && <a className="plan-footnote" href={item.tableBooking.url} target="_blank" rel="noopener noreferrer">Book on {item.tableBooking.label} ↗</a>}</div>)}</div>}
+              {!!selected.items.length && <div className="plan-panel plan-stack"><h2>In this plan</h2>{selected.items.map(item => <div key={item.id}><h3>{item.title}</h3>{item.status !== 'cancelled' && item.offerPriceCents != null && <p>Offer: {planMoney(item.offerPriceCents)} per person</p>}<p>{planItemStatus(item)}{item.guestBooking?.bookedFor && item.status !== 'cancelled' && !item.booked ? ` for ${dateLabel(item.guestBooking.bookedFor)}` : ''} · {item.needKind}</p>{item.tableBooking && item.status !== 'cancelled' && <a className="plan-footnote" href={item.tableBooking.url} target="_blank" rel="noopener noreferrer">Book on {item.tableBooking.label} ↗</a>}</div>)}</div>}
               {activePlan && <div className="plan-panel plan-stack"><h2>{owner ? 'Organize your plan' : 'Your attendance'}</h2>{owner && selected.state === 'proposed' && <button className="plan-button plan-primary" disabled={busy} onClick={() => void updatePlan('confirm')}>Confirm plan</button>}{(['accepted', 'maybe', 'declined'] as const).map(response => <button key={response} className="plan-button" disabled={busy} onClick={() => void updatePlan(response)}>{response === 'accepted' ? "I'm going" : response === 'maybe' ? 'Maybe' : "Can't go"}</button>)}{owner && <button className="plan-button" disabled={busy} onClick={() => setCancelPrompt(true)}>Cancel plan…</button>}{cancelPrompt && <div role="group" aria-label="Confirm cancellation"><p>Cancel this plan? This cannot be undone and does not cancel separate bookings.</p><button className="plan-button" disabled={busy} onClick={() => void updatePlan('cancel')}>Yes, cancel plan</button><button className="plan-button" disabled={busy} onClick={() => setCancelPrompt(false)}>Keep plan</button></div>}</div>}
             </>}
           </motion.div>

@@ -6023,6 +6023,73 @@ final class NativeProfileDataAPITests: XCTestCase {
         XCTAssertEqual(NativePlanDisplay.inviteLink(planId: "plan-1")?.absoluteString, "https://bytspot.app/plan/plan-1")
     }
 
+    func testPlanBudgetCountsSharedOnceAndOnlyIncludesActiveOffers() {
+        var budget = NativePlanBudget()
+        budget.limit = "4000"
+        budget.shared = "1200"
+        budget.each = "600,00"
+        XCTAssertTrue(budget.summary(size: 4).contains("Estimated so far: $3,600.00 · about $900.00 each"))
+        XCTAssertTrue(budget.summary(size: 3).contains("Estimated so far: $3,000.00 · about $1,000.00 each"))
+        XCTAssertTrue(budget.summary(size: nil).contains("Set a group size to calculate shares."))
+        func item(_ status: String, _ price: Int?) -> NativePlan.Item {
+            .init(id: UUID().uuidString, needKind: "dining", title: "Table", partyId: nil, coffeeReservationId: nil,
+                  capability: "book", status: status, reservation: nil, offerPriceCents: price)
+        }
+        let lines = budget.summary(size: 4, items: [item("booked", 0), item("booked", 20000), item("cancelled", 1000), item("available", nil)])
+        XCTAssertTrue(lines.contains("Accepted offers: $200.00 per person"))
+        XCTAssertTrue(lines.contains("$400.00 over budget"))
+        XCTAssertTrue(lines.contains { $0.hasPrefix("Stops without an offer price: 1.") })
+        for invalid in ["-1", "1.234", "100000.01", "1e3", "bad"] { XCTAssertNil(NativePlanBudget.cents(invalid)) }
+        XCTAssertEqual(NativePlanBudget.cents("10.1"), 1010)
+    }
+
+    func testMultiDayPlanPreservesDatesAndBudgetAcrossWrites() throws {
+        let start = "2027-03-14T00:00:00Z", end = "2027-03-15T12:00:00Z"
+        let zone = try XCTUnwrap(TimeZone(identifier: "America/New_York"))
+        let label = NativePlanDisplay.whenLabel(startsAt: start, endsAt: end, timeZone: zone, device: zone)
+        XCTAssertTrue(label.contains("Mar 13"))
+        XCTAssertTrue(label.contains("Mar 15"))
+        let saved = try JSONDecoder().decode(NativePlan.self, from: Data("""
+        {"id":"p","title":"Miami","intent":"Trip","creatorUserId":"u","startsAt":"\(start)","endsAt":"\(end)",
+         "partySize":4,"needs":[],"lifecycle":"proposed","state":"proposed","timeZone":"America/New_York",
+         "readiness":{"going":1,"maybe":0,"pending":0,"declined":0,"total":1},"openNeeds":[],"participants":[],"items":[],
+         "budgetCents":400000,"sharedEstimateCents":120001,"eachEstimateCents":0}
+        """.utf8))
+        let dinner = try JSONDecoder().decode(NativePlanItinerary.Stop.self, from: Data("""
+        {"itemId":"d","title":"Dinner","arriveAt":"2027-03-14T23:00:00Z","leaveAt":"2027-03-15T01:00:00Z"}
+        """.utf8))
+        XCTAssertEqual(NativePlanTimelineDisplay.clockRange(dinner, timeZone: zone, plan: saved), "Sun Mar 14 · 7:00 PM - 9:00 PM")
+        XCTAssertEqual(NativePlanTimelineDisplay.clockRange(dinner, timeZone: zone), "7:00 PM – 9:00 PM")
+        var dates = NativePlanDates(plan: saved)
+        var budget = NativePlanBudget(plan: saved)
+        let now = Date(timeIntervalSince1970: 0)
+        XCTAssertNil(dates.problem(now: now))
+        for selections: [NativePlanBookableSelection] in [[], [.init(sourceKind: .party, sourceId: "party")]] {
+            let request = NativePlanContract.createRequest(idempotencyKey: "k", title: "Miami", intent: "Trip", startsAt: dates.startsAt,
+                partySize: 4, needs: [], bookableSelections: selections, endsAt: dates.endsAt, budget: budget)
+            XCTAssertEqual(request.input["startsAt"] as? String, start)
+            XCTAssertEqual(request.input["endsAt"] as? String, end)
+            XCTAssertEqual(request.input["budgetCents"] as? Int, 400000)
+            XCTAssertEqual(request.input["sharedEstimateCents"] as? Int, 120001)
+            XCTAssertEqual(request.input["eachEstimateCents"] as? Int, 0)
+        }
+        func changes() -> [String: Any] {
+            NativePlanContract.updateInput(planID: saved.id, original: saved, startsAt: dates.startsAt, partySize: 4,
+                                           place: nil, endsAt: dates.endsAt, budget: budget)
+        }
+        XCTAssertEqual(changes().keys.sorted(), ["planId"])
+        dates.changeZone(to: TimeZone(identifier: "America/Los_Angeles"))
+        XCTAssertEqual(changes()["startsAt"] as? String, "2027-03-14T03:00:00Z")
+        XCTAssertEqual(changes()["endsAt"] as? String, "2027-03-15T15:00:00Z")
+        dates.end = dates.start
+        XCTAssertNotNil(dates.problem(now: now))
+        dates.enabled = false
+        budget.shared = ""
+        XCTAssertTrue(changes()["startsAt"] is NSNull)
+        XCTAssertTrue(changes()["endsAt"] is NSNull)
+        XCTAssertTrue(changes()["sharedEstimateCents"] is NSNull)
+    }
+
     func testPlanWhenLabelDoesNotFabricateATimeThatWasNotSet() {
         // A Proposed Plan may have no start yet; that is a real state, not a
         // gap to hide with today's date.

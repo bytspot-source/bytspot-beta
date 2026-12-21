@@ -48,6 +48,7 @@ struct NativePlan: Codable, Identifiable, Equatable {
         var guestBooking: GuestBooking? = nil
         /// The accepted Bytspot offer behind a booked item, for Cancel booking.
         var offerId: String? = nil
+        var offerPriceCents: Int? = nil
         /// A venue slug, when the Plan item names one. Absent on today's rows.
         var venueSlug: String? = nil
         /// A ride or car the creator books with the provider. Absent on a guest's copy.
@@ -109,6 +110,9 @@ struct NativePlan: Codable, Identifiable, Equatable {
     var expiresAt: String? = nil
     /// The IANA zone the Plan's area keeps. Nil without a location or on older servers: the device clock is used.
     var timeZone: String? = nil
+    var budgetCents: Int? = nil
+    var sharedEstimateCents: Int? = nil
+    var eachEstimateCents: Int? = nil
 
     var place: NativePlanPlace? {
         guard let latitude, let longitude else { return nil }
@@ -975,6 +979,120 @@ enum NativePlanFlightDisplay {
     }
 }
 
+struct NativePlanBudget {
+    var limit: String
+    var shared: String
+    var each: String
+
+    init(plan: NativePlan? = nil) {
+        func amount(_ cents: Int?) -> String {
+            cents.map { String(format: "%d.%02d", $0 / 100, $0 % 100) } ?? ""
+        }
+        limit = amount(plan?.budgetCents)
+        shared = amount(plan?.sharedEstimateCents)
+        each = amount(plan?.eachEstimateCents)
+    }
+
+    static func cents(_ text: String) -> Int? {
+        guard !text.isEmpty, text.range(of: #"\A[0-9]+(?:[.,][0-9]{1,2})?\z"#, options: .regularExpression) != nil else { return nil }
+        let parts = text.split(whereSeparator: { $0 == "." || $0 == "," })
+        guard let dollars = Int(parts[0]), dollars <= 100_000 else { return nil }
+        let fraction = parts.count == 2 ? Int((String(parts[1]) + "0").prefix(2)) ?? 0 : 0
+        let value = dollars * 100 + fraction
+        return value <= 10_000_000 ? value : nil
+    }
+
+    static func money(_ cents: Int) -> String {
+        (Double(cents) / 100).formatted(.currency(code: "USD").locale(Locale(identifier: "en_US")))
+    }
+
+    var problem: String? {
+        [limit, shared, each].contains { !$0.isEmpty && Self.cents($0) == nil }
+            ? "Use $0–$100,000 with up to two decimal places per amount." : nil
+    }
+
+    var isEmpty: Bool { limit.isEmpty && shared.isEmpty && each.isEmpty }
+
+    func write(to input: inout [String: Any], original: NativePlan? = nil) {
+        func set(_ key: String, _ text: String, _ old: Int?) {
+            let amount = Self.cents(text)
+            if amount != old { input[key] = amount.map { $0 as Any } ?? NSNull() }
+        }
+        set("budgetCents", limit, original?.budgetCents)
+        set("sharedEstimateCents", shared, original?.sharedEstimateCents)
+        set("eachEstimateCents", each, original?.eachEstimateCents)
+    }
+
+    func summary(size: Int?, items: [NativePlan.Item] = []) -> [String] {
+        if let problem { return [problem] }
+        let active = items.filter { $0.status != "cancelled" }
+        let offers = active.compactMap(\.offerPriceCents)
+        let cap = Self.cents(limit)
+        var lines: [String] = []
+        if let cap { lines.append("Group budget: \(Self.money(cap))") }
+        if let shared = Self.cents(shared) { lines.append("Shared estimate: \(Self.money(shared))") }
+        if let each = Self.cents(each) { lines.append("Other estimate: \(Self.money(each)) per person") }
+        let offerTotal = offers.reduce(0, +)
+        if !offers.isEmpty { lines.append("Accepted offers: \(Self.money(offerTotal)) per person") }
+        if let size, size > 0 {
+            func share(_ amount: Int) -> String { Self.money(Int((Double(amount) / Double(size)).rounded())) }
+            if let cap { lines[0] += " · about \(share(cap)) each" }
+            if !offers.isEmpty || !shared.isEmpty || !each.isEmpty {
+                let total = (offerTotal + (Self.cents(each) ?? 0)) * size + (Self.cents(shared) ?? 0)
+                lines.append("Estimated so far: \(Self.money(total)) · about \(share(total)) each")
+                if let cap {
+                    lines.append(total > cap ? "\(Self.money(total - cap)) over budget" : "\(Self.money(cap - total)) left before any missing costs")
+                }
+            } else { lines.append("No costs entered or verified yet.") }
+        } else { lines.append("Set a group size to calculate shares.") }
+        if active.count > offers.count { lines.append("Stops without an offer price: \(active.count - offers.count). Include these in your estimates.") }
+        return lines
+    }
+}
+
+struct NativePlanDates {
+    var enabled: Bool
+    var start: Date
+    var end: Date?
+    var zone: TimeZone?
+    let originalStart: Date?
+
+    init(plan: NativePlan? = nil, now: Date = Date()) {
+        let saved = NativePlanTimelineDisplay.date(plan?.startsAt)
+        originalStart = saved
+        enabled = saved != nil
+        start = saved ?? Self.minute(now).addingTimeInterval(3600)
+        end = NativePlanTimelineDisplay.date(plan?.endsAt)
+        zone = NativePlanTimeZone.zone(plan?.timeZone)
+    }
+
+    static func minute(_ date: Date) -> Date { Date(timeIntervalSince1970: floor(date.timeIntervalSince1970 / 60) * 60) }
+    var startsAt: Date? { enabled ? start : nil }
+    var endsAt: Date? { enabled ? end : nil }
+
+    func problem(now: Date = Date()) -> String? {
+        guard enabled else { return nil }
+        if start != originalStart && start < Self.minute(now) { return "Choose a start time that hasn’t passed." }
+        if let end, Self.minute(end) <= Self.minute(start) || end <= now { return "Choose an end after the start and in the future." }
+        return nil
+    }
+
+    mutating func changeZone(to next: TimeZone?) {
+        let old = zone ?? .current
+        start = NativePlanTimeZone.sameWallTime(start, from: old, to: next ?? .current)
+        end = end.map { NativePlanTimeZone.sameWallTime($0, from: old, to: next ?? .current) }
+        zone = next
+    }
+
+    var label: String {
+        func stamp(_ date: Date) -> String {
+            let suffix = NativePlanTimeZone.suffix(zone, at: date).map { " \($0)" } ?? ""
+            return date.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened, timeZone: zone ?? .current)) + suffix
+        }
+        return stamp(start) + (end.map { " – " + stamp($0) } ?? "")
+    }
+}
+
 /// The wire shape of a Plan write, kept in its own namespace so a test can pin
 /// it without a client, matching `NativeCoffeeContract` next door.
 enum NativePlanContract {
@@ -987,10 +1105,11 @@ enum NativePlanContract {
     static func createRequest(
         idempotencyKey: String, title: String, intent: String, startsAt: Date?,
         partySize: Int?, needs: Set<String>, bookableSelections: [NativePlanBookableSelection],
-        place: NativePlanPlace? = nil, handoffs: [NativePlanDraftHandoff] = []
+        place: NativePlanPlace? = nil, handoffs: [NativePlanDraftHandoff] = [],
+        endsAt: Date? = nil, budget: NativePlanBudget = NativePlanBudget()
     ) -> NativePlanWriteRequest {
         var input = createInput(idempotencyKey: idempotencyKey, title: title, intent: intent,
-                                startsAt: startsAt, partySize: partySize, needs: needs, place: place)
+                                startsAt: startsAt, partySize: partySize, needs: needs, place: place, endsAt: endsAt, budget: budget)
         let selections = selectionInput(bookableSelections)
         // Preserve the existing no-selection create contract. Selected creation
         // is ONE atomic write, never create followed by a series of attaches.
@@ -1016,7 +1135,8 @@ enum NativePlanContract {
         startsAt: Date?,
         partySize: Int?,
         needs: Set<String>,
-        place: NativePlanPlace? = nil
+        place: NativePlanPlace? = nil,
+        endsAt: Date? = nil, budget: NativePlanBudget = NativePlanBudget()
     ) -> [String: Any] {
         var input: [String: Any] = [
             "idempotencyKey": idempotencyKey,
@@ -1024,7 +1144,11 @@ enum NativePlanContract {
             "intent": intent.trimmingCharacters(in: .whitespacesAndNewlines),
             "needs": NativePlanDisplay.normalizedNeeds(needs),
         ]
-        if let startsAt { input["startsAt"] = ISO8601DateFormatter.partyControlInstant.string(from: startsAt) }
+        if let startsAt {
+            input["startsAt"] = ISO8601DateFormatter.partyControlInstant.string(from: startsAt)
+            if let endsAt { input["endsAt"] = ISO8601DateFormatter.partyControlInstant.string(from: endsAt) }
+        }
+        budget.write(to: &input)
         if let partySize { input["partySize"] = partySize }
         if let place {
             input["areaLabel"] = place.label
@@ -1036,12 +1160,18 @@ enum NativePlanContract {
 
     /// Only what changed is sent. A field the guest cleared is sent as null,
     /// which the router reads as clear; an omitted one is left as it was.
-    static func updateInput(planID: String, original: NativePlan, startsAt: Date?, partySize: Int?, place: NativePlanPlace?) -> [String: Any] {
+    static func updateInput(planID: String, original: NativePlan, startsAt: Date?, partySize: Int?, place: NativePlanPlace?,
+                            endsAt: Date? = nil, budget: NativePlanBudget? = nil) -> [String: Any] {
         var input: [String: Any] = ["planId": planID]
         let originalStart = original.startsAt.flatMap { ISO8601DateFormatter.partyControlDate(from: $0) }
         if originalStart.map({ Int($0.timeIntervalSince1970 / 60) }) != startsAt.map({ Int($0.timeIntervalSince1970 / 60) }) {
             input["startsAt"] = startsAt.map { ISO8601DateFormatter.partyControlInstant.string(from: $0) as Any } ?? NSNull()
         }
+        let end = startsAt == nil ? nil : endsAt
+        if NativePlanTimelineDisplay.date(original.endsAt).map(NativePlanDates.minute) != end.map(NativePlanDates.minute) {
+            input["endsAt"] = end.map { ISO8601DateFormatter.partyControlInstant.string(from: $0) as Any } ?? NSNull()
+        }
+        budget?.write(to: &input, original: original)
         if original.partySize != partySize { input["partySize"] = partySize.map { $0 as Any } ?? NSNull() }
         if original.place != place {
             if let place {
@@ -1736,6 +1866,13 @@ enum NativePlanDisplay {
         let startsText = timeFormatter.string(from: startsDate)
         let suffix = NativePlanTimeZone.suffix(timeZone, at: startsDate, device: device).map { " \($0)" } ?? ""
         if let ends = endsAt, let endsDate = ISO8601DateFormatter.partyControlDate(from: ends) {
+            var calendar = Calendar(identifier: .gregorian)
+            calendar.timeZone = zone
+            let endSuffix = NativePlanTimeZone.suffix(timeZone, at: endsDate, device: device).map { " \($0)" } ?? ""
+            if !calendar.isDate(startsDate, inSameDayAs: endsDate) || endSuffix != suffix {
+                if !calendar.isDate(startsDate, equalTo: endsDate, toGranularity: .year) { dayFormatter.dateFormat = "EEE MMM d, yyyy" }
+                return "\(dayFormatter.string(from: startsDate)) · \(startsText)\(suffix) – \(dayFormatter.string(from: endsDate)) · \(timeFormatter.string(from: endsDate))\(endSuffix)"
+            }
             return "\(dayText) · \(startsText) - \(timeFormatter.string(from: endsDate))\(suffix)"
         }
         return "\(dayText) · \(startsText)\(suffix)"
@@ -3106,6 +3243,8 @@ struct NativePlanDetailSheet: View {
     /// again if it cannot be fetched — an unanswered question shows nothing
     /// rather than a reassuring blank.
     @State private var feasibility: NativePlanFeasibility?
+    @State private var checkedAt: Date?
+    @State private var refreshFailed = false
     /// The suggested timeline. Cleared on reload like the Quick check.
     @State private var itinerary: NativePlanItinerary?
     /// Photo, hours at the stop's time and how to book each place. Info only.
@@ -3184,7 +3323,7 @@ struct NativePlanDetailSheet: View {
                 if canEdit(plan) || event != nil {
                     Menu {
                         if canEdit(plan) {
-                            Button("Edit time, size & place") { showEdit = true }
+                            Button("Edit dates, size, place & budget") { showEdit = true }
                                 .accessibilityIdentifier("native-plan-edit")
                             Button("Share invite link") { inviteByText(for: plan) }
                                 .disabled(plan.joinToken?.isEmpty != false)
@@ -3239,6 +3378,31 @@ struct NativePlanDetailSheet: View {
         .accessibilityIdentifier("native-plan-card")
     }
 
+    private func budgetCard(_ plan: NativePlan) -> some View {
+        let budget = NativePlanBudget(plan: plan)
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                sectionHeader("Plan Budget")
+                Spacer()
+                if canEdit(plan) {
+                    Button("Edit") { showEdit = true }.frame(minHeight: 44).accessibilityLabel("Edit plan budget")
+                }
+            }
+            Text(budget.summary(size: plan.partySize, items: plan.items).joined(separator: "\n"))
+                .font(.subheadline).monospacedDigit().fixedSize(horizontal: false, vertical: true)
+            Text("Outside prices are estimates. Check them with the provider when dates change, and remove any costs now covered by accepted offers.")
+                .font(.footnote).foregroundColor(NativeTheme.textSecondary)
+            if refreshFailed {
+                Text("Couldn’t refresh. Showing the last saved figures.").font(.footnote).foregroundColor(NativeTheme.orange)
+            } else if let checkedAt {
+                Text("Plan checked at \(checkedAt, style: .time)").font(.caption).foregroundColor(NativeTheme.textSecondary)
+            }
+        }
+        .padding(14).frame(maxWidth: .infinity, alignment: .leading)
+        .background(NativePolish.glassSurface).clipShape(RoundedRectangle(cornerRadius: 16))
+        .accessibilityIdentifier("native-plan-budget")
+    }
+
     @ViewBuilder private func stops(_ plan: NativePlan) -> some View {
         stack(alignment: .leading) {
             sectionHeader("Itinerary")
@@ -3275,7 +3439,7 @@ struct NativePlanDetailSheet: View {
     private func stopRow(_ entry: NativePlanDisplay.ItineraryEntry, plan: NativePlan) -> some View {
         let item = entry.item
         let zone = NativePlanTimeZone.zone(itinerary?.timeZone ?? plan.timeZone) ?? .current
-        let range = entry.timing.flatMap { NativePlanTimelineDisplay.clockRange($0, timeZone: zone) }
+        let range = entry.timing.flatMap { NativePlanTimelineDisplay.clockRange($0, timeZone: zone, plan: plan) }
         let skipped = itinerary?.skipped.contains { $0.itemId == item.id } == true
         return VStack(alignment: .leading, spacing: 10) {
             HStack {
@@ -3297,6 +3461,9 @@ struct NativePlanDetailSheet: View {
                     let status = NativePlanDisplay.itemStatusLabel(item, isCreator: isCreator)
                     Text("\(NativePlanDisplay.needLabel(item.needKind)) · \(status)")
                         .font(.subheadline).foregroundColor(NativeTheme.textSecondary)
+                    if let price = item.offerPriceCents, item.status != "cancelled" {
+                        Text("Offer: \(NativePlanBudget.money(price)) per person").font(.footnote)
+                    }
                     if range == nil, let time = NativePlanDisplay.guestBookingTimeLabel(item, timeZone: zone) { Text(time).font(.footnote) }
                     if let facts = NativePlanDisplay.stopFacts(entry.details, timeZone: stopDetails?.timeZone ?? plan.timeZone) {
                         Text(facts).font(.footnote).accessibilityIdentifier("native-plan-stop-facts-\(item.id)")
@@ -3406,6 +3573,15 @@ struct NativePlanDetailSheet: View {
         .interactiveDismissDisabled(busy)
         .disabled(busy)
         .accessibilityIdentifier("native-plan-detail-\(planID)")
+        .refreshable { await reload() }
+        .task(id: scenePhase) {
+            guard scenePhase == .active else { return }
+            if checkedAt != nil { await checkForPlanChanges() }
+            while !Task.isCancelled {
+                do { try await Task.sleep(nanoseconds: 60_000_000_000) } catch { return }
+                await checkForPlanChanges()
+            }
+        }
         .task(id: itinerary) {
             travelLegs = [:]
             guard isLive, let itinerary, let plan else { return }
@@ -3750,6 +3926,7 @@ struct NativePlanDetailSheet: View {
 
     @ViewBuilder private func content(for plan: NativePlan) -> some View {
         planCard(plan)
+        budgetCard(plan)
 
         stops(plan)
 
@@ -4108,6 +4285,22 @@ struct NativePlanDetailSheet: View {
         do { try await operation(); errorMessage = nil; onChanged(); await reload() } catch { errorMessage = NativePlanDisplay.actionFailureMessage(for: error) }
     }
 
+    private func checkForPlanChanges() async {
+        guard isLive, !busy, !showEdit, sessionStore.canAttachBearerToken else { return }
+        let generation = loadGeneration
+        let userID = sessionStore.authenticatedUserID
+        let fresh = try? await api().get(planID)
+        guard !Task.isCancelled, generation == loadGeneration, !busy, !showEdit,
+              userID == sessionStore.authenticatedUserID else { return }
+        guard let fresh else { refreshFailed = true; feasibility = nil; return }
+        if fresh != plan { await reload(); return }
+        checkedAt = Date()
+        refreshFailed = false
+        async let checks: Void = loadFeasibility(generation)
+        async let asks: Void = loadAsks()
+        _ = await (checks, asks)
+    }
+
     /// Reloads are started from several places at once — the task on appear,
     /// pull to refresh, and every edit that calls `run` — so two can be in
     /// flight together and finish out of order. Each takes a token and only
@@ -4131,8 +4324,10 @@ struct NativePlanDetailSheet: View {
             let fetched = try await api().get(planID)
             guard loadGeneration == token else { return }
             plan = fetched; errorMessage = nil
+            checkedAt = Date(); refreshFailed = false
         } catch {
             guard loadGeneration == token else { return }
+            refreshFailed = true
             errorMessage = "Couldn't load this Plan."
             return
         }
@@ -4311,30 +4506,98 @@ private struct NativePlanPartyPassTarget: Identifiable {
     }
 }
 
-/// Time, size and place after creation. Only what changed is sent.
+private struct NativePlanBudgetFields: View {
+    @Binding var budget: NativePlanBudget
+    let size: Int?
+    var items: [NativePlan.Item] = []
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Plan Budget · USD").font(.headline)
+            Text("Visible to the group. Estimate the whole trip, excluding accepted Bytspot offers. Shared costs count once.")
+                .font(.footnote).foregroundColor(NativeTheme.textSecondary)
+            amount("Group budget", $budget.limit, "limit")
+            amount("Shared costs (hotel, car)", $budget.shared, "shared")
+            amount("Other costs per person (flight, meals)", $budget.each, "each")
+            Text(budget.summary(size: size, items: items).joined(separator: "\n"))
+                .font(.subheadline).monospacedDigit().fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("native-plan-budget-summary")
+        }
+        .foregroundColor(NativeTheme.textPrimary)
+    }
+
+    private func amount(_ title: String, _ value: Binding<String>, _ id: String) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(title).font(.subheadline.weight(.semibold))
+            TextField("Optional", text: value).keyboardType(.decimalPad)
+                .padding(.horizontal, 12).frame(minHeight: 44).background(NativePolish.screenBackground)
+                .clipShape(RoundedRectangle(cornerRadius: 10)).accessibilityLabel(title)
+                .accessibilityIdentifier("native-plan-budget-\(id)")
+        }
+    }
+}
+
+private struct NativePlanDateFields: View {
+    @Binding var dates: NativePlanDates
+    let prefix: String
+    let proposed: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Toggle("Set dates & times", isOn: $dates.enabled)
+                .accessibilityIdentifier("\(prefix)-sets-time")
+            if dates.enabled {
+                let now = NativePlanDates.minute(Date())
+                DatePicker("Start", selection: Binding(get: { dates.start }, set: { value in
+                    let start = NativePlanDates.minute(value)
+                    if let end = dates.end, end <= start { dates.end = start.addingTimeInterval(3600) }
+                    dates.start = start
+                }), in: min(dates.start, now)...)
+                .accessibilityIdentifier("\(prefix)-starts-at")
+                Toggle("Add an end date & time", isOn: Binding(get: { dates.end != nil }, set: { enabled in
+                    dates.end = enabled ? max(now, dates.start).addingTimeInterval(3600) : nil
+                })).accessibilityIdentifier("\(prefix)-sets-end")
+                if let end = dates.end {
+                    DatePicker("End", selection: Binding(get: { dates.end ?? end }, set: { dates.end = NativePlanDates.minute($0) }),
+                               in: min(end, max(dates.start, now).addingTimeInterval(60))...)
+                        .accessibilityIdentifier("\(prefix)-ends-at")
+                    Text("For a multi-day plan, pick the last day and time.").font(.footnote)
+                }
+                if let note = NativePlanTimeZone.note(dates.zone, at: dates.start) {
+                    Text(note).font(.footnote)
+                }
+                if proposed { Text(NativePlanDisplay.timeShortensLifeFootnote).font(.footnote) }
+            }
+        }
+        .datePickerStyle(.compact)
+        .environment(\.timeZone, dates.zone ?? .current)
+        .environment(\.colorScheme, .dark)
+        .foregroundColor(NativeTheme.textPrimary)
+    }
+}
+
+/// Time, size, budget and place after creation. Only what changed is sent.
 private struct NativePlanEditSheet: View {
     let plan: NativePlan
     let onSave: ([String: Any]) async -> String?
     @Environment(\.dismiss) private var dismiss
-    @State private var setsTime: Bool
-    @State private var startsAt: Date
+    @State private var dates: NativePlanDates
+    @State private var budget: NativePlanBudget
+    @State private var resolvingZone = false
     @State private var setsPartySize: Bool
     @State private var partySize: Int
     @State private var place: NativePlanPlace?
     @State private var placeQuery: String
     @State private var saving = false
     @State private var errorMessage: String?
-    private let originalStart: Date?
 
     init(plan: NativePlan, onSave: @escaping ([String: Any]) async -> String?) {
         self.plan = plan
         self.onSave = onSave
-        let start = plan.startsAt.flatMap { ISO8601DateFormatter.partyControlDate(from: $0) }
-        originalStart = start
-        _setsTime = State(initialValue: start != nil)
-        _startsAt = State(initialValue: start ?? Date().addingTimeInterval(60 * 60))
+        _dates = State(initialValue: NativePlanDates(plan: plan))
+        _budget = State(initialValue: NativePlanBudget(plan: plan))
         _setsPartySize = State(initialValue: plan.partySize != nil)
-        _partySize = State(initialValue: min(max(plan.partySize ?? 2, 1), 20))
+        _partySize = State(initialValue: min(max(plan.partySize ?? 2, 1), 200))
         _place = State(initialValue: plan.place)
         _placeQuery = State(initialValue: plan.place?.label ?? "")
     }
@@ -4354,34 +4617,19 @@ private struct NativePlanEditSheet: View {
                 }
                 header("Where")
                 NativePlanPlaceField(place: $place, query: $placeQuery)
-                Toggle(isOn: $setsTime) {
-                    Text("Set a time").font(.system(size: 13, weight: .semibold)).foregroundColor(NativeTheme.textPrimary)
-                }
-                .accessibilityIdentifier("native-plan-edit-sets-time")
-                if setsTime {
-                    DatePicker("", selection: $startsAt, in: min(originalStart ?? Date(), Date())...)
-                        .datePickerStyle(.compact).labelsHidden()
-                        .environment(\.timeZone, NativePlanTimeZone.zone(plan.timeZone) ?? .current)
-                        .accessibilityIdentifier("native-plan-edit-starts-at")
-                    if let note = NativePlanTimeZone.note(NativePlanTimeZone.zone(plan.timeZone), at: startsAt) {
-                        Text(note).font(.system(size: 11, weight: .semibold)).foregroundColor(NativeTheme.textTertiary)
-                    }
-                    if plan.lifecycle == "proposed" {
-                        Text(NativePlanDisplay.timeShortensLifeFootnote)
-                            .font(.system(size: 11, weight: .semibold)).foregroundColor(NativeTheme.textTertiary)
-                    }
-                }
+                NativePlanDateFields(dates: $dates, prefix: "native-plan-edit", proposed: plan.lifecycle == "proposed")
                 Toggle(isOn: $setsPartySize) {
                     Text("Set a size").font(.system(size: 13, weight: .semibold)).foregroundColor(NativeTheme.textPrimary)
                 }
                 .accessibilityIdentifier("native-plan-edit-sets-size")
                 if setsPartySize {
-                    Stepper(value: $partySize, in: 1...20) {
+                    Stepper(value: $partySize, in: 1...200) {
                         Text("\(partySize) \(partySize == 1 ? "person" : "people")")
                             .font(.system(size: 13, weight: .semibold)).foregroundColor(NativeTheme.textPrimary)
                     }
                     .accessibilityIdentifier("native-plan-edit-party-size")
                 }
+                NativePlanBudgetFields(budget: $budget, size: setsPartySize ? partySize : nil, items: plan.items)
                 if let errorMessage {
                     Text(errorMessage).font(.system(size: 13, weight: .semibold)).foregroundColor(NativeTheme.orange)
                         .accessibilityIdentifier("native-plan-edit-error")
@@ -4392,7 +4640,7 @@ private struct NativePlanEditSheet: View {
                         .background(NativeTheme.purple)
                         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                 }
-                .buttonStyle(.plain).disabled(saving)
+                .buttonStyle(.plain).disabled(saving || resolvingZone)
                 .accessibilityIdentifier("native-plan-edit-save")
             }
             .padding(20)
@@ -4400,6 +4648,13 @@ private struct NativePlanEditSheet: View {
         .background(NativeDeepSpaceGround())
         .interactiveDismissDisabled(saving)
         .accessibilityIdentifier("native-plan-edit-sheet")
+        .task(id: place) {
+            resolvingZone = true
+            let zone = place == plan.place ? NativePlanTimeZone.zone(plan.timeZone) : await place?.timeZone()
+            guard !Task.isCancelled else { return }
+            dates.changeZone(to: zone)
+            resolvingZone = false
+        }
     }
 
     private func header(_ title: String) -> some View {
@@ -4411,9 +4666,11 @@ private struct NativePlanEditSheet: View {
             errorMessage = "Pick a match for “\(placeQuery.trimmingCharacters(in: .whitespacesAndNewlines))”, or clear it."
             return
         }
+        if let problem = dates.problem() ?? budget.problem { errorMessage = problem; return }
         let input = NativePlanContract.updateInput(
             planID: plan.id, original: plan,
-            startsAt: setsTime ? startsAt : nil, partySize: setsPartySize ? partySize : nil, place: place
+            startsAt: dates.startsAt, partySize: setsPartySize ? partySize : nil, place: place,
+            endsAt: dates.endsAt, budget: budget
         )
         guard input.count > 1 else { dismiss(); return }
         saving = true
@@ -4832,7 +5089,7 @@ struct NativePlanCreateSheet: View {
         case types, stops, needs
         var id: Self { self }
     }
-    private enum DetailField { case when, whereTo, size }
+    private enum DetailField { case when, whereTo, size, budget }
     @ObservedObject var sessionStore: BytspotSessionStore
     let isEmbedded: Bool
     let currentDraftID: () -> UUID?
@@ -4873,13 +5130,12 @@ struct NativePlanCreateSheet: View {
     @State private var expandedDetail: DetailField?
     private var hasSubmitted: Bool { !submission.allowsEdits }
     private var busy: Bool { submission.isSaving }
-    @State private var setsTime = false
-    @State private var startsAt = Date().addingTimeInterval(60 * 60)
+    @State private var dates = NativePlanDates()
+    @State private var budget = NativePlanBudget()
+    @State private var resolvingZone = false
     @State private var setsPartySize = false
     @State private var partySize = 2
     @State private var place: NativePlanPlace?
-    /// The chosen place's clock. Nil until it is known, then times are picked and shown in it.
-    @State private var placeTimeZone: TimeZone?
     @State private var placeQuery = ""
     @State private var errorMessage: String?
     /// One key for the whole form session, not one per tap. The client times
@@ -4895,12 +5151,6 @@ struct NativePlanCreateSheet: View {
     private var outline: Color { contrast == .increased ? NativeTheme.textSecondary : NativeTheme.strongSurfaceStroke }
     private var sizeLabel: String { "\(partySize) \(partySize == 1 ? "person" : "people")" }
     private var selectedNeeds: [String] { NativePlanDisplay.normalizedNeeds(ideaDraft.needs) }
-    private var whenLabel: String {
-        let zone = placeTimeZone ?? .current
-        let suffix = NativePlanTimeZone.suffix(placeTimeZone, at: startsAt).map { " \($0)" } ?? ""
-        return startsAt.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened, timeZone: zone)) + suffix
-    }
-
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
@@ -4932,7 +5182,7 @@ struct NativePlanCreateSheet: View {
                     }
                     .disabled(busy || hasSubmitted)
                     if !sessionStore.canAttachBearerToken { signInBanner }
-                    if step == .review, let errorMessage { feedback(errorMessage) }
+                    if step != .idea, let errorMessage { feedback(errorMessage) }
                 }
                 .padding(.horizontal, NativePolish.screenPadding)
                 .padding(.top, 8).padding(.bottom, 20)
@@ -4988,7 +5238,7 @@ struct NativePlanCreateSheet: View {
         }
         .sheet(item: $recordingDraftRide) { line in
             NativePlanGuestBookingSheet(title: line.title(area: place), provider: line.providerName,
-                                        suggested: setsTime ? startsAt : Date()) { bookedFor in
+                                        suggested: dates.startsAt ?? Date()) { bookedFor in
                 recordingDraftRide = nil
                 guard let index = bookableDraft.handoffs.firstIndex(where: { $0.id == line.id }) else { return }
                 bookableDraft.handoffs[index].booked = true
@@ -4999,11 +5249,11 @@ struct NativePlanCreateSheet: View {
 
     /// A Plan's times are its place's clock times: 7 PM picked before choosing Los Angeles stays 7 PM there.
     @MainActor private func adoptPlaceTimeZone() async {
+        resolvingZone = true
         let resolved = await place?.timeZone()
         guard !Task.isCancelled else { return }
-        let moved = NativePlanTimeZone.sameWallTime(startsAt, from: placeTimeZone ?? .current, to: resolved ?? .current)
-        if moved > Date() { startsAt = moved }
-        placeTimeZone = resolved
+        dates.changeZone(to: resolved)
+        resolvingZone = false
     }
 
     private func feedback(_ message: String) -> some View {
@@ -5174,20 +5424,26 @@ struct NativePlanCreateSheet: View {
 
     private var detailsCard: some View {
         VStack(alignment: .leading, spacing: 0) {
-            detailRow(.when, "When", setsTime ? whenLabel : "Decide later", "calendar")
-            if expandedDetail == .when { timeRow }
+            detailRow(.when, "When", dates.enabled ? dates.label : "Decide later", "calendar")
+            if expandedDetail == .when {
+                NativePlanDateFields(dates: $dates, prefix: "native-plan-create", proposed: true).padding(.bottom, 12)
+            }
             Divider().background(outline)
             detailRow(.whereTo, "Where", place?.label ?? "Decide later", "mappin")
             if expandedDetail == .whereTo {
                 NativePlanPlaceField(place: $place, query: $placeQuery)
                     .onChange(of: placeQuery) { _ in errorMessage = nil }
                     .onChange(of: place) { _ in errorMessage = nil }
-                if let errorMessage { feedback(errorMessage) }
                 Text(NativePlanDisplay.placeFootnote).font(.footnote).foregroundColor(secondaryInk).padding(.vertical, 8)
             }
             Divider().background(outline)
             detailRow(.size, "Group size", setsPartySize ? sizeLabel : "Decide later", "person.2")
             if expandedDetail == .size { partySizeRow }
+            Divider().background(outline)
+            detailRow(.budget, "Plan Budget", NativePlanBudget.cents(budget.limit).map(NativePlanBudget.money) ?? (budget.isEmpty ? "Optional" : "Estimates"), "dollarsign.circle")
+            if expandedDetail == .budget {
+                NativePlanBudgetFields(budget: $budget, size: setsPartySize ? partySize : nil).padding(.bottom, 12)
+            }
         }
         .padding(.horizontal, 14).padding(.vertical, 4).background(cardBackground)
     }
@@ -5292,11 +5548,18 @@ struct NativePlanCreateSheet: View {
                 HStack(alignment: .top, spacing: 12) {
                     Image(systemName: "calendar").foregroundColor(NativeTheme.cyan).accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(setsTime ? whenLabel : "Time undecided").font(.headline)
+                        Text(dates.enabled ? dates.label : "Time undecided").font(.headline)
                         Text("\(setsPartySize ? sizeLabel : "Group size undecided") · \(place?.label ?? "Location undecided")")
                             .font(.subheadline).foregroundColor(secondaryInk)
                     }
                 }.padding(12).frame(maxWidth: .infinity, alignment: .leading).background(cardBackground)
+            }
+            if !budget.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    sectionHeader("Plan Budget")
+                    Text(budget.summary(size: setsPartySize ? partySize : nil).joined(separator: "\n")).font(.subheadline)
+                    Text("Estimates only. No stop is priced automatically until it has an accepted offer.").font(.footnote).foregroundColor(secondaryInk)
+                }
             }
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
@@ -5334,7 +5597,7 @@ struct NativePlanCreateSheet: View {
                 Button { advance(to: next) } label: {
                     primaryLabel(next == .details ? "Next: Details" : "Review plan", forward: true, enabled: canSubmit)
                 }
-                .disabled(!canSubmit || busy)
+                .disabled(!canSubmit || busy || resolvingZone)
                 .accessibilityHint(ideaDraft.missingFieldsHint ?? "")
                 .accessibilityIdentifier("native-plan-create-continue")
             } else { submitButton }
@@ -5364,6 +5627,11 @@ struct NativePlanCreateSheet: View {
             errorMessage = "Pick a match for “\(placeQuery.trimmingCharacters(in: .whitespacesAndNewlines))”, or clear it."
             return
         }
+        if step == .details, let problem = dates.problem() ?? budget.problem {
+            expandedDetail = dates.problem() != nil ? .when : .budget
+            errorMessage = problem
+            return
+        }
         changeStep(next)
     }
 
@@ -5383,27 +5651,6 @@ struct NativePlanCreateSheet: View {
                 .frame(minHeight: NativePolish.controlSize).background(cardBackground)
                 .accessibilityLabel("\(label), required").accessibilityIdentifier(identifier)
         }
-    }
-
-    private var timeRow: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Toggle("Set a time", isOn: $setsTime)
-                .accessibilityIdentifier("native-plan-create-sets-time")
-            if setsTime {
-                DatePicker("Start date and time", selection: $startsAt, in: Date()...)
-                    .datePickerStyle(.compact).labelsHidden().environment(\.colorScheme, .dark)
-                    .environment(\.timeZone, placeTimeZone ?? .current)
-                    .accessibilityIdentifier("native-plan-create-starts-at")
-                if let note = NativePlanTimeZone.note(placeTimeZone, at: startsAt) {
-                    Text(note).font(.footnote).foregroundColor(secondaryInk)
-                }
-                // Setting a time also sets when the Plan stops waiting: the
-                // router expires a proposed Plan at its start instead of the
-                // default week, and the caller should not discover that by
-                // finding it marked Expired.
-                Text(NativePlanDisplay.timeShortensLifeFootnote).font(.footnote).foregroundColor(secondaryInk)
-            }
-        }.padding(.bottom, 12)
     }
 
     private var partySizeRow: some View {
@@ -5487,13 +5734,14 @@ struct NativePlanCreateSheet: View {
     }
 
     private func submit() {
-        guard step == .review, canSubmit, !busy else { return }
+        guard step == .review, canSubmit, !busy, !resolvingZone else { return }
+        if !hasSubmitted, let problem = dates.problem() ?? budget.problem { errorMessage = problem; return }
         guard let owner = submissionOwner else { errorMessage = "Sign in to start a Plan."; return }
         guard let request = submission.begin(NativePlanContract.createRequest(
             idempotencyKey: idempotencyKey, title: ideaDraft.name, intent: ideaDraft.idea,
-            startsAt: setsTime ? startsAt : nil, partySize: setsPartySize ? partySize : nil,
+            startsAt: dates.startsAt, partySize: setsPartySize ? partySize : nil,
             needs: ideaDraft.needs, bookableSelections: bookableDraft.selections, place: place,
-            handoffs: bookableDraft.handoffs
+            handoffs: bookableDraft.handoffs, endsAt: dates.endsAt, budget: budget
         )) else { return }
         onSavingChanged(true)
         let api = NativePlanAPI(client: BytspotAPIClient().pinned(to: owner.credential))

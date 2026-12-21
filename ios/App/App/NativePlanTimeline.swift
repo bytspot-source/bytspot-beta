@@ -156,8 +156,16 @@ enum NativePlanTimelineDisplay {
     }
 
     /// The card labels the estimate separately from the clock range.
-    static func clockRange(_ stop: NativePlanItinerary.Stop, timeZone: TimeZone) -> String? {
+    static func clockRange(_ stop: NativePlanItinerary.Stop, timeZone: TimeZone, plan: NativePlan? = nil) -> String? {
         guard let arrive = date(stop.arriveAt) else { return nil }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
+        let otherDay = [plan?.startsAt, plan?.endsAt, stop.leaveAt].compactMap(date).contains {
+            !calendar.isDate(arrive, inSameDayAs: $0)
+        }
+        if otherDay {
+            return NativePlanDisplay.whenLabel(startsAt: stop.arriveAt, endsAt: stop.leaveAt, timeZone: timeZone, device: timeZone)
+        }
         var range = clock(arrive, timeZone: timeZone)
         if let leave = date(stop.leaveAt) { range += " – " + clock(leave, timeZone: timeZone) }
         return range

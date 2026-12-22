@@ -4919,7 +4919,7 @@ final class NativeProfileDataAPITests: XCTestCase {
         XCTAssertEqual(prepared.preview.size.height, 1600, accuracy: 1)
     }
 
-    /// The editor tile previews the box the App Clip hero draws.
+    @MainActor
     func testPartyThumbnailCanCropEitherEndWithoutChangingThePoster() throws {
         let format = UIGraphicsImageRendererFormat.default()
         format.scale = 1
@@ -4935,6 +4935,7 @@ final class NativeProfileDataAPITests: XCTestCase {
         XCTAssertEqual(cover.preview.size, image.size)
     }
 
+    /// The editor tile previews the box the App Clip hero draws.
     func testPartyCoverBoxIsTheCoverShapeClampedBetweenFourFiveAndThreeTwo() {
         func box(_ width: CGFloat, _ height: CGFloat) -> CGFloat { NativePartyPendingImage.coverBoxAspectRatio(for: CGSize(width: width, height: height)) }
         XCTAssertEqual(box(1600, 1067), 1600.0 / 1067.0, accuracy: 0.0001)
@@ -4953,6 +4954,27 @@ final class NativeProfileDataAPITests: XCTestCase {
 
         XCTAssertEqual(prepared.preview.size.width * prepared.preview.scale, 900, accuracy: 1)
         XCTAssertEqual(prepared.preview.size.height * prepared.preview.scale, 1200, accuracy: 1)
+    }
+
+    func testPhotoAndMotionCoversSendTheSelectedPosterAndCropTogether() async throws {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [NativePartyURLProtocolStub.self]
+        let session = URLSession(configuration: configuration)
+        defer { NativePartyURLProtocolStub.handler = nil; session.invalidateAndCancel() }
+        let api = NativePartyStudioAPI(client: BytspotAPIClient(baseURL: URL(string: "https://party.test")!, urlSession: session))
+        for video in [nil, Data([1, 2, 3])] {
+            NativePartyURLProtocolStub.handler = { request in
+                XCTAssertEqual(request.url?.path, "/trpc/events.media.cover")
+                XCTAssertEqual(request.httpMethod, "POST")
+                let data = try XCTUnwrap(NativePartyURLProtocolStub.bodyData(for: request))
+                let body = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: String])
+                XCTAssertEqual(body["poster"], "frame")
+                XCTAssertEqual(body["thumbnail"], "crop")
+                XCTAssertEqual(body["motion"], video?.base64EncodedString())
+                return (200, Data(#"{"result":{"data":{"status":"ready"}}}"#.utf8))
+            }
+            try await api.uploadCover(partyID: "party-1", poster: "frame", thumbnail: "crop", motion: video)
+        }
     }
 
     func testNativeHostStudioUploadsCompressedPartyMediaThroughAuthenticatedRoute() async throws {
@@ -8211,6 +8233,16 @@ final class NativePlanBookablesContractTests: XCTestCase {
             XCTFail("A refused create must not succeed")
         } catch BytspotAPIClient.APIError.server(let status, _) { XCTAssertEqual(status, 401) }
         XCTAssertEqual(writes, 1)
+    }
+
+    func testPlanStopsDecodeStillPhotosIndependentlyOfPlayback() throws {
+        let stop = try JSONDecoder().decode(NativePlan.Item.self, from: Data(#"{"id":"stop","needKind":"nightlife","title":"Music","partyId":"party-1","status":"available","capability":"details","thumbnailURL":"https://api.example.com/square"}"#.utf8))
+        XCTAssertEqual(stop.thumbnailURL, "https://api.example.com/square")
+        let listing = try JSONDecoder().decode(NativePlanBookableOffering.self, from: Data(#"{"id":"listedPlace:1","sourceKind":"listedPlace","sourceId":"1","category":"coffee","title":"Cafe","capability":"details","googlePlaceId":"ChIJ_cafe"}"#.utf8))
+        XCTAssertEqual(listing.googlePlaceId, "ChIJ_cafe")
+        let facts = NativePlaceCardFacts.decode(["places": [["placeId": "ChIJ_cafe", "photoUrl": "https://api.example.com/photo", "photoAttribution": "Alex"]]])
+        XCTAssertEqual(facts["ChIJ_cafe"]?.photoAttribution, "Alex")
+        XCTAssertEqual(facts["ChIJ_cafe"]?.photoURL?.lastPathComponent, "photo")
     }
 
     func testStopDetailsOptsIntoManualListings() async throws {

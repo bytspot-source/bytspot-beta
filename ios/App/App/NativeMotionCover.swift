@@ -1,5 +1,7 @@
 import AVFoundation
+import Combine
 import PhotosUI
+import UIKit
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -104,9 +106,10 @@ struct NativeMotionCover: View {
     var body: some View {
         GeometryReader { geometry in
             let frame = geometry.frame(in: .global)
+            let visible = frame.intersection(UIScreen.main.bounds)
             if let url, url.isFileURL || url.scheme?.lowercased() == "https",
                tabActive, scenePhase == .active, !reduceMotion, !lowPower,
-               frame.height > 0, frame.intersection(UIScreen.main.bounds).height >= frame.height / 2 {
+               !visible.isEmpty, visible.height >= frame.height / 2, visible.width >= frame.width / 2 {
                 ZStack(alignment: .bottomTrailing) {
                     Loop(url: url, muted: muted, paused: paused, fit: detail)
                         .id(url).allowsHitTesting(false).accessibilityHidden(true)
@@ -158,7 +161,8 @@ struct NativeMotionCover: View {
         }
         func updateUIView(_ view: Surface, context: Context) {
             view.player.isMuted = muted
-            if paused { view.player.pause() } else { view.player.play() }
+            if paused { view.player.pause() }
+            else if view.player.timeControlStatus == .paused { view.player.play() }
         }
         static func dismantleUIView(_ view: Surface, coordinator: ()) {
             view.player.pause()

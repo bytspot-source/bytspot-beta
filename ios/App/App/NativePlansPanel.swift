@@ -196,6 +196,7 @@ struct NativePlanBookableOffering: Codable, Equatable, Identifiable {
     var motionURL: URL? = nil
     var thumbnailURL: URL? = nil
     var photoAttribution: String? = nil
+    var googlePlaceId: String? = nil
     let bookingProviderLabel: String?
 
     init(id: String, sourceKind: NativePlanBookableSelection.SourceKind, sourceId: String,
@@ -2212,12 +2213,38 @@ private struct NativePlanAvatar: View {
 struct NativeStopThumbnail: View {
     let url: URL?
     let category: String
+    var fallbackPlaceID: String? = nil
+    @State private var google: NativePlaceCardFacts?
+
+    private var lookup: String? {
+        guard url == nil, let fallbackPlaceID else { return nil }
+        return NativeVenueDetailsDTO.exactGooglePlaceID(fallbackPlaceID)
+    }
 
     var body: some View {
+        VStack(spacing: 4) {
+            square
+            if lookup != nil, let credit = google?.photoAttribution {
+                Text("Photo: \(credit)").font(.caption2).frame(width: 72)
+            }
+        }
+        .task(id: lookup) {
+            google = nil
+            guard let id = lookup else { return }
+            let store = NativeSessionRenewer.shared.sessionStore
+            let credential = store?.canAttachBearerToken == true ? store?.token : nil
+            let client = BytspotAPIClient(tokenProvider: { credential })
+            guard let payload = try? await client.trpcQueryPayload(path: NativePlaceCardFactsStore.path,
+                input: ["placeIds": [id], "thumbnail": true]), !Task.isCancelled else { return }
+            google = NativePlaceCardFacts.decode(payload)[id]
+        }
+    }
+
+    private var square: some View {
         NativePolish.elevatedSurface
             .frame(width: 56, height: 56)
             .overlay {
-                AsyncImage(url: NativeVenueDetailsDTO.safeHTTPSURL(url?.absoluteString), transaction: Transaction(animation: nil)) { phase in
+                AsyncImage(url: NativeVenueDetailsDTO.safeHTTPSURL((url ?? google?.photoURL)?.absoluteString), transaction: Transaction(animation: nil)) { phase in
                     if let image = phase.image { image.resizable().scaledToFill() }
                     else { Image(systemName: icon).foregroundColor(NativeTheme.cyan) }
                 }
@@ -2243,7 +2270,7 @@ private struct NativePlanBookableSelectionRows: View {
     var body: some View {
         ForEach(draft.offerings, id: \.selection.id) { offering in
             HStack(alignment: .top, spacing: 12) {
-                NativeStopThumbnail(url: offering.thumbnailURL ?? offering.coverURL, category: offering.category)
+                NativeStopThumbnail(url: offering.thumbnailURL ?? offering.coverURL, category: offering.category, fallbackPlaceID: offering.googlePlaceId)
                 VStack(alignment: .leading, spacing: 4) {
                     Text(offering.title).font(.headline).foregroundColor(NativeTheme.textPrimary)
                     if let credit = offering.photoAttribution { Text("Photo: \(credit)").font(.caption) }
@@ -2695,7 +2722,7 @@ private struct NativePlanListedStopRow: View {
     }
 
     private var thumbnail: some View {
-        NativeStopThumbnail(url: offering.thumbnailURL ?? offering.coverURL, category: offering.category)
+        NativeStopThumbnail(url: offering.thumbnailURL ?? offering.coverURL, category: offering.category, fallbackPlaceID: offering.googlePlaceId)
     }
 
     @ViewBuilder private var action: some View {
@@ -3495,7 +3522,8 @@ struct NativePlanDetailSheet: View {
                 }
                 Spacer(minLength: 0)
                 NativeStopThumbnail(url: NativeVenueDetailsDTO.safeHTTPSURL(item.thumbnailURL ?? entry.details?.photoUrl),
-                                    category: item.partyId == nil ? item.needKind : "party")
+                                    category: item.partyId == nil ? item.needKind : "party",
+                                    fallbackPlaceID: stopDetails != nil && entry.details == nil && item.status != "cancelled" ? item.placeId : nil)
             }
             if let credit = entry.details?.photoAttribution { Text("Photo: \(credit)").font(.caption) }
             if let timing = entry.timing {

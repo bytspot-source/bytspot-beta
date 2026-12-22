@@ -4683,6 +4683,7 @@ final class NativeOpenStatusStore: ObservableObject {
 
 struct NativePlaceCardFacts: Equatable {
     var photoURL: URL?
+    var photoAttribution: String?
     var price: String?
     var rating: Double?
     static let none = NativePlaceCardFacts()
@@ -4694,7 +4695,8 @@ struct NativePlaceCardFacts: Equatable {
             guard let id = row["placeId"] as? String, !id.isEmpty else { continue }
             let price = (row["price"] as? String).flatMap { $0.allSatisfy { $0 == "$" } && !$0.isEmpty ? $0 : nil }
             let rating = (row["rating"] as? Double).flatMap { (0...5).contains($0) ? $0 : nil }
-            result[id] = NativePlaceCardFacts(photoURL: (row["photoUrl"] as? String).flatMap(URL.init(string:)), price: price, rating: rating)
+            result[id] = NativePlaceCardFacts(photoURL: (row["photoUrl"] as? String).flatMap(URL.init(string:)),
+                                              photoAttribution: row["photoAttribution"] as? String, price: price, rating: rating)
         }
         return result
     }

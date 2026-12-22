@@ -1827,6 +1827,10 @@ final class BytspotTrustEngineTests: XCTestCase {
         }
         let cover = "https://cdn.bytspot.com/parties/party-9/cover.jpg"
         XCTAssertEqual(card(["coverURL": cover])?.imageUrl?.absoluteString, cover)
+        let motion = card(["coverURL": cover, "thumbnailURL": cover + "-thumb", "motionURL": cover + ".mp4"])
+        XCTAssertEqual(motion?.nearbyParty?.thumbnailURL?.absoluteString, cover + "-thumb")
+        XCTAssertEqual(motion?.nearbyParty?.motionURL?.absoluteString, cover + ".mp4")
+        XCTAssertNil(card(["motionURL": "file:///local.mp4"])?.nearbyParty?.motionURL)
         XCTAssertEqual(card(["heroImageURL": cover])?.imageUrl?.absoluteString, cover)
         XCTAssertEqual(card(["thumbnailURL": cover])?.imageUrl?.absoluteString, cover)
         XCTAssertEqual(card(["coverURL": "", "heroImageURL": cover])?.imageUrl?.absoluteString, cover)
@@ -4916,6 +4920,21 @@ final class NativeProfileDataAPITests: XCTestCase {
     }
 
     /// The editor tile previews the box the App Clip hero draws.
+    func testPartyThumbnailCanCropEitherEndWithoutChangingThePoster() throws {
+        let format = UIGraphicsImageRendererFormat.default()
+        format.scale = 1
+        let image = UIGraphicsImageRenderer(size: CGSize(width: 600, height: 300), format: format).image { context in
+            UIColor.red.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 300, height: 300))
+            UIColor.blue.setFill()
+            context.fill(CGRect(x: 300, y: 0, width: 300, height: 300))
+        }
+        let cover = try XCTUnwrap(NativePartyPendingImage(image: image, shape: .cover))
+        XCTAssertEqual(cover.thumbnail(at: 0).size, CGSize(width: 240, height: 240))
+        XCTAssertNotEqual(cover.thumbnail(at: 0).pngData(), cover.thumbnail(at: 1).pngData())
+        XCTAssertEqual(cover.preview.size, image.size)
+    }
+
     func testPartyCoverBoxIsTheCoverShapeClampedBetweenFourFiveAndThreeTwo() {
         func box(_ width: CGFloat, _ height: CGFloat) -> CGFloat { NativePartyPendingImage.coverBoxAspectRatio(for: CGSize(width: width, height: height)) }
         XCTAssertEqual(box(1600, 1067), 1600.0 / 1067.0, accuracy: 0.0001)

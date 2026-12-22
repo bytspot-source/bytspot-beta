@@ -1783,6 +1783,7 @@ struct NativePartyPassPreview: View {
                     }
                 }
                 .frame(height: 185)
+                .overlay { NativeMotionCover(url: party.motionURL, detail: true) }
                 .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
             }
             HStack {
@@ -8760,7 +8761,8 @@ private struct NativeHomeDashboardView: View {
                 primaryAction: { triggerPrimaryAIPick(card: card, venue: venue) },
                 secondaryAction: { openAIPickDetails(card: card, venue: venue) },
                 photo: currentHomePickPhoto,
-                photoIsExample: homePickPhotoChoice?.isExample == true
+                photoIsExample: homePickPhotoChoice?.isExample == true,
+                motionURL: homePartyInvitation == nil ? card.nearbyParty?.motionURL : nil
             )
             .accessibilityIdentifier("native-home-ai-pick")
         } else if let plan = typicalHomePlan {
@@ -9861,6 +9863,7 @@ private struct NativeHomeHeroCard: View {
     let secondaryAction: () -> Void
     var photo: UIImage? = nil
     var photoIsExample = false
+    var motionURL: URL? = nil
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
@@ -9871,6 +9874,7 @@ private struct NativeHomeHeroCard: View {
                     // A filled photo is drawn past its frame; clipping alone does not stop it taking
                     // taps, so the overflow would swallow the Search bar above the card.
                     .overlay(Image(uiImage: photo).resizable().scaledToFill().allowsHitTesting(false).accessibilityHidden(true))
+                    .overlay { NativeMotionCover(url: motionURL).allowsHitTesting(false) }
                     .overlay(alignment: .bottomLeading) { if photoIsExample { NativeExamplePhotoTag() } }
                     .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
                     .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
@@ -13069,7 +13073,7 @@ private struct NativeDiscoverView: View {
             // A tap, not a Button: a Button inside the page's scroll view still
             // fires after a sideways drag, while a tap fails once the finger moves.
             HStack(spacing: 12) {
-                NativeDiscoverNearbyThumbnail(url: card.imageUrl, icon: card.icon)
+                NativeDiscoverNearbyThumbnail(url: card.nearbyParty?.thumbnailURL ?? card.offering?.thumbnailURL ?? card.imageUrl, icon: card.icon)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(card.title).font(.subheadline.weight(.semibold)).foregroundColor(.white).lineLimit(2)
                         .fixedSize(horizontal: false, vertical: true)
@@ -14258,6 +14262,7 @@ private struct NativeDiscoverFeatureCard: View {
                     }
                 }
             }
+            .overlay { NativeMotionCover(url: card.nearbyParty?.motionURL ?? card.offering?.motionURL) }
             .clipped()
             .overlay(alignment: .bottomLeading) { if photoChoice?.isExample == true { NativeExamplePhotoTag() } }
             .allowsHitTesting(false)
@@ -17819,6 +17824,7 @@ private struct NativeMapExploreView: View {
     @State private var consumedHandoffMapCenter: NativeLocationCoordinate?
     @State private var selectedMode = modeTitles[0]
     @State private var selectedPin: NativeMapPin?
+    @State private var mapInvitation: NativeNearbyParty?
     @State private var routeFocusedPinID: String?
     @State private var activeRoutePinID: String?
     @State private var routeTravelTime: (pinID: String, seconds: TimeInterval)?
@@ -18229,7 +18235,8 @@ private struct NativeMapExploreView: View {
                     onSelect: { id in
                         // Other places stay in the background while a meet is showing.
                         guard saleMeetStore.card == nil else { return }
-                        selectGeographicPin(id)
+                        if let party = mapParties.first(where: { $0.id == id })?.nearbyParty { mapInvitation = party }
+                        else { selectGeographicPin(id) }
                     }, onUserPan: {
                         userMovedCamera = true
                         dropRecenterModeForUserPan()
@@ -18285,6 +18292,14 @@ private struct NativeMapExploreView: View {
             .onChange(of: mapPanelLowestDetent) { lowest in mapPanelDetent = mapPanelDetent.atLeast(lowest) }
             .onChange(of: selectedPin?.id) { _ in mapPanelDetent = .half }
         }
+        .sheet(item: $mapInvitation) { party in
+            NavigationView {
+                NativePartyInvitationDetail(partyID: party.partyID, openAuth: openNativeAuth)
+                    .environmentObject(sessionStore)
+                    .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { mapInvitation = nil } } }
+            }.navigationViewStyle(.stack)
+        }
+        .onChange(of: sessionStore.token) { _ in mapInvitation = nil }
         .sheet(item: $trafficIntelVenue, onDismiss: { communityReportStatus = nil }) { venue in
             let sheet = NativeTrafficIntelSheet(venue: venue, reports: visibleCommunityReports, statusMessage: communityReportStatus,
                                                 onAddReport: submitCommunityReport, onVote: voteOnCommunityReport)
@@ -20126,6 +20141,14 @@ private struct NativeMapExploreView: View {
         }
     }
 
+    private var mapParties: [NativeDiscoverSummary] {
+        guard hasResolvedDeviceLocation, showVenues, !showVerifiedOnly, vibeFilter == nil,
+              selectedMode != "Tap Zones", selectedMode != "Smart Parking", saleMeetStore.card == nil else { return [] }
+        return tabContentStore.snapshot(for: locationStore.coordinate).trustworthyNearbyPartyCards.filter {
+            $0.nearbyParty?.locationHidden == false && $0.imageUrl != nil
+        }
+    }
+
     private var geographicPayloads: [NativeMapAnnotationPayload] {
         var seen = Set<String>()
         let meet = saleMeetStore.card
@@ -20137,6 +20160,13 @@ private struct NativeMapExploreView: View {
                 isRouteMode: meet != nil || routeDestinationPin != nil,
                 glow: NativeMapLookPolicy.glow(kind: pin.kind, crowdLevel: pin.crowdLevel), venueImage: pin.venue?.imageUrl, provenance: pin.venue?.photoProvenance ?? .borrowed,
                 details: pin.venue?.richDetails)
+        }
+        for card in mapParties where seen.insert(card.id).inserted {
+            if let payload = NativeMapAnnotationPayload(id: card.id, title: card.title, caption: card.metadataLine,
+                latitude: card.latitude, longitude: card.longitude, selectedID: selectedID, isRouteMode: routeDestinationPin != nil,
+                venueImage: card.nearbyParty?.thumbnailURL ?? card.imageUrl, provenance: .partyMedia) {
+                payloads.append(payload)
+            }
         }
         if let meet, let payload = NativeMapAnnotationPayload(id: NativePrivateSaleMeetStore.markerID, title: meet.meetName, caption: meet.title,
             latitude: meet.meetPoint.lat, longitude: meet.meetPoint.lng, selectedID: selectedID, isRouteMode: true) {
@@ -23773,6 +23803,7 @@ private struct NativeMusicListingCard: View {
                             Image(systemName: "music.note").font(.system(size: 38, weight: .bold)).foregroundColor(.white.opacity(0.8))
                                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                         }
+                        NativeMotionCover(url: listing.motionURL).allowsHitTesting(false)
                         Text(listing.music.summaryLine)
                             .font(.system(size: 11, weight: .black)).foregroundColor(.white)
                             .padding(.horizontal, 9).padding(.vertical, 5)

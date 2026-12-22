@@ -226,6 +226,11 @@ struct NativeHostStudioView: View {
     @State private var idempotencyKey = UUID().uuidString.lowercased()
     @State private var coverMedia: NativePartyPendingImage?
     @State private var showCoverPicker = false
+    @State private var showMotionPicker = false
+    @State private var motionClip: NativeMotionClip?
+    @State private var frameTime = 0.0
+    @State private var cropPosition = 0.5
+    @State private var preparingCover = false
     @State private var arrivalVenueCandidates: [NativePartyArrivalVenue] = []
     @State private var registeredVenues: [NativePartyArrivalVenue] = []
     /// The venue actually bound, from either the registered-catalog match or a
@@ -290,6 +295,23 @@ struct NativeHostStudioView: View {
         .onDisappear { publishTask?.cancel() }
         .sheet(isPresented: $showCoverPicker) {
             NativePartyPhotoPicker(selectionLimit: 1) { images in setCoverImage(images.first) }
+        }
+        .sheet(isPresented: $showMotionPicker) {
+            NativeMotionPicker { provider in
+                showMotionPicker = false
+                guard let provider else { return }
+                preparingCover = true
+                Task {
+                    do {
+                        let file = try await NativeMotionPicker.copyMovie(provider)
+                        let clip = try await NativeMotionClip.prepare(file)
+                        await selectFrame(clip, at: 0)
+                    } catch {
+                        publishPresentation.message = error.localizedDescription
+                        preparingCover = false
+                    }
+                }
+            }
         }
         .sheet(isPresented: $showingSessions) {
             if let party = publishPresentation.party { NativePartySessionAuthoringView(partyID: party.id).environmentObject(sessionStore) }
@@ -709,8 +731,13 @@ struct NativeHostStudioView: View {
 
     private var partyMediaEditor: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text("Cover poster").studioLabel()
-            Button(action: { showCoverPicker = true }) {
+            Text("Cover").studioLabel()
+            HStack(spacing: 12) {
+                Button { showCoverPicker = true } label: { Label("Photo Cover", systemImage: "photo") }
+                Button { showMotionPicker = true } label: { Label("Motion Cover", systemImage: "video") }
+            }.buttonStyle(.bordered).disabled(preparingCover)
+            if preparingCover { ProgressView("Preparing cover…") }
+            Button(action: { if motionClip == nil { showCoverPicker = true } else { showMotionPicker = true } }) {
                 ZStack {
                     if let coverMedia {
                         // Both layers report the size they scaled to, so they
@@ -736,12 +763,31 @@ struct NativeHostStudioView: View {
                 // shape, clamped between 4:5 and 3:2.
                 .frame(maxWidth: .infinity)
                 .aspectRatio(NativePartyPendingImage.coverBoxAspectRatio(for: coverMedia?.preview.size ?? .zero), contentMode: .fit)
+                .overlay { if let motionClip { NativeMotionCover(url: motionClip.url).allowsHitTesting(false) } }
                 .clipped().clipShape(RoundedRectangle(cornerRadius: 16))
                 .overlay(RoundedRectangle(cornerRadius: 16).stroke(NativeTheme.surfaceStroke))
-            }.buttonStyle(.plain).accessibilityLabel(coverMedia == nil ? "Choose cover poster" : "Change cover poster")
+            }.buttonStyle(.plain).disabled(preparingCover).accessibilityLabel(coverMedia == nil ? "Choose cover poster" : "Change cover poster")
                 .accessibilityIdentifier("native-host-studio-cover-tile")
-            Text("Any shape works. Tall flyers show whole, up to 4:5; taller ones get soft edges.").font(.footnote).foregroundColor(NativeTheme.textSecondary)
-            Text("Guests also see this poster behind the whole invite, dimmed. Recap photos go in Party Control after the room.").font(.footnote).foregroundColor(NativeTheme.textSecondary)
+            Text("Choose a photo or a 5–15 second video. Motion Covers loop silently until a guest turns on sound in details.")
+                .font(.footnote).foregroundColor(NativeTheme.textSecondary)
+            if let coverMedia {
+                HStack(spacing: 14) {
+                    Image(uiImage: coverMedia.thumbnail(at: cropPosition)).resizable().frame(width: 88, height: 88)
+                        .clipShape(RoundedRectangle(cornerRadius: 12)).accessibilityLabel("Thumbnail preview")
+                    VStack(alignment: .leading) {
+                        Text("Choose Thumbnail").font(.headline)
+                        if let motionClip {
+                            Slider(value: $frameTime, in: 0...motionClip.duration, onEditingChanged: { editing in
+                                if !editing { Task { await selectFrame(motionClip, at: frameTime) } }
+                            }).accessibilityLabel("Video frame")
+                        }
+                        if coverMedia.preview.size.width != coverMedia.preview.size.height {
+                            Text("Adjust crop").font(.caption)
+                            Slider(value: $cropPosition, in: 0...1).accessibilityLabel("Thumbnail crop")
+                        }
+                    }
+                }.disabled(preparingCover)
+            }
         }
     }
 
@@ -972,7 +1018,7 @@ struct NativeHostStudioView: View {
     }
 
     private func advance() {
-        guard !isPublishing else { return }
+        guard !isPublishing, !preparingCover else { return }
         publishPresentation.message = ""
         if let message = step.validationMessage(title: title, venue: venueName, draftMessage: step == .door ? draft.validationMessage : nil, identityMessage: step == .invite ? hostIdentity.validationMessage : nil) {
             publishPresentation.message = message
@@ -1002,8 +1048,12 @@ struct NativeHostStudioView: View {
             try await api.resetMedia(partyID: partyID)
             if let coverMedia {
                 publishStage = "cover upload"
-                publishPresentation.message = "Uploading cover poster…"
-                _ = try await api.uploadMedia(partyID: partyID, kind: .cover, dataURI: coverMedia.dataURI)
+                publishPresentation.message = motionClip == nil ? "Uploading Photo Cover…" : "Uploading Motion Cover…"
+                guard let thumbnail = coverMedia.thumbnail(at: cropPosition).jpegData(compressionQuality: 0.78) else {
+                    throw NativePartyStudioError.missingPartyMedia
+                }
+                try await api.uploadCover(partyID: partyID, poster: coverMedia.dataURI,
+                                          thumbnail: "data:image/jpeg;base64," + thumbnail.base64EncodedString(), motion: motionClip?.data)
             }
             try Task.checkCancellation()
             guard sessionStore.token == publishingToken else { throw NativePartyStudioError.sessionChanged }
@@ -1414,6 +1464,23 @@ struct NativeHostStudioView: View {
     private func setCoverImage(_ image: UIImage?) {
         guard let image, let media = NativePartyPendingImage(image: image, shape: .cover) else { if image != nil { publishPresentation.message = "That cover could not be prepared." }; return }
         coverMedia = media
+        motionClip = nil
+        cropPosition = 0.5
+        publishPresentation.message = ""
+    }
+
+    @MainActor private func selectFrame(_ clip: NativeMotionClip, at seconds: Double) async {
+        preparingCover = true
+        defer { preparingCover = false }
+        do {
+            let image = try await clip.frame(at: seconds)
+            guard let media = NativePartyPendingImage(image: image, shape: .cover) else { throw NativePartyStudioError.missingPartyMedia }
+            if motionClip !== clip { cropPosition = 0.5 }
+            motionClip = clip
+            frameTime = seconds
+            coverMedia = media
+            publishPresentation.message = ""
+        } catch { publishPresentation.message = "Couldn’t read that frame. Choose a different frame or video." }
     }
 }
 
@@ -1445,6 +1512,18 @@ struct NativePartyPendingImage: Identifiable {
     let id = UUID()
     let preview: UIImage
     let dataURI: String
+
+    func thumbnail(at position: Double) -> UIImage {
+        let size = preview.size
+        let edge = min(240, size.width, size.height)
+        let scale = edge / min(size.width, size.height)
+        let width = size.width * scale, height = size.height * scale
+        let format = UIGraphicsImageRendererFormat.default()
+        format.scale = 1
+        return UIGraphicsImageRenderer(size: CGSize(width: edge, height: edge), format: format).image { _ in
+            preview.draw(in: CGRect(x: (edge - width) * CGFloat(position), y: (edge - height) * CGFloat(position), width: width, height: height))
+        }
+    }
 
     init?(image: UIImage, shape: Shape = .original) {
         // `image.size` is in points and UIGraphicsImageRenderer defaults to the

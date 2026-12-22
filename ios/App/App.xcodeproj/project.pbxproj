@@ -50,6 +50,7 @@
 			A13F0C032D0000000000C003 /* NativeVendorExperience.swift in Sources */ = {isa = PBXBuildFile; fileRef = A13F0C022D0000000000C002 /* NativeVendorExperience.swift */; };
 			A13F0C052D0000000000C005 /* NativeStorefrontGrantPreview.swift in Sources */ = {isa = PBXBuildFile; fileRef = A13F0C042D0000000000C004 /* NativeStorefrontGrantPreview.swift */; };
 			A13F0D012D0000000000D001 /* NativeHostStudioView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A13F0D002D0000000000D000 /* NativeHostStudioView.swift */; };
+			A19F1D012D0000000000D001 /* NativeMotionCover.swift in Sources */ = {isa = PBXBuildFile; fileRef = A19F1D002D0000000000D000 /* NativeMotionCover.swift */; };
 			A13F0D0B2D0000000000D011 /* BytspotDiagnostics.swift in Sources */ = {isa = PBXBuildFile; fileRef = A13F0D0A2D0000000000D010 /* BytspotDiagnostics.swift */; };
 			A13F0E012D0000000000E001 /* NativePartyArrival.swift in Sources */ = {isa = PBXBuildFile; fileRef = A13F0E002D0000000000E000 /* NativePartyArrival.swift */; };
 			A13F10012D0000000000F101 /* NativePartyControlView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A13F10002D0000000000F100 /* NativePartyControlView.swift */; };
@@ -196,6 +197,7 @@
 			A13F0C022D0000000000C002 /* NativeVendorExperience.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeVendorExperience.swift; sourceTree = "<group>"; };
 			A13F0C042D0000000000C004 /* NativeStorefrontGrantPreview.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeStorefrontGrantPreview.swift; sourceTree = "<group>"; };
 			A13F0D002D0000000000D000 /* NativeHostStudioView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeHostStudioView.swift; sourceTree = "<group>"; };
+			A19F1D002D0000000000D000 /* NativeMotionCover.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeMotionCover.swift; sourceTree = "<group>"; };
 			A13F0D0A2D0000000000D010 /* BytspotDiagnostics.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BytspotDiagnostics.swift; sourceTree = "<group>"; };
 			A13F0E002D0000000000E000 /* NativePartyArrival.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativePartyArrival.swift; sourceTree = "<group>"; };
 			A13F10002D0000000000F100 /* NativePartyControlView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativePartyControlView.swift; sourceTree = "<group>"; };
@@ -337,6 +339,7 @@
 				A13F0C022D0000000000C002 /* NativeVendorExperience.swift */,
 				A13F0C042D0000000000C004 /* NativeStorefrontGrantPreview.swift */,
 					A13F0D002D0000000000D000 /* NativeHostStudioView.swift */,
+					A19F1D002D0000000000D000 /* NativeMotionCover.swift */,
 					A13F0D0A2D0000000000D010 /* BytspotDiagnostics.swift */,
 				A13F0E002D0000000000E000 /* NativePartyArrival.swift */,
 				A13F10002D0000000000F100 /* NativePartyControlView.swift */,
@@ -639,6 +642,7 @@
 				A13F0C032D0000000000C003 /* NativeVendorExperience.swift in Sources */,
 				A13F0C052D0000000000C005 /* NativeStorefrontGrantPreview.swift in Sources */,
 					A13F0D012D0000000000D001 /* NativeHostStudioView.swift in Sources */,
+					A19F1D012D0000000000D001 /* NativeMotionCover.swift in Sources */,
 					A13F0D0B2D0000000000D011 /* BytspotDiagnostics.swift in Sources */,
 				A13F0E012D0000000000E001 /* NativePartyArrival.swift in Sources */,
 				A13F10012D0000000000F101 /* NativePartyControlView.swift in Sources */,

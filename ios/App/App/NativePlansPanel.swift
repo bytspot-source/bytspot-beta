@@ -30,6 +30,7 @@ struct NativePlan: Codable, Identifiable, Equatable {
         let title: String
         let partyId: String?
         let coffeeReservationId: String?
+        var thumbnailURL: String? = nil
         var coffeeSpotId: String? = nil
         var selectionKey: String? = nil
         var booked: Bool? = nil
@@ -192,6 +193,9 @@ struct NativePlanBookableOffering: Codable, Equatable, Identifiable {
     let longitude: Double?
     /// The source's own cover. Neither this nor the provider label is a booking action.
     let coverURL: URL?
+    var motionURL: URL? = nil
+    var thumbnailURL: URL? = nil
+    var photoAttribution: String? = nil
     let bookingProviderLabel: String?
 
     init(id: String, sourceKind: NativePlanBookableSelection.SourceKind, sourceId: String,
@@ -835,6 +839,7 @@ struct NativePlanStopDetails: Decodable, Equatable {
         let itemId: String
         let placeId: String?
         let photoUrl: String?
+        var photoAttribution: String? = nil
         let rating: Double?
         let price: String?
         let openAtStop: OpenAtStop?
@@ -2204,6 +2209,33 @@ private struct NativePlanAvatar: View {
     }
 }
 
+struct NativeStopThumbnail: View {
+    let url: URL?
+    let category: String
+
+    var body: some View {
+        NativePolish.elevatedSurface
+            .frame(width: 56, height: 56)
+            .overlay {
+                AsyncImage(url: NativeVenueDetailsDTO.safeHTTPSURL(url?.absoluteString), transaction: Transaction(animation: nil)) { phase in
+                    if let image = phase.image { image.resizable().scaledToFill() }
+                    else { Image(systemName: icon).foregroundColor(NativeTheme.cyan) }
+                }
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 10)).accessibilityHidden(true)
+    }
+
+    private var icon: String {
+        if let listed = NativePlanListedCategory(rawValue: category) { return listed.icon }
+        switch category {
+        case "events", "party", "entertainment": return "ticket.fill"
+        case "move", "mobility", "ride", "car": return "car.fill"
+        case "outdoors": return "leaf.fill"
+        default: return "mappin"
+        }
+    }
+}
+
 private struct NativePlanBookableSelectionRows: View {
     @Binding var draft: NativePlanBookableDraft
     var allowsRemoval = true
@@ -2211,8 +2243,10 @@ private struct NativePlanBookableSelectionRows: View {
     var body: some View {
         ForEach(draft.offerings, id: \.selection.id) { offering in
             HStack(alignment: .top, spacing: 12) {
+                NativeStopThumbnail(url: offering.thumbnailURL ?? offering.coverURL, category: offering.category)
                 VStack(alignment: .leading, spacing: 4) {
                     Text(offering.title).font(.headline).foregroundColor(NativeTheme.textPrimary)
+                    if let credit = offering.photoAttribution { Text("Photo: \(credit)").font(.caption) }
                     Text([.listedPlace, .googlePlace].contains(offering.sourceKind) ? offering.listedStopMetadata : "\(NativePlanDisplay.unbookedLabel) · \(NativePlanDisplay.capabilityLabel(offering.capability))")
                         .font(.footnote).foregroundColor(NativeTheme.textSecondary)
                 }
@@ -2634,7 +2668,7 @@ private struct NativePlanListedStopRow: View {
     var body: some View {
         Group {
             if sizeCategory.isAccessibilityCategory {
-                VStack(alignment: .leading, spacing: 8) { details; action }
+                VStack(alignment: .leading, spacing: 8) { thumbnail; details; action }
             } else {
                 HStack(spacing: 12) { thumbnail; details; Spacer(minLength: 0); action }
             }
@@ -2648,6 +2682,7 @@ private struct NativePlanListedStopRow: View {
         VStack(alignment: .leading, spacing: 4) {
             Text(offering.title).font(.headline)
             Text(offering.listedStopMetadata).font(.footnote).foregroundColor(NativeTheme.textSecondary)
+            if let credit = offering.photoAttribution { Text("Photo: \(credit)").font(.caption) }
             if let address = offering.subtitle, !address.isEmpty {
                 Text(address).font(.footnote).foregroundColor(NativeTheme.textSecondary)
             }
@@ -2660,18 +2695,7 @@ private struct NativePlanListedStopRow: View {
     }
 
     private var thumbnail: some View {
-        ZStack {
-            NativePolish.elevatedSurface
-            if let url = offering.coverURL.flatMap({ NativeConciergeCard.safeWebsiteURL($0.absoluteString) }) {
-                AsyncImage(url: url) { phase in
-                    if let image = phase.image { image.resizable().scaledToFill() } else { icon }
-                }
-            } else { icon }
-        }.frame(width: 56, height: 56).clipShape(RoundedRectangle(cornerRadius: 10)).accessibilityHidden(true)
-    }
-    private var icon: some View {
-        Image(systemName: NativePlanListedCategory(rawValue: offering.category)?.icon ?? "mappin")
-            .foregroundColor(NativeTheme.cyan)
+        NativeStopThumbnail(url: offering.thumbnailURL ?? offering.coverURL, category: offering.category)
     }
 
     @ViewBuilder private var action: some View {
@@ -3470,14 +3494,10 @@ struct NativePlanDetailSheet: View {
                     }
                 }
                 Spacer(minLength: 0)
-                if let photo = entry.details?.photoUrl.flatMap(NativeVenueDetailsDTO.safeHTTPSURL) {
-                    AsyncImage(url: photo, transaction: Transaction(animation: nil)) { phase in
-                        if let image = phase.image { image.resizable().scaledToFill() } else { Color.clear }
-                    }
-                    .frame(width: 56, height: 56).clipShape(RoundedRectangle(cornerRadius: 10))
-                    .accessibilityHidden(true)
-                }
+                NativeStopThumbnail(url: NativeVenueDetailsDTO.safeHTTPSURL(item.thumbnailURL ?? entry.details?.photoUrl),
+                                    category: item.partyId == nil ? item.needKind : "party")
             }
+            if let credit = entry.details?.photoAttribution { Text("Photo: \(credit)").font(.caption) }
             if let timing = entry.timing {
                 let isFirst = itinerary?.stops.first?.id == item.id
                 NativePlanStopTiming(stop: timing, apple: travelLegs[item.id], bestTime: bestTimeSummaries[item.id],

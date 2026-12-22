@@ -390,6 +390,40 @@ struct NativePreferenceFilter: Encodable, Equatable {
     }
 }
 
+struct NativeConciergeBudget: Codable, Equatable {
+    enum Basis: String, Codable { case total, each, ask }
+    let amountCents: Int
+    let basis: Basis
+    var partySize: Int?
+    let requests: [String]
+    let days: Int?
+    let transport: Bool
+    let stay: Bool
+    let flights: Bool
+    let scope: String?
+
+    var valid: Bool {
+        (0...10_000_000).contains(amountCents) && (1...20).contains(partySize ?? 1)
+            && (1...365).contains(days ?? 1) && requests.count <= 9 && requests.allSatisfy { !$0.isEmpty && $0.utf16.count <= 2000 }
+            && (scope == nil || ["dining", "nightlife", "events", "coffee"].contains(scope ?? ""))
+    }
+
+    func limit(size: Int) -> Int { basis == .each ? amountCents * size : amountCents }
+}
+
+struct NativeConciergeCost: Decodable, Equatable {
+    enum Source: String, Decodable { case listing, ticket, google, free }
+    let source: Source
+    let label: String
+    let unitCents: Int
+    let extrasCents: Int
+
+    var valid: Bool {
+        !label.isEmpty && label.utf16.count <= 240 && (0...10_000_000).contains(unitCents)
+            && (0...10_000_000).contains(extrasCents) && (source != .free || unitCents == 0)
+    }
+}
+
 struct NativeConciergeRequest: Encodable, Equatable {
     enum InputError: Error { case needsLocation, invalidMessages }
     struct Location: Encodable, Equatable { let lat: Double; let lng: Double }
@@ -423,9 +457,11 @@ struct NativeConciergeRequest: Encodable, Equatable {
     let preferences: NativePreferenceFilter?
     /// Sent only when the guest turned on Smarter answers; omitted, the server uses no AI.
     let smarter: Bool?
+    let budgetContext: NativeConciergeBudget?
 
     init(messages: [NativeConciergeMessage], location: NativeLocationCoordinate?, quizAnswers: QuizAnswers,
-         preferences: NativePreferenceFilter = .empty, smarter: Bool = false) throws {
+         preferences: NativePreferenceFilter = .empty, smarter: Bool = false, budgetContext: NativeConciergeBudget? = nil) throws {
+        self.budgetContext = budgetContext
         // No location is allowed. A supplied one must be a real fix, never a fallback point.
         let coordinate = NativeConciergeContract.realCoordinate(location)
         if location != nil, coordinate == nil { throw InputError.needsLocation }
@@ -621,9 +657,10 @@ struct NativeConciergeCard: Decodable, Identifiable, Equatable {
     let menuEvidence: [MenuEvidence]
     let websiteUrl: String?
     let actions: [NativeConciergeAction]
+    let cost: NativeConciergeCost?
 
     private enum CodingKeys: String, CodingKey {
-        case id, kind, placeId, name, address, lat, lng, category, rating, isOpen, photoUrl, crowd, reasons, capability, source, rail, menuEvidence, websiteUrl, actions
+        case id, kind, placeId, name, address, lat, lng, category, rating, isOpen, photoUrl, crowd, reasons, capability, source, rail, menuEvidence, websiteUrl, actions, cost
     }
 
     init(from decoder: Decoder) throws {
@@ -643,6 +680,8 @@ struct NativeConciergeCard: Decodable, Identifiable, Equatable {
         capability = try values.decode(Capability.self, forKey: .capability)
         source = try values.decode(Source.self, forKey: .source)
         rail = try values.decode(String.self, forKey: .rail)
+        let price = try? values.decode(NativeConciergeCost.self, forKey: .cost)
+        cost = price?.valid == true ? price : nil
         websiteUrl = try values.decodeIfPresent(String.self, forKey: .websiteUrl)
         // Version 1 servers predating evidence omit this field. Null is not an array.
         if values.contains(.menuEvidence) {
@@ -789,7 +828,8 @@ struct NativeConciergeResponse: Decodable, Equatable {
     let proposedPlan: NativeConciergeProposedPlan?
     /// Flights to the city a request is for. Only sent for another city; malformed entries are dropped.
     let travel: [NativeConciergeTravelOption]
-    private enum CodingKeys: String, CodingKey { case version, reply, status, cards, refinements, proposal, proposedPlan, travel }
+    let budget: NativeConciergeBudget?
+    private enum CodingKeys: String, CodingKey { case version, reply, status, cards, refinements, proposal, proposedPlan, travel, budget }
 
     init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
@@ -798,6 +838,8 @@ struct NativeConciergeResponse: Decodable, Equatable {
         status = try values.decode(Status.self, forKey: .status)
         cards = try values.decode([NativeConciergeCard].self, forKey: .cards)
         refinements = try values.decode([String].self, forKey: .refinements)
+        let context = try? values.decode(NativeConciergeBudget.self, forKey: .budget)
+        budget = context?.valid == true ? context : nil
         let decodedCards = cards
         let rawProposal = (try? values.decodeIfPresent([String: String].self, forKey: .proposal)) ?? nil
         if let rawProposal, Set(rawProposal.keys) == ["type", "cardId"], let type = rawProposal["type"],

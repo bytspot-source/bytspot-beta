@@ -1056,7 +1056,7 @@ struct NativePlanBudget {
     }
 }
 
-struct NativePlanDates {
+struct NativePlanDates: Equatable {
     var enabled: Bool
     var start: Date
     var end: Date?
@@ -4585,7 +4585,7 @@ private struct NativePlanBudgetFields: View {
     }
 }
 
-private struct NativePlanDateFields: View {
+struct NativePlanDateFields: View {
     @Binding var dates: NativePlanDates
     let prefix: String
     let proposed: Bool

@@ -182,6 +182,59 @@ final class NativeConciergeDiscoveryTests: XCTestCase {
         func primePath(_ planID: String) async throws -> NativePrimePathResponse { throw URLError(.timedOut) }
     }
 
+    func testBudgetIsPrivateUntilIncludedAndRecalculatesForTheDraft() throws {
+        var cards = planCards()
+        cards[0]["cost"] = ["source": "google", "label": "Upper end", "unitCents": 2000, "extrasCents": 500]
+        let budget: [String: Any] = ["amountCents": 7500, "basis": "each", "partySize": 4, "requests": ["Plan dinner and drinks"],
+                                     "days": 3, "transport": true, "stay": true, "flights": false]
+        let decoded = try decode(response(cards: cards, changes: ["budget": budget, "proposedPlan": proposedPlan(["intent": "My budget is $75"])]))
+        let context = try XCTUnwrap(decoded.budget)
+        let request = try NativeConciergeRequest(messages: [.init(role: .user, content: "Make it cheaper")], location: seattle,
+                                                 quizAnswers: .init(vibe: nil, walk: nil, crew: nil), budgetContext: context)
+        let payload = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(request)) as? [String: Any])
+        XCTAssertEqual((payload["budgetContext"] as? [String: Any])?["amountCents"] as? Int, 7500)
+        var draft = NativeConciergePlanDraft(plan: try XCTUnwrap(decoded.proposedPlan), budget: context, cards: decoded.cards)
+        XCTAssertEqual(draft.estimate?.incomplete, true)
+        XCTAssertEqual(draft.estimate?.total(4), 22000)
+        XCTAssertNotNil(draft.dates.end)
+        let hidden = NativeConciergePlanSave.createRequest(draft, origin: seattle).input
+        XCTAssertNil(hidden["budgetCents"])
+        XCTAssertNil(hidden["eachEstimateCents"])
+        XCTAssertNil(hidden["sharedEstimateCents"])
+        XCTAssertNil(hidden["endsAt"])
+        XCTAssertEqual(hidden["intent"] as? String, draft.plan.title)
+        draft.shareBudget = true
+        draft.dates.enabled = true
+        draft.partySize = 2
+        let saved = NativeConciergePlanSave.createRequest(draft.frozen(), origin: seattle).input
+        XCTAssertEqual(saved["budgetCents"] as? Int, 15000)
+        XCTAssertEqual(saved["eachEstimateCents"] as? Int, 2500)
+        XCTAssertEqual(saved["sharedEstimateCents"] as? Int, 6000)
+        XCTAssertNotNil(saved["endsAt"])
+        XCTAssertEqual(draft.frozen().editable().includedBudget.limit, "150.00")
+        cards[1]["cost"] = ["source": "listing", "label": "Table", "unitCents": 5000, "extrasCents": 1250]
+        let mixed = try decode(response(cards: cards))
+        let estimate = NativeConciergeEstimate(budget: context, plan: draft.plan, cards: mixed.cards)
+        XCTAssertEqual(estimate.total(4), 28250)
+        XCTAssertEqual(estimate.shared(4), 18250)
+        XCTAssertEqual(estimate.extras(4), 3250)
+    }
+
+    func testUnknownCostsStayMissingAndInvalidBudgetDoesNotBreakDiscovery() throws {
+        var budget: [String: Any] = ["amountCents": 0, "basis": "total", "partySize": 4, "requests": ["Plan dinner"],
+                                     "transport": false, "stay": false, "flights": false]
+        let decoded = try decode(response(cards: planCards(), changes: ["budget": budget, "proposedPlan": proposedPlan()]))
+        var draft = NativeConciergePlanDraft(plan: try XCTUnwrap(decoded.proposedPlan), budget: decoded.budget, cards: decoded.cards)
+        draft.shareBudget = true
+        let saved = NativeConciergePlanSave.createRequest(draft, origin: seattle).input
+        XCTAssertEqual(saved["budgetCents"] as? Int, 0)
+        XCTAssertNil(saved["eachEstimateCents"])
+        XCTAssertEqual(draft.estimate?.hasEstimate, false)
+        budget["amountCents"] = -1
+        XCTAssertNil(try decode(response(changes: ["budget": budget])).budget)
+        XCTAssertNil(try decode(response()).budget)
+    }
+
     func testMakeItAPlanCreatesOnceAttachesEachStopAndReadsThePlanChecks() async throws {
         let decoded = try decode(response(cards: planCards(), changes: ["proposedPlan": proposedPlan()]))
         let plan = try XCTUnwrap(decoded.proposedPlan)

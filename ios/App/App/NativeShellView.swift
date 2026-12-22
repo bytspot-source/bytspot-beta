@@ -21257,31 +21257,101 @@ protocol NativeConciergePlanWriting {
 
 extension NativePlanAPI: NativeConciergePlanWriting {}
 
+struct NativeConciergeEstimate: Equatable {
+    let budget: NativeConciergeBudget
+    let costs: [String: NativeConciergeCost]
+    let incomplete: Bool
+
+    init(budget: NativeConciergeBudget, plan: NativeConciergeProposedPlan, cards: [NativeConciergeCard]) {
+        self.budget = budget
+        let stops = plan.stops.filter { budget.scope == nil || $0.needKind == budget.scope }
+        var prices: [String: NativeConciergeCost] = [:]
+        for stop in stops { prices[stop.cardId] = plan.card(for: stop, in: cards)?.cost }
+        costs = prices
+        incomplete = prices.count != stops.count || !plan.openNeeds.isEmpty || stops.count != plan.stops.count
+            || budget.transport || budget.flights || budget.stay || (budget.days ?? 1) > 1
+    }
+
+    var extras: Int { costs.values.reduce(0) { $0 + $1.extrasCents } }
+    var stopsEach: Int { costs.values.reduce(extras) { $0 + $1.eachCents } }
+    func ride(_ size: Int) -> Int { budget.transport ? budget.limit(size: size) / 10 : 0 }
+    func lodging(_ size: Int) -> Int { budget.stay ? budget.limit(size: size) * 3 / 10 : 0 }
+    func flightEach(_ size: Int) -> Int { budget.flights ? budget.limit(size: size) * 3 / (10 * size) : 0 }
+    func shared(_ size: Int) -> Int { ride(size) + lodging(size) }
+    func each(_ size: Int) -> Int { stopsEach + flightEach(size) }
+    func total(_ size: Int) -> Int { shared(size) + each(size) * size }
+    var hasEstimate: Bool { !costs.isEmpty || budget.transport || budget.flights || budget.stay }
+
+    func planBudget(size: Int) -> NativePlanBudget {
+        func amount(_ cents: Int) -> String { String(format: "%d.%02d", cents / 100, cents % 100) }
+        var fields = NativePlanBudget()
+        fields.limit = amount(budget.limit(size: size))
+        if budget.stay || budget.transport { fields.shared = amount(shared(size)) }
+        if !costs.isEmpty || budget.flights { fields.each = amount(each(size)) }
+        return fields
+    }
+}
+
 /// What the guest sets before saving. The create key is frozen, so Retry can never make a second Plan.
 struct NativeConciergePlanDraft: Equatable {
     static let partySizes = 1...20
     let plan: NativeConciergeProposedPlan
-    let idempotencyKey: String
+    private(set) var idempotencyKey: String
     var partySize: Int
-    var startsAt: Date?
+    var dates = NativePlanDates()
+    var startsAt: Date? {
+        get { dates.startsAt }
+        set { dates.enabled = newValue != nil; if let newValue { dates.start = newValue } }
+    }
+    let estimate: NativeConciergeEstimate?
+    var shareBudget = false
+    var includedBudget: NativePlanBudget {
+        guard shareBudget, let estimate, estimate.budget.basis != .ask,
+              estimate.budget.scope == nil || plan.needs == [estimate.budget.scope ?? ""] else { return NativePlanBudget() }
+        return estimate.planBudget(size: partySize)
+    }
 
     /// Set by the first attempt; only a refusal that resending can never fix unfreezes it.
     private(set) var isFrozen = false
 
-    init(plan: NativeConciergeProposedPlan, idempotencyKey: String = UUID().uuidString.lowercased()) {
+    init(plan: NativeConciergeProposedPlan, idempotencyKey: String = UUID().uuidString.lowercased(),
+         budget: NativeConciergeBudget? = nil, cards: [NativeConciergeCard] = []) {
         self.plan = plan
         self.idempotencyKey = idempotencyKey
-        partySize = plan.partySize ?? 2
-        startsAt = nil
+        partySize = budget?.partySize ?? plan.partySize ?? 2
+        estimate = budget.map { NativeConciergeEstimate(budget: $0, plan: plan, cards: cards) }
+        dates.zone = NativePlanTimeZone.zone(plan.area?.timeZone)
+        guard let budget else { return }
+        let text = budget.requests.joined(separator: ". ")
+        if let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.date.rawValue) {
+            let matches = detector.matches(in: text, range: NSRange(text.startIndex..., in: text))
+            if let first = matches.first, let date = first.date, let range = Range(first.range, in: text),
+               text[range].range(of: #"\d{1,2}(:\d\d|\s*[ap]m)"#, options: [.regularExpression, .caseInsensitive]) != nil {
+                let zone = dates.zone ?? .current
+                let start = NativePlanTimeZone.sameWallTime(date, from: .current, to: zone)
+                if start > Date() {
+                    startsAt = start
+                    if first.duration > 0 { dates.end = start.addingTimeInterval(first.duration) }
+                    else if let end = matches.dropFirst().first?.date, end > date {
+                        dates.end = NativePlanTimeZone.sameWallTime(end, from: .current, to: zone)
+                    }
+                }
+            }
+        }
+        if let days = budget.days, days > 1, dates.end == nil {
+            var calendar = Calendar.current
+            calendar.timeZone = dates.zone ?? .current
+            dates.end = calendar.date(byAdding: .day, value: days - 1, to: dates.start)
+        }
     }
 
     func frozen() -> Self { var copy = self; copy.isFrozen = true; return copy }
 
     /// Same choices under a new key, so the edited Plan is a new create.
     func editable() -> Self {
-        var copy = Self(plan: plan)
-        copy.partySize = partySize
-        copy.startsAt = startsAt
+        var copy = self
+        copy.idempotencyKey = UUID().uuidString.lowercased()
+        copy.isFrozen = false
         return copy
     }
 }
@@ -21326,9 +21396,9 @@ enum NativeConciergePlanSave {
         let request = NativePlanContract.createRequest(
             idempotencyKey: draft.idempotencyKey,
             title: NativePlanDisplay.clamped(draft.plan.title, utf16Limit: 80),
-            intent: NativePlanDisplay.clamped(draft.plan.intent, utf16Limit: 280),
+            intent: NativePlanDisplay.clamped(draft.estimate == nil ? draft.plan.intent : draft.plan.title, utf16Limit: 280),
             startsAt: draft.startsAt, partySize: draft.partySize, needs: [], bookableSelections: [],
-            place: place(draft.plan, origin: origin))
+            place: place(draft.plan, origin: origin), endsAt: draft.dates.endsAt, budget: draft.includedBudget)
         var input = request.input
         input["needs"] = draft.plan.needs
         return NativePlanWriteRequest(path: request.path, input: input)
@@ -21831,10 +21901,14 @@ final class NativeConciergeModel: ObservableObject {
     nonisolated static let backgroundRetention: TimeInterval = 30 * 60
     @Published var draft = ""
     @Published private(set) var turns: [Turn] = []
+    private var budgetContext: NativeConciergeBudget?
     @Published private(set) var result: NativeConciergeResponse? {
         didSet {
             pendingAction = nil; proposalHandled = false; actionNotice = nil
-            if !planSaving { planDraft = result?.proposedPlan.map { NativeConciergePlanDraft(plan: $0) }; planNotice = nil }
+            if !planSaving {
+                planDraft = result?.proposedPlan.map { NativeConciergePlanDraft(plan: $0, budget: result?.budget, cards: result?.cards ?? []) }
+                planNotice = nil
+            }
         }
     }
     /// The Proposed Plan the guest may save. Editing it writes nothing.
@@ -21992,6 +22066,7 @@ final class NativeConciergeModel: ObservableObject {
         askListings = [:]
         draft = ""
         turns = []
+        budgetContext = nil
         result = nil
         activeSuggestionNotes = []
         openingSuggestions = NativeConciergeSuggestionFallback.chips(location: origin)
@@ -22397,7 +22472,7 @@ final class NativeConciergeModel: ObservableObject {
         }
         let coordinate = realLocation
         guard let request = try? NativeConciergeRequest(messages: turns.filter { !$0.isLocal }.map(\.message), location: coordinate,
-                                                       quizAnswers: .saved(), preferences: .saved(), smarter: smarterAnswers),
+                                                       quizAnswers: .saved(), preferences: .saved(), smarter: smarterAnswers, budgetContext: budgetContext),
               let ticket = requestGuard.begin(accountID: accountID, location: coordinate) else { return }
         let authorization = session.token
         let api = NativeConciergeAPI(client: BytspotAPIClient(tokenProvider: { authorization }))
@@ -22412,6 +22487,7 @@ final class NativeConciergeModel: ObservableObject {
                 let response = try await api.discover(request)
                 guard let self, self.accepts(ticket, authorization: authorization) else { return }
                 self.result = response
+                if response.status != .unavailable { self.budgetContext = response.budget }
                 if response.status == .unavailable {
                     self.notice = response.reply
                     self.canRetry = true
@@ -22449,6 +22525,102 @@ final class NativeConciergeModel: ObservableObject {
             notice = "Sign in to search for nearby places."
         }
         return accepted
+    }
+}
+
+private struct NativeConciergeBudgetPanel: View {
+    let budget: NativeConciergeBudget
+    let cards: [NativeConciergeCard]
+    let draft: NativeConciergePlanDraft?
+    let send: (String) -> Void
+    @State private var editing = false
+    @State private var amount = ""
+
+    private var size: Int { draft?.partySize ?? budget.partySize ?? 1 }
+    private var limit: Int { budget.limit(size: size) }
+    private func money(_ cents: Int) -> String { NativePlanBudget.money(cents) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("Plan Budget · USD").font(.headline)
+                Spacer()
+                Button("Edit") {
+                    amount = String(format: "%.2f", Double(budget.amountCents) / 100)
+                    editing = true
+                }.frame(minHeight: 44).foregroundColor(NativeTheme.cyan)
+            }
+            if budget.basis == .ask || budget.partySize == nil {
+                Text(money(budget.amountCents) + (budget.basis == .each ? " per person" : budget.basis == .total ? " total" : ""))
+            } else {
+                Text("\(money(limit)) total · \(size) \(size == 1 ? "person" : "people")").font(.title3.weight(.semibold))
+                Text("About \(money(Int((Double(limit) / Double(size)).rounded()))) each")
+            }
+            if let scope = budget.scope { Text("Only for \(NativeConciergePlanSave.needLabel(scope))") }
+            if let days = budget.days, days > 1 { Text("\(days) days · whole trip, not per day") }
+            if let estimate = draft?.estimate { progress(estimate) }
+            if !cards.isEmpty {
+                DisclosureGroup(draft == nil ? "Compare prices" : "View breakdown") {
+                    VStack(alignment: .leading, spacing: 10) {
+                        ForEach(cards) { card in
+                            if let cost = card.cost {
+                                let listed = cost.source == .listing || cost.source == .ticket
+                                Text("\(card.name) · \(listed ? "Listed" : "Estimated") \(money(cost.eachCents)) each\n\(cost.label)")
+                            } else {
+                                Text("\(card.name) · Price unknown")
+                            }
+                        }
+                        if let estimate = draft?.estimate {
+                            if estimate.extras > 0 { Text("Tax & tip allowance (25% on food and drinks): \(money(estimate.extras * size))") }
+                            if budget.transport { Text("Transport allowance (10%): \(money(estimate.ride(size)))") }
+                            if budget.stay { Text("Lodging allowance (30%): \(money(estimate.lodging(size)))") }
+                            if budget.flights { Text("Flight allowance (30%): \(money(estimate.flightEach(size))) each") }
+                            if !draftOpenNeeds.isEmpty { Text("Price unknown: \(draftOpenNeeds)") }
+                        }
+                        Text("Allowances are planning suggestions, not quotes. Check dates, availability, taxes and fees. Each stop is counted once.")
+                            .foregroundColor(NativeTheme.textSecondary)
+                    }.frame(maxWidth: .infinity, alignment: .leading).padding(.top, 8)
+                }.tint(NativeTheme.cyan)
+            }
+        }
+        .font(.subheadline).monospacedDigit().foregroundColor(NativeTheme.textPrimary)
+        .padding(14).frame(maxWidth: .infinity, alignment: .leading)
+        .background(NativePolish.elevatedSurface).clipShape(RoundedRectangle(cornerRadius: 22))
+        .accessibilityIdentifier("native-concierge-budget")
+        .alert("Adjust budget", isPresented: $editing) {
+            TextField("Amount in USD", text: $amount).keyboardType(.decimalPad)
+            Button("Group total") { update("total") }.disabled(NativePlanBudget.cents(amount) == nil)
+            Button("Per person") { update("per person") }.disabled(NativePlanBudget.cents(amount) == nil)
+            Button("Clear budget", role: .destructive) { send("Clear budget") }
+            Button("Cancel", role: .cancel) {}
+        } message: { Text("Enter a USD amount up to $100,000 for the group. This refreshes your suggestions.") }
+    }
+
+    private var draftOpenNeeds: String { draft?.plan.openNeeds.map(NativeConciergePlanSave.needLabel).joined(separator: ", ") ?? "" }
+
+    private func update(_ basis: String) {
+        guard let cents = NativePlanBudget.cents(amount) else { return }
+        let people = budget.partySize == nil ? "" : " for \(size) people"
+        send("$\(cents / 100).\(String(format: "%02d", cents % 100)) \(basis)\(people)")
+    }
+
+    @ViewBuilder private func progress(_ estimate: NativeConciergeEstimate) -> some View {
+        let spent = estimate.total(size)
+        let over = spent > limit
+        let near = spent * 10 >= limit * 9 && limit > 0
+        let color: Color = over ? .red : estimate.incomplete ? .gray : near ? .orange : .green
+        if estimate.hasEstimate {
+            ProgressView(value: min(1, Double(spent) / Double(max(1, limit)))).tint(color)
+            Text("Estimated so far: \(money(spent))").font(.subheadline.weight(.semibold))
+            if over {
+                Text("\(money(spent - limit)) over budget").foregroundColor(color)
+            } else if !estimate.incomplete {
+                Text("\(money(limit - spent)) left · \(near ? "Near limit" : "Within estimate")").foregroundColor(color)
+            }
+        }
+        if estimate.incomplete {
+            Text("Some costs are unknown or only allowances. I can’t confirm the total yet.").foregroundColor(NativeTheme.textSecondary)
+        }
     }
 }
 
@@ -22700,6 +22872,12 @@ private struct NativeConciergeView: View {
                             }
                             .id(NativeConciergeCardPresentation.anchor(card))
                         }
+                        if let budget = result.budget, result.proposedPlan == nil || model.planDraft != nil {
+                            NativeConciergeBudgetPanel(budget: budget, cards: result.cards, draft: model.planDraft) { prompt in
+                                model.send(prompt)
+                            }
+                            .disabled(model.planSaving || model.planDraft?.isFrozen == true)
+                        }
                         if let draft = model.planDraft, result.proposedPlan == draft.plan {
                             proposedPlanPanel(draft, cards: result.cards)
                         }
@@ -22713,7 +22891,7 @@ private struct NativeConciergeView: View {
                     if let saved = model.savedPlan {
                         savedPlanPanel(saved)
                     }
-                    if model.searchState == .empty {
+                    if model.searchState == .empty && model.result?.budget == nil {
                         statusRow(icon: "magnifyingglass",
                                   text: showsSuggestionRail ? "Try a suggestion below, or describe it differently." : "Try describing it differently.",
                                   identifier: "native-concierge-empty")
@@ -22882,20 +23060,22 @@ private struct NativeConciergeView: View {
             }
             .disabled(draft.isFrozen || model.planSaving)
             .accessibilityIdentifier("native-concierge-plan-party-size")
-            Toggle("Set a time", isOn: Binding(get: { model.planDraft?.startsAt != nil },
-                                               set: { model.planDraft?.startsAt = $0 ? Date().addingTimeInterval(3600) : nil }))
+            NativePlanDateFields(dates: Binding(get: { model.planDraft?.dates ?? draft.dates },
+                                               set: { model.planDraft?.dates = $0 }), prefix: "native-concierge-plan", proposed: true)
                 .disabled(draft.isFrozen || model.planSaving)
-                .accessibilityIdentifier("native-concierge-plan-time-toggle")
-            if let startsAt = model.planDraft?.startsAt {
-                let zone = NativePlanTimeZone.zone(draft.plan.area?.timeZone)
-                DatePicker("Starts", selection: Binding(get: { startsAt }, set: { model.planDraft?.startsAt = $0 }),
-                           in: Date().addingTimeInterval(300)...)
-                    .environment(\.timeZone, zone ?? .current)
-                    .disabled(draft.isFrozen || model.planSaving)
-                if let note = NativePlanTimeZone.note(zone, at: startsAt) {
-                    Text(note).font(.footnote).foregroundColor(NativeTheme.textSecondary)
-                        .accessibilityIdentifier("native-concierge-plan-time-zone")
+            if let estimate = draft.estimate, estimate.budget.basis != .ask {
+                if let scope = estimate.budget.scope, draft.plan.needs != [scope] {
+                    Text("This limit is only for \(NativeConciergePlanSave.needLabel(scope)). Set a total to share a whole-Plan budget.").font(.footnote)
+                } else {
+                    Toggle("Include budget in Plan", isOn: Binding(get: { draft.shareBudget }, set: { model.planDraft?.shareBudget = $0 }))
+                        .disabled(draft.isFrozen || model.planSaving)
+                        .accessibilityIdentifier("native-concierge-share-budget")
+                    Text("Off keeps it in this chat. If included, all Plan members can see your limit and estimates. Update estimates when you accept an offer.")
+                        .font(.footnote).foregroundColor(NativeTheme.textSecondary)
                 }
+            }
+            if let problem = draft.includedBudget.problem ?? draft.dates.problem() {
+                Text(problem).font(.footnote).foregroundColor(NativeTheme.orange)
             }
             if let notice = model.planNotice {
                 Text(notice).font(.subheadline).foregroundColor(NativeTheme.orange).fixedSize(horizontal: false, vertical: true)
@@ -22904,7 +23084,7 @@ private struct NativeConciergeView: View {
             NativeConciergeActionGrid {
                 Button(Self.makePlanTitle(saving: model.planSaving, failed: model.planNotice != nil)) { model.saveProposedPlan() }
                     .buttonStyle(NativeConciergeChipStyle(prominent: true))
-                    .disabled(model.planSaving)
+                    .disabled(model.planSaving || draft.includedBudget.problem != nil || (!draft.isFrozen && draft.dates.problem() != nil))
                     .accessibilityIdentifier("native-concierge-make-plan")
             }
             Text(NativeConciergePlanSave.footnote).font(.footnote).foregroundColor(NativeTheme.textSecondary)

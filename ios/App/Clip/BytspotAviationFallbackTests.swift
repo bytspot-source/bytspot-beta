@@ -419,6 +419,9 @@ enum BytspotAviationFallbackTests {
         dto["ticketTiers"] = [["name": "First Drop", "priceCents": 2500, "quantity": 40, "requiredMembershipTier": "green"]]
         let envelope: [String: Any] = ["result": ["data": ["json": dto]]]
         let invite = PartyPassInvite.fromPayload(ClipPatchVerifier.unwrapTRPCValue(envelope))
+        var cropped = dto
+        cropped["thumbnailURL"] = "https://api.bytspot.app/media/parties/square"
+        precondition(PartyPassInvite.fromPayload(cropped)?.displayPosterURL == invite?.heroImageURL, "Party Loop: the full poster must win over its square crop.")
         precondition(invite != nil, "Party Loop: App Clip must decode the Host Studio Party DTO into its dedicated Party model.")
         precondition(invite?.title == "First Listen" && invite?.capacity == 80, "Party Loop: title/capacity mapping drifted.")
         precondition(invite?.accessMode == "free-rsvp" && invite?.locationLabel == "Sample Venue", "Party Loop: access/location mapping drifted.")

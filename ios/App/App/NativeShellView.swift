@@ -21270,15 +21270,17 @@ struct NativeConciergeEstimate: Equatable {
         costs = prices
         incomplete = prices.count != stops.count || !plan.openNeeds.isEmpty || stops.count != plan.stops.count
             || budget.transport || budget.flights || budget.stay || (budget.days ?? 1) > 1
+            || prices.values.contains { $0.source == .listing || $0.source == .ticket }
     }
 
-    var extras: Int { costs.values.reduce(0) { $0 + $1.extrasCents } }
-    var stopsEach: Int { costs.values.reduce(extras) { $0 + $1.eachCents } }
+    var bookings: [NativeConciergeCost] { costs.values.filter { $0.source == .listing } }
+    var individual: [NativeConciergeCost] { costs.values.filter { $0.source != .listing } }
+    func extras(_ size: Int) -> Int { costs.values.reduce(0) { $0 + $1.extrasCents * ($1.source == .listing ? 1 : size) } }
     func ride(_ size: Int) -> Int { budget.transport ? budget.limit(size: size) / 10 : 0 }
     func lodging(_ size: Int) -> Int { budget.stay ? budget.limit(size: size) * 3 / 10 : 0 }
     func flightEach(_ size: Int) -> Int { budget.flights ? budget.limit(size: size) * 3 / (10 * size) : 0 }
-    func shared(_ size: Int) -> Int { ride(size) + lodging(size) }
-    func each(_ size: Int) -> Int { stopsEach + flightEach(size) }
+    func shared(_ size: Int) -> Int { bookings.reduce(ride(size) + lodging(size)) { $0 + $1.unitCents + $1.extrasCents } }
+    func each(_ size: Int) -> Int { individual.reduce(flightEach(size)) { $0 + $1.unitCents + $1.extrasCents } }
     func total(_ size: Int) -> Int { shared(size) + each(size) * size }
     var hasEstimate: Bool { !costs.isEmpty || budget.transport || budget.flights || budget.stay }
 
@@ -21286,8 +21288,8 @@ struct NativeConciergeEstimate: Equatable {
         func amount(_ cents: Int) -> String { String(format: "%d.%02d", cents / 100, cents % 100) }
         var fields = NativePlanBudget()
         fields.limit = amount(budget.limit(size: size))
-        if budget.stay || budget.transport { fields.shared = amount(shared(size)) }
-        if !costs.isEmpty || budget.flights { fields.each = amount(each(size)) }
+        if !bookings.isEmpty || budget.stay || budget.transport { fields.shared = amount(shared(size)) }
+        if !individual.isEmpty || budget.flights { fields.each = amount(each(size)) }
         return fields
     }
 }
@@ -22471,6 +22473,7 @@ final class NativeConciergeModel: ObservableObject {
             return
         }
         let coordinate = realLocation
+        if let size = planDraft?.partySize { budgetContext?.partySize = size }
         guard let request = try? NativeConciergeRequest(messages: turns.filter { !$0.isLocal }.map(\.message), location: coordinate,
                                                        quizAnswers: .saved(), preferences: .saved(), smarter: smarterAnswers, budgetContext: budgetContext),
               let ticket = requestGuard.begin(accountID: accountID, location: coordinate) else { return }
@@ -22565,13 +22568,15 @@ private struct NativeConciergeBudgetPanel: View {
                         ForEach(cards) { card in
                             if let cost = card.cost {
                                 let listed = cost.source == .listing || cost.source == .ticket
-                                Text("\(card.name) · \(listed ? "Listed" : "Estimated") \(money(cost.eachCents)) each\n\(cost.label)")
+                                let unit = cost.source == .listing ? "per booking" : "each"
+                                Text("\(card.name) · \(listed ? "Listed" : "Estimated") \(money(cost.unitCents)) \(unit)\n\(cost.label)")
                             } else {
                                 Text("\(card.name) · Price unknown")
                             }
                         }
                         if let estimate = draft?.estimate {
-                            if estimate.extras > 0 { Text("Tax & tip allowance (25% on food and drinks): \(money(estimate.extras * size))") }
+                            if estimate.extras(size) > 0 { Text("Tax & tip allowance (25% on food and drinks): \(money(estimate.extras(size)))") }
+                            if !estimate.bookings.isEmpty { Text("A booking price may not include food or drinks.") }
                             if budget.transport { Text("Transport allowance (10%): \(money(estimate.ride(size)))") }
                             if budget.stay { Text("Lodging allowance (30%): \(money(estimate.lodging(size)))") }
                             if budget.flights { Text("Flight allowance (30%): \(money(estimate.flightEach(size))) each") }

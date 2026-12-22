@@ -394,7 +394,7 @@ struct NativeConciergeBudget: Codable, Equatable {
     enum Basis: String, Codable { case total, each, ask }
     let amountCents: Int
     let basis: Basis
-    let partySize: Int?
+    var partySize: Int?
     let requests: [String]
     let days: Int?
     let transport: Bool
@@ -415,12 +415,12 @@ struct NativeConciergeCost: Decodable, Equatable {
     enum Source: String, Decodable { case listing, ticket, google, free }
     let source: Source
     let label: String
-    let eachCents: Int
+    let unitCents: Int
     let extrasCents: Int
 
     var valid: Bool {
-        !label.isEmpty && label.utf16.count <= 240 && (0...10_000_000).contains(eachCents)
-            && (0...10_000_000).contains(extrasCents) && (source != .free || eachCents == 0)
+        !label.isEmpty && label.utf16.count <= 240 && (0...10_000_000).contains(unitCents)
+            && (0...10_000_000).contains(extrasCents) && (source != .free || unitCents == 0)
     }
 }
 

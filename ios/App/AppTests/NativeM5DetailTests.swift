@@ -184,7 +184,7 @@ final class NativeConciergeDiscoveryTests: XCTestCase {
 
     func testBudgetIsPrivateUntilIncludedAndRecalculatesForTheDraft() throws {
         var cards = planCards()
-        cards[0]["cost"] = ["source": "google", "label": "Upper end", "eachCents": 2000, "extrasCents": 500]
+        cards[0]["cost"] = ["source": "google", "label": "Upper end", "unitCents": 2000, "extrasCents": 500]
         let budget: [String: Any] = ["amountCents": 7500, "basis": "each", "partySize": 4, "requests": ["Plan dinner and drinks"],
                                      "days": 3, "transport": true, "stay": true, "flights": false]
         let decoded = try decode(response(cards: cards, changes: ["budget": budget, "proposedPlan": proposedPlan(["intent": "My budget is $75"])]))
@@ -212,6 +212,12 @@ final class NativeConciergeDiscoveryTests: XCTestCase {
         XCTAssertEqual(saved["sharedEstimateCents"] as? Int, 6000)
         XCTAssertNotNil(saved["endsAt"])
         XCTAssertEqual(draft.frozen().editable().includedBudget.limit, "150.00")
+        cards[1]["cost"] = ["source": "listing", "label": "Table", "unitCents": 5000, "extrasCents": 1250]
+        let mixed = try decode(response(cards: cards))
+        let estimate = NativeConciergeEstimate(budget: context, plan: draft.plan, cards: mixed.cards)
+        XCTAssertEqual(estimate.total(4), 28250)
+        XCTAssertEqual(estimate.shared(4), 18250)
+        XCTAssertEqual(estimate.extras(4), 3250)
     }
 
     func testUnknownCostsStayMissingAndInvalidBudgetDoesNotBreakDiscovery() throws {

@@ -41,7 +41,7 @@ struct BytspotAPIClient {
         guard let url = URL(string: path, relativeTo: baseURL) else { throw APIError.invalidURL }
         var request = URLRequest(url: url)
         request.httpMethod = method
-        request.timeoutInterval = 8
+        request.timeoutInterval = path == NativeLiveContentV2Contract.partyCoverRoute ? 90 : 8
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         // REA P5/X5: lets the API keep web-only purchases (Platinum) off iOS. Not a security boundary.
         request.setValue("ios", forHTTPHeaderField: "X-Bytspot-Client")
@@ -2078,6 +2078,15 @@ struct NativePartyStudioAPI {
         return url
     }
 
+    func uploadCover(partyID: String, poster: String, thumbnail: String, motion: Data?) async throws {
+        var input = ["partyId": partyID, "poster": poster, "thumbnail": thumbnail]
+        if let motion { input["motion"] = motion.base64EncodedString() }
+        let result = try await client.trpcPayload(path: NativeLiveContentV2Contract.partyCoverRoute, method: "POST", input: input)
+        guard let status = Self.objectRow(result)["status"] as? String, ["ready", "published"].contains(status) else {
+            throw NativePartyStudioError.missingPartyMedia
+        }
+    }
+
     func resetMedia(partyID: String) async throws {
         _ = try await client.trpcPayload(path: NativeLiveContentV2Contract.partyMediaResetRoute, method: "POST", input: ["partyId": partyID])
     }
@@ -2180,6 +2189,7 @@ struct NativePartyPassRecord: Equatable {
     /// Host-declared music; nil when the host listed none.
     var music: NativePartyMusic? = nil
 
+    var motionURL: URL? = nil
     var isLocationWithheld: Bool { locationDisclosure != "public" }
 }
 
@@ -2294,7 +2304,7 @@ struct NativePartyPassAPI {
         // offers a recap at all.
         let recapPhotoCount = max(0, int(row["recapPhotoCount"]) ?? 0)
         let recapAvailable = row["recapAvailable"] as? Bool == true && recapPhotoCount > 0
-        return NativePartyPassRecord(id: id, title: title, tagline: clean(row["inviteNote"]), hostName: clean(row["hostName"]) ?? "Bytspot Host", scheduledDate: scheduledDate, locationLabel: safeLocationLabel, locationDisclosure: locationDisclosure, accessMode: accessMode, capacity: int(row["capacity"]) ?? 0, requiredTier: requiredTier, coverURL: coverURL, hostDestinations: destinations(from: row), hostHandle: hostHandle(from: row), endsAt: isoDate(row["endsAt"]), runOfShow: beats(from: row), recapAvailable: recapAvailable, recapPhotoCount: recapPhotoCount, sessions: sessions(from: row), music: NativePartyMusic.decode(row["music"]))
+        return NativePartyPassRecord(id: id, title: title, tagline: clean(row["inviteNote"]), hostName: clean(row["hostName"]) ?? "Bytspot Host", scheduledDate: scheduledDate, locationLabel: safeLocationLabel, locationDisclosure: locationDisclosure, accessMode: accessMode, capacity: int(row["capacity"]) ?? 0, requiredTier: requiredTier, coverURL: coverURL, hostDestinations: destinations(from: row), hostHandle: hostHandle(from: row), endsAt: isoDate(row["endsAt"]), runOfShow: beats(from: row), recapAvailable: recapAvailable, recapPhotoCount: recapPhotoCount, sessions: sessions(from: row), music: NativePartyMusic.decode(row["music"]), motionURL: NativeVenueDetailsDTO.safeHTTPSURL(row["motionURL"] as? String))
     }
 
     /// Fails closed per session: a malformed row drops that session rather
@@ -2945,6 +2955,7 @@ enum NativeLiveContentV2Contract {
     static let hostDestinationsSaveRoute = "/trpc/events.hostDestinations.save"
     static let partyDraftDeleteRoute = "/trpc/events.drafts.delete"
     static let partyPublishRoute = "/trpc/events.publish"
+    static let partyCoverRoute = "/trpc/events.media.cover"
     static let partyMediaUploadRoute = "/trpc/events.media.upload"
     static let partyMediaResetRoute = "/trpc/events.media.reset"
     static let partyRSVPRoute = "/trpc/events.rsvp.create"
@@ -4672,6 +4683,7 @@ final class NativeOpenStatusStore: ObservableObject {
 
 struct NativePlaceCardFacts: Equatable {
     var photoURL: URL?
+    var photoAttribution: String?
     var price: String?
     var rating: Double?
     static let none = NativePlaceCardFacts()
@@ -4683,7 +4695,8 @@ struct NativePlaceCardFacts: Equatable {
             guard let id = row["placeId"] as? String, !id.isEmpty else { continue }
             let price = (row["price"] as? String).flatMap { $0.allSatisfy { $0 == "$" } && !$0.isEmpty ? $0 : nil }
             let rating = (row["rating"] as? Double).flatMap { (0...5).contains($0) ? $0 : nil }
-            result[id] = NativePlaceCardFacts(photoURL: (row["photoUrl"] as? String).flatMap(URL.init(string:)), price: price, rating: rating)
+            result[id] = NativePlaceCardFacts(photoURL: (row["photoUrl"] as? String).flatMap(URL.init(string:)),
+                                              photoAttribution: row["photoAttribution"] as? String, price: price, rating: rating)
         }
         return result
     }
@@ -4853,6 +4866,8 @@ struct NativeNearbyParty: Equatable, Identifiable {
     /// Host approves every guest; the address stays hidden until then.
     let requiresApproval: Bool
 
+    var motionURL: URL? = nil
+    var thumbnailURL: URL? = nil
     var locationHidden: Bool { requiresApproval }
     var discoverRail: String? { hostCategory?.discoverRail }
 
@@ -4977,6 +4992,7 @@ struct NativeMusicListing: Identifiable, Equatable {
     let entry: Entry
     let performers: [Performer]
     let coverURL: URL?
+    var motionURL: URL? = nil
 
     /// The Home sheet only needs the identity; the detail re-reads everything.
     var invitation: NativeNearbyParty { NativeNearbyParty(partyID: partyID, startsAt: startsAt, spacesRemaining: nil) }
@@ -5052,7 +5068,8 @@ struct NativeMusicListing: Identifiable, Equatable {
             partyID: id, title: title, venueName: venueName, startsAt: startsAt,
             endsAt: (item["endsAt"] as? String).flatMap(NativeAccountDeletionFormat.date(fromISO:)),
             latitude: latitude, longitude: longitude, distanceMiles: item["distanceMiles"] as? Double,
-            music: music, entry: entry, performers: performers, coverURL: coverURL
+            music: music, entry: entry, performers: performers, coverURL: coverURL,
+            motionURL: NativeVenueDetailsDTO.safeHTTPSURL(item["motionURL"] as? String)
         )
     }
 }
@@ -6347,6 +6364,8 @@ final class NativeTabContentStore: ObservableObject {
                 control: NativeDiscoverCardControl.vendor, latitude: nil, longitude: nil)
             card.nearbyParty = NativeNearbyParty(partyID: id, startsAt: startsAt, spacesRemaining: nil,
                 hostCategory: hostCategory, hostType: hostType, requiresApproval: true)
+            card.nearbyParty?.motionURL = NativeVenueDetailsDTO.safeHTTPSURL(item["motionURL"] as? String)
+            card.nearbyParty?.thumbnailURL = NativeVenueDetailsDTO.safeHTTPSURL(item["thumbnailURL"] as? String)
             return card
         }
         var card = NativeDiscoverSummary(
@@ -6382,6 +6401,8 @@ final class NativeTabContentStore: ObservableObject {
         )
         card.nearbyParty = NativeNearbyParty(partyID: id, startsAt: startsAt, spacesRemaining: spacesRemaining,
             hostCategory: hostCategory, hostType: hostType)
+        card.nearbyParty?.motionURL = NativeVenueDetailsDTO.safeHTTPSURL(item["motionURL"] as? String)
+        card.nearbyParty?.thumbnailURL = NativeVenueDetailsDTO.safeHTTPSURL(item["thumbnailURL"] as? String)
         return card
     }
 

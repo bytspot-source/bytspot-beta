@@ -275,7 +275,7 @@ struct PartyPassInvite: Equatable {
         return (latitude, longitude)
     }
 
-    var displayPosterURL: URL? { thumbnailURL ?? heroImageURL }
+    var displayPosterURL: URL? { heroImageURL ?? thumbnailURL }
     var canonicalURL: URL? { URL(string: "https://bytspot.app/party/\(id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? id)") }
     /// The only valid full-app/App Clip handoff for a Host Studio Party.
     /// Keep this independent of any vendor/service discovery route.

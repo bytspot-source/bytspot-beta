@@ -254,6 +254,7 @@ struct NativePartyInvitationDetail: View {
             .frame(width: geometry.size.width, height: geometry.size.height).clipped()
         }
         .aspectRatio(4 / 3, contentMode: .fit)
+        .overlay { NativeMotionCover(url: party.motionURL, detail: true) }
         .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
         .accessibilityLabel("Event artwork for \(party.title)")
     }

@@ -65,6 +65,7 @@ struct NativePartyCommerceOffer: Decodable {
 }
 
 struct NativePartyCommerceParty: Decodable {
+    var thumbnailURL: String? = nil
     let id: String
     let title: String
     let startsAt: String
@@ -1147,7 +1148,7 @@ struct NativePartyWalletView: View {
                     if purchases.isEmpty && !loading { Text("No purchases on this page.") }
                     ForEach(purchases) { purchase in
                         VStack(alignment: .leading, spacing: 6) {
-                            Text(purchase.party.title).font(.headline)
+                            partyHeading(purchase.party)
                             Text("\(purchase.party.isPast ? "Past party" : "Upcoming / current party") · \(NativePartyCommerceFormat.date(purchase.party.startsAt))").font(.footnote)
                             Text(purchase.session?.name ?? purchase.ticketTierName ?? "Purchase")
                             Text(purchase.statusLabel).font(.subheadline.weight(.semibold))
@@ -1173,7 +1174,7 @@ struct NativePartyWalletView: View {
                     if claims.isEmpty && !loading { Text("No session claims on this page.") }
                     ForEach(claims) { claim in
                         VStack(alignment: .leading, spacing: 6) {
-                            Text(claim.party.title).font(.headline)
+                            partyHeading(claim.party)
                             Text(claim.party.isPast ? "Past party" : "Upcoming / current party").font(.footnote)
                             Text(claim.session.name)
                             Text(claim.statusLabel).font(.subheadline.weight(.semibold))
@@ -1224,6 +1225,15 @@ struct NativePartyWalletView: View {
             message = NativePartyCommerceFormat.cancelFailure(error)
         }
     }
+    private func partyHeading(_ party: NativePartyCommerceParty) -> some View {
+        HStack {
+            if let url = NativeVenueDetailsDTO.safeHTTPSURL(party.thumbnailURL) {
+                NativeStopThumbnail(url: url, category: "party")
+            }
+            Text(party.title).font(.headline)
+        }
+    }
+
     private func passSection(_ title: String, past: Bool) -> some View {
         Section(title) {
             ForEach(passes.filter { $0.party.isPast == past }) { pass in
@@ -1231,7 +1241,7 @@ struct NativePartyWalletView: View {
                     NativePartyPersonalPassView(partyID: pass.party.id)
                 } label: {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(pass.party.title).font(.headline)
+                        partyHeading(pass.party)
                         Text(NativePartyCommerceFormat.date(pass.party.startsAt)).font(.subheadline)
                         Text(pass.checkedInAt == nil ? "Admission record — open to verify pass" : "Checked in").font(.footnote)
                         if pass.party.closed { Text("Room closed").font(.footnote) }

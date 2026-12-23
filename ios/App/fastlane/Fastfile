@@ -5,7 +5,7 @@ require "spaceship"
 require "tmpdir"
 
 APP_IDENTIFIER = "com.bytspot.app"
-DEFAULT_IOS_RELEASE_NOTES = "Know what your trip costs. Plans now have a budget: set a group amount, add shared costs like a hotel or car, and add costs per person like flights and meals. Bytspot works out the total, each person's share, and what's left or over. Offers you accept from Bytspot businesses are counted for you. Other costs are your own estimates.\n\nPlan more than one day. Set a start and an end for your Plan, from one evening to a long weekend. Stops on longer Plans show their day, and you can change the dates any time before the Plan ends."
+DEFAULT_IOS_RELEASE_NOTES = "Find a flight for your trip. In a Plan that needs one, choose where you're flying from and check live fares on Aviasales with your dates and group filled in. Already booked? Add your flight to get reminders and delay alerts.\n\nTell Concierge your budget. Say what you want to spend, in total or per person, and Concierge looks for places that fit. See estimated costs where prices are known, ask for something cheaper, and choose whether to share the budget with your Plan.\n\nKnow what your trip costs. Plans now have a budget: set a group amount, add shared costs like a hotel or car, and add costs per person like flights and meals. Bytspot works out the total and each person's share. Costs you enter are your own estimates.\n\nPlan more than one day. Set a start and an end for your Plan, from one evening to a long weekend.\n\nHosts: bring your invitation to life with a Motion Cover, a 5 to 15 second video in place of a photo."
 
 def required_env!(name)
   value = ENV[name].to_s.strip

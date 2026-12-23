@@ -34,6 +34,15 @@ Thank you for reviewing Bytspot.
   - **Plan Budget and trip dates** — in **Start Plan → Details**, or **Edit** on a
     saved Plan, set a start and end date, a group size and a budget. Costs are the
     member's own estimates plus any Bytspot offers they accepted
+  - **Find a flight** — in a Plan with **Flight** among its needs, tap **Find a
+    flight**, choose the cities and dates, then **Check live fares**. This opens
+    Aviasales in the browser
+  - **Concierge budget** — in **Concierge**, type "Plan dinner and drinks for 2
+    with $150 total". A budget card shows estimated costs where
+    prices are known. The budget is added to a Plan only if the member turns on **Include budget in Plan**
+  - **Motion Cover** — in **Host Studio**, choose a 5–15 second video as the
+    Party's cover instead of a photo. It plays silently until a guest turns on
+    sound
   - **Ride and Car pickup** — in a Plan, **Add a stop → Ride** or **Car pickup**
   - **Host bands** — in **Party Control → Bands & fobs**, a host sets up Bytspot
     NFC bands assigned to their account, then links one to a guest at the door
@@ -98,6 +107,14 @@ Thank you for reviewing Bytspot.
   or subscriptions are sold, so In-App Purchase is not used.
 - **Plan Budget** is a calculator. It does not hold, move or lend money, and it
   shows no live prices from airlines, hotels or car companies.
+- **Concierge budget** amounts are estimates from prices listed by Bytspot
+  businesses and hosts, and from Google's price ranges. A stop with no known
+  price says so. Tax, tip and travel amounts are labelled as allowances.
+- **Find a flight** sells nothing in the app. It may show a recently seen fare,
+  labelled as recent and not as the price of the trip. Live fares and booking
+  are on Aviasales and the airline or agency it links to, in the browser. The
+  screen states that Bytspot may earn a commission. Flights are real-world
+  travel (Guideline 3.1.3(e)), so In-App Purchase is not used.
 - **Ride and Car pickup** only open Uber or Lyft (with the drop-off filled in),
   or Turo, Zipcar, Enterprise, Hertz or Avis, in their own app or website.
   Bytspot books, quotes and charges nothing for them. The Plan lists the ride

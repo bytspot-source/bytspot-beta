@@ -884,6 +884,130 @@ struct NativePlanFlight: Decodable, Equatable, Identifiable {
 struct NativePlanFlights: Decodable, Equatable {
     let tracking: Bool
     let flights: [NativePlanFlight]
+    /// Whether Find a flight may be offered. Older servers omit it, so it stays hidden.
+    var search: Bool? = nil
+}
+
+/// A city or airport to fly from or to. A city code covers all of its airports.
+struct NativeFlightPlace: Codable, Equatable, Identifiable {
+    let code: String
+    let kind: String
+    let name: String
+    let country: String?
+    let lat: Double?
+    let lng: Double?
+
+    var id: String { code }
+    var label: String { "\(name) (\(code))" }
+    var detail: String { [kind == "city" ? "All airports" : "Airport", country].compactMap { $0 }.joined(separator: " · ") }
+}
+
+/// A trip to look up. Days are the ones the member picked on their own calendar.
+struct NativeFlightTrip: Equatable {
+    static let travelerRange = 1...9
+    /// The booking link carries no year, so the server takes dates up to about 11 months ahead.
+    static let furthestDays = 329
+    let from: String
+    let to: String
+    let departOn: String
+    let returnOn: String?
+    let travelers: Int
+
+    var input: [String: Any] {
+        var value: [String: Any] = ["from": from, "to": to, "departOn": departOn, "travelers": travelers]
+        if let returnOn { value["returnOn"] = returnOn }
+        return value
+    }
+}
+
+struct NativeFlightFares: Decodable, Equatable {
+    struct Hint: Decodable, Equatable {
+        /// "dates" is the member's own dates; "month" is any day in the same month.
+        let scope: String
+        let fromUsd: Int
+    }
+    let url: String
+    let hint: Hint?
+
+    /// Only Travelpayouts' own redirect opens. Anything else is refused.
+    var link: URL? {
+        guard let url = URL(string: url), url.scheme == "https", url.host == "tp.media", url.user == nil, url.port == nil else { return nil }
+        return url
+    }
+}
+
+struct NativeFlightSearchAPI {
+    let client: BytspotAPIClient
+
+    func places(_ term: String) async throws -> [NativeFlightPlace] {
+        struct Found: Decodable { let places: [NativeFlightPlace] }
+        let payload = try await client.trpcQueryPayload(path: "/trpc/flightSearch.places", input: ["term": term])
+        return try JSONDecoder().decode(Found.self, from: JSONSerialization.data(withJSONObject: payload)).places
+    }
+
+    func fares(_ trip: NativeFlightTrip) async throws -> NativeFlightFares {
+        let payload = try await client.trpcQueryPayload(path: "/trpc/flightSearch.trip", input: trip.input)
+        return try JSONDecoder().decode(NativeFlightFares.self, from: JSONSerialization.data(withJSONObject: payload))
+    }
+}
+
+enum NativeFlightSearchDisplay {
+    static let disclosure = "Aviasales shows live fares and sends you to an airline or agency to book. Nothing is booked in Bytspot, and Bytspot may earn a commission."
+    static let originKey = "bytspot.flightSearch.origin"
+
+    /// A recent fare in plain words. It is never presented as the price of the member's trip.
+    static func hint(_ hint: NativeFlightFares.Hint?, trip: NativeFlightTrip) -> String? {
+        guard let hint, hint.fromUsd > 0 else { return nil }
+        let price = "$\(hint.fromUsd) per person"
+        if hint.scope == "dates" { return "Recently seen for your dates: from \(price). Live prices may differ, and bags may cost extra." }
+        guard hint.scope == "month", let leaving = month(trip.departOn) else { return nil }
+        let back = trip.returnOn.flatMap(month)
+        let months = back.map { $0 == leaving ? leaving : "\(leaving)–\($0)" } ?? leaving
+        return "Recent \(months) \(trip.returnOn == nil ? "one-way fares" : "round trips"): from \(price). Your dates may cost more, and bags may cost extra."
+    }
+
+    private static func month(_ day: String) -> String? {
+        let parts = day.split(separator: "-")
+        guard parts.count == 3, let number = Int(parts[1]), (1...12).contains(number) else { return nil }
+        return Calendar(identifier: .gregorian).monthName(number)
+    }
+
+    /// The Plan's day at its own place, as the same day on the member's calendar.
+    static func day(_ iso: String?, zone: TimeZone?, calendar: Calendar = .current) -> Date? {
+        guard let date = NativePlanTimelineDisplay.date(iso) else { return nil }
+        var there = calendar
+        there.timeZone = zone ?? calendar.timeZone
+        return calendar.date(from: there.dateComponents([.year, .month, .day], from: date))
+    }
+
+    /// What to look the Plan's area up as: "Midtown, Atlanta" tries both parts.
+    static func areaTerms(_ label: String?) -> [String] {
+        (label ?? "").split(separator: ",").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { $0.count >= 2 && $0.lowercased() != NativePlanPlace.fallbackLabel.lowercased() }.prefix(2).map { String($0.prefix(60)) }
+    }
+
+    /// The match that is really where the Plan is, so another city of the same name is never filled in.
+    static func destination(_ places: [NativeFlightPlace], latitude: Double?, longitude: Double?) -> NativeFlightPlace? {
+        guard let latitude, let longitude else { return nil }
+        let plan = NativeLocationCoordinate(latitude: latitude, longitude: longitude, isFallback: false)
+        return places.first { place in (plan.distanceMiles(toLatitude: place.lat, longitude: place.lng) ?? .infinity) <= 60 }
+    }
+
+    static func savedOrigin(_ defaults: UserDefaults = .standard) -> NativeFlightPlace? {
+        defaults.data(forKey: originKey).flatMap { try? JSONDecoder().decode(NativeFlightPlace.self, from: $0) }
+    }
+
+    static func saveOrigin(_ place: NativeFlightPlace, _ defaults: UserDefaults = .standard) {
+        defaults.set(try? JSONEncoder().encode(place), forKey: originKey)
+    }
+}
+
+private extension Calendar {
+    func monthName(_ number: Int) -> String {
+        var english = self
+        english.locale = Locale(identifier: "en_US_POSIX")
+        return english.monthSymbols[number - 1]
+    }
 }
 
 struct NativePlanFlightsAPI {
@@ -3303,6 +3427,9 @@ struct NativePlanDetailSheet: View {
     /// The member's own flights, and friends' shared ones.
     @State private var flights: NativePlanFlights?
     @State private var showAddFlight = false
+    @State private var showFindFlight = false
+    /// Set when the member comes back from booking and wants it tracked.
+    @State private var addFlightNext = false
     /// Typical summaries for stops that already name a venue. Info only.
     @State private var bestTimeSummaries: [String: String] = [:]
     /// Identifies the newest reload so an older one that finishes later is
@@ -3681,6 +3808,16 @@ struct NativePlanDetailSheet: View {
         .sheet(isPresented: $showAddFlight, onDismiss: { Task { await reload() } }) {
             NativePlanAddFlightSheet(planID: planID, api: NativePlanFlightsAPI(client: authorizedClient()))
         }
+        .sheet(isPresented: $showFindFlight, onDismiss: {
+            guard addFlightNext else { return }
+            addFlightNext = false
+            showAddFlight = true
+        }) {
+            if let plan {
+                NativePlanFindFlightSheet(plan: plan, api: NativeFlightSearchAPI(client: authorizedClient()),
+                                          onAddFlight: flights?.tracking == false ? nil : { addFlightNext = true })
+            }
+        }
         .sheet(isPresented: $showEdit) {
             if let plan {
                 NativePlanEditSheet(plan: plan) { input in await saveEdit(input) }
@@ -4054,6 +4191,11 @@ struct NativePlanDetailSheet: View {
         let action = NativePlanDisplay.gapAction(need, canEdit: canEdit(plan), isLive: isLive)
         switch action {
         case .flight:
+            if flights?.search == true {
+                Button { showFindFlight = true } label: { gapLabel("Find a flight", icon: "magnifyingglass") }
+                    .buttonStyle(.plain).disabled(busy)
+                    .accessibilityIdentifier("native-plan-need-find-flight")
+            }
             addFlightButton(id: "native-plan-need-add-flight")
         case let .picker(category, title):
             Button { pickerTarget = PickerTarget(category: category) } label: {
@@ -5964,6 +6106,220 @@ struct NativePlanNeedsPlaceView: View {
     }
 }
 
+
+/// Fills in a trip and opens its live fares on Aviasales. Nothing is booked or saved here,
+/// and the Plan Budget is not touched: a recent fare is not what the member will pay.
+struct NativePlanFindFlightSheet: View {
+    let plan: NativePlan
+    let api: NativeFlightSearchAPI
+    /// Nil while flight tracking is off.
+    let onAddFlight: (() -> Void)?
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.openURL) private var openURL
+    @State private var from: NativeFlightPlace?
+    @State private var to: NativeFlightPlace?
+    @State private var departs: Date
+    @State private var returns: Date
+    @State private var roundTrip: Bool
+    @State private var travelers: Int
+    @State private var fares: NativeFlightFares?
+    @State private var faresTrip: NativeFlightTrip?
+    @State private var opening = false
+    @State private var opened = false
+    @State private var message: String?
+
+    init(plan: NativePlan, api: NativeFlightSearchAPI, onAddFlight: (() -> Void)?, now: Date = Date()) {
+        self.plan = plan
+        self.api = api
+        self.onAddFlight = onAddFlight
+        let zone = NativePlanTimeZone.zone(plan.timeZone)
+        let range = Self.days(now)
+        func within(_ date: Date?) -> Date? { date.map { min(max($0, range.lowerBound), range.upperBound) } }
+        let start = within(NativeFlightSearchDisplay.day(plan.startsAt, zone: zone)) ?? range.lowerBound
+        let end = within(NativeFlightSearchDisplay.day(plan.endsAt, zone: zone))
+        _departs = State(initialValue: start)
+        _returns = State(initialValue: max(start, end ?? Calendar.current.date(byAdding: .day, value: 2, to: start) ?? start))
+        _roundTrip = State(initialValue: true)
+        _travelers = State(initialValue: min(max(plan.partySize ?? 1, 1), NativeFlightTrip.travelerRange.upperBound))
+        _from = State(initialValue: NativeFlightSearchDisplay.savedOrigin())
+    }
+
+    private static func days(_ now: Date) -> ClosedRange<Date> {
+        let today = Calendar.current.startOfDay(for: now)
+        return today...(Calendar.current.date(byAdding: .day, value: NativeFlightTrip.furthestDays, to: today) ?? today)
+    }
+
+    private var trip: NativeFlightTrip? {
+        guard let from, let to, from.code != to.code else { return nil }
+        return NativeFlightTrip(from: from.code, to: to.code, departOn: NativePlanFlightDisplay.dayString(departs),
+                                returnOn: roundTrip ? NativePlanFlightDisplay.dayString(max(departs, returns)) : nil, travelers: travelers)
+    }
+
+    var body: some View {
+        let range = Self.days(Date())
+        NavigationView {
+            Form {
+                Section {
+                    placeRow("From", place: $from, id: "from")
+                    placeRow("To", place: $to, id: "to")
+                    if let from, let to, from.code == to.code {
+                        Text("Choose two different places.").foregroundColor(NativeTheme.orange)
+                    }
+                }
+                Section {
+                    DatePicker("Leave", selection: $departs, in: range, displayedComponents: .date)
+                        .accessibilityIdentifier("native-find-flight-leave")
+                    Toggle("Round trip", isOn: $roundTrip).tint(NativeTheme.cyan)
+                        .accessibilityIdentifier("native-find-flight-round-trip")
+                    if roundTrip {
+                        DatePicker("Return", selection: $returns, in: min(departs, range.upperBound)...range.upperBound, displayedComponents: .date)
+                            .accessibilityIdentifier("native-find-flight-return")
+                    }
+                    Stepper("Travelers: \(travelers)", value: $travelers, in: NativeFlightTrip.travelerRange)
+                        .accessibilityIdentifier("native-find-flight-travelers")
+                }
+                Section(footer: Text(NativeFlightSearchDisplay.disclosure)) {
+                    if let trip, faresTrip == trip, let hint = NativeFlightSearchDisplay.hint(fares?.hint, trip: trip) {
+                        Text(hint).font(.subheadline).fixedSize(horizontal: false, vertical: true)
+                            .accessibilityIdentifier("native-find-flight-hint")
+                    }
+                    Button { Task { await openLiveFares() } } label: {
+                        Text(opening ? "Opening…" : "Check live fares").font(.headline).frame(maxWidth: .infinity, minHeight: 44)
+                    }
+                    .disabled(trip == nil || opening)
+                    .accessibilityHint("Opens Aviasales outside Bytspot.")
+                    .accessibilityIdentifier("native-find-flight-open")
+                    if let message {
+                        Text(message).foregroundColor(NativeTheme.orange).accessibilityIdentifier("native-find-flight-error")
+                    }
+                }
+                if opened, let onAddFlight {
+                    Section(footer: Text("Bytspot tells you when to leave and about delays. To count the fare, enter what you paid in the Plan's budget.")) {
+                        Button("Booked? Add your flight") { onAddFlight(); dismiss() }
+                            .frame(minHeight: 44)
+                            .accessibilityIdentifier("native-find-flight-add")
+                    }
+                }
+            }
+            .navigationTitle("Find a flight")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } } }
+        }
+        .navigationViewStyle(.stack)
+        .onChange(of: departs) { day in if returns < day { returns = day } }
+        .onChange(of: from) { place in if let place { NativeFlightSearchDisplay.saveOrigin(place) } }
+        .task { await fillDestination() }
+        .task(id: trip) { await loadFares() }
+    }
+
+    private func placeRow(_ title: String, place: Binding<NativeFlightPlace?>, id: String) -> some View {
+        NavigationLink {
+            NativeFlightPlacePicker(title: title, selection: place, api: api)
+        } label: {
+            HStack {
+                Text(title)
+                Spacer(minLength: 12)
+                Text(place.wrappedValue?.label ?? "City or airport").foregroundColor(.secondary).multilineTextAlignment(.trailing)
+            }
+        }
+        .accessibilityIdentifier("native-find-flight-\(id)")
+    }
+
+    @MainActor private func fillDestination() async {
+        guard to == nil, plan.latitude != nil else { return }
+        for term in NativeFlightSearchDisplay.areaTerms(plan.areaLabel) {
+            guard let found = try? await api.places(term), !Task.isCancelled else { return }
+            if let place = NativeFlightSearchDisplay.destination(found, latitude: plan.latitude, longitude: plan.longitude) {
+                // A Plan where the member already lives has nowhere to fly to yet.
+                if to == nil, place.code != from?.code { to = place }
+                return
+            }
+        }
+    }
+
+    /// The hint only. A failure stays quiet; tapping the button says what went wrong.
+    @MainActor private func loadFares() async {
+        message = nil
+        guard let trip, faresTrip != trip else { return }
+        try? await Task.sleep(nanoseconds: 400_000_000)
+        guard !Task.isCancelled, let found = try? await api.fares(trip), !Task.isCancelled else { return }
+        fares = found
+        faresTrip = trip
+    }
+
+    @MainActor private func openLiveFares() async {
+        guard let trip, !opening else { return }
+        opening = true
+        defer { opening = false }
+        message = nil
+        do {
+            let found: NativeFlightFares
+            if faresTrip == trip, let fares { found = fares } else { found = try await api.fares(trip) }
+            guard trip == self.trip else { return }
+            guard let link = found.link else {
+                message = "Live fares aren't available right now. Try again."
+                return
+            }
+            fares = found
+            faresTrip = trip
+            openURL(link) { didOpen in
+                if didOpen { opened = true } else { message = "Couldn't open Aviasales. Try again." }
+            }
+        } catch {
+            message = NativePlanDemandFailure.message(for: error)
+        }
+    }
+}
+
+private struct NativeFlightPlacePicker: View {
+    let title: String
+    @Binding var selection: NativeFlightPlace?
+    let api: NativeFlightSearchAPI
+    @Environment(\.dismiss) private var dismiss
+    @State private var term = ""
+    @State private var places: [NativeFlightPlace] = []
+    @State private var note: String?
+
+    private var trimmed: String { String(term.trimmingCharacters(in: .whitespacesAndNewlines).prefix(60)) }
+
+    var body: some View {
+        List {
+            if let note { Text(note).foregroundColor(.secondary) }
+            ForEach(places) { place in
+                Button { selection = place; dismiss() } label: {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(place.label).foregroundColor(.primary)
+                        Text(place.detail).font(.footnote).foregroundColor(.secondary)
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                }
+                .accessibilityIdentifier("native-flight-place-\(place.code)")
+            }
+        }
+        .searchable(text: $term, placement: .navigationBarDrawer(displayMode: .always), prompt: "City or airport")
+        .disableAutocorrection(true)
+        .navigationTitle(title)
+        .navigationBarTitleDisplayMode(.inline)
+        .task(id: trimmed) { await search() }
+    }
+
+    @MainActor private func search() async {
+        guard trimmed.count >= 2 else { places = []; note = nil; return }
+        let asked = trimmed
+        try? await Task.sleep(nanoseconds: 250_000_000)
+        guard !Task.isCancelled else { return }
+        do {
+            let found = try await api.places(asked)
+            guard !Task.isCancelled else { return }
+            places = found
+            note = found.isEmpty ? "No city or airport matches “\(asked)”." : nil
+        } catch {
+            guard !Task.isCancelled else { return }
+            places = []
+            note = NativePlanDemandFailure.message(for: error)
+        }
+    }
+}
 
 /// Adds the member's own flight from the number and date on their ticket.
 struct NativePlanAddFlightSheet: View {

@@ -2,13 +2,13 @@
  * Privacy Policy — required for App Store submission.
  * Accessible at /privacy (no auth required).
  * Must match ios/App/App/PrivacyInfo.xcprivacy and the App Store privacy labels.
- * Last updated: 2026-11-19
+ * Last updated: 2026-12-23
  */
 export function PrivacyPolicy() {
   return (
     <div className="min-h-screen bg-black text-white/90 px-6 py-12 max-w-2xl mx-auto leading-relaxed">
       <h1 className="text-3xl font-bold mb-2">Privacy Policy</h1>
-      <p className="text-white/50 text-sm mb-8">Last updated: November 19, 2026</p>
+      <p className="text-white/50 text-sm mb-8">Last updated: December 23, 2026</p>
 
       <p className="mb-6">
         Bytspot Inc., a Delaware corporation ("we", "us", or "our"), operates the Bytspot iPhone app and App Clip (the "App").
@@ -55,6 +55,7 @@ export function PrivacyPolicy() {
           <><B>Stripe</B> — payments, saved cards, refunds, and host payouts.</>,
           <><B>OpenAI</B> — the AI Concierge and the dish photo finder, so OpenAI can generate the results. For the Concierge, we send your prompt and the recent messages in that chat, your location if you shared it for the search, and preferences saved on your device. For the dish photo finder, we send the photo. Bytspot does not save that photo. We do not send your contacts or your location history.</>,
           <><B>Google</B> — place details and photos, and Google sign-in if you use it.</>,
+          <><B>Travelpayouts and Aviasales</B> — Find a flight. We send the cities or airports and dates you search, without your name or account. If you open live fares, Aviasales also receives the number of travelers and handles your visit under its own privacy policy. We may earn a commission if you book.</>,
           <><B>Apple</B> — Sign in with Apple and push notifications.</>,
           <><B>Resend</B> — sign-in codes and account email.</>,
           <><B>Sentry</B> — crash and error reports.</>,

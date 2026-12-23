@@ -21558,6 +21558,7 @@ enum NativeConciergeHelpTopic: String, CaseIterable, Equatable {
                     "Not here yet? Tap Invite friends to send them a link."]
         case .flight:
             return ["Open your Plan from Profile → My Plans.",
+                    "Not booked yet? Tap Find a flight to check live fares.",
                     "Tap Add your flight, then enter the flight number and departure date.",
                     "Bytspot tells you when to leave and about delays and gate changes."]
         case .calendar:

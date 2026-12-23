@@ -299,6 +299,17 @@ final class NativePlanDemandTests: XCTestCase {
         XCTAssertEqual(NativePlanFlightDisplay.dayString(day, calendar: atlanta), "2027-01-15", "11 PM on the 15th in Los Angeles")
         XCTAssertNil(NativeFlightSearchDisplay.day(nil, zone: nil))
 
+        let now = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-12-23T15:00:00Z"))
+        func trip(_ start: String?, _ end: String?) -> [String] {
+            let days = NativeFlightSearchDisplay.tripDays(startsAt: start, endsAt: end, zone: nil, now: now, calendar: atlanta)
+            return [days.leave, days.back].map { NativePlanFlightDisplay.dayString($0, calendar: atlanta) }
+        }
+        XCTAssertEqual(trip("2027-01-15T20:00:00.000Z", "2027-01-18T20:00:00.000Z"), ["2027-01-15", "2027-01-18"])
+        XCTAssertEqual(trip("2027-01-15T20:00:00.000Z", nil), ["2027-01-15", "2027-01-17"])
+        XCTAssertEqual(trip(nil, nil), ["2026-12-23", "2026-12-25"])
+        XCTAssertEqual(trip("2026-12-20T20:00:00.000Z", "2026-12-21T20:00:00.000Z"), ["2026-12-23", "2026-12-23"], "a past Plan starts today")
+        XCTAssertEqual(trip("2028-01-01T20:00:00.000Z", nil), ["2027-11-17", "2027-11-17"], "never past the last day fares can be searched")
+
         let defaults = try XCTUnwrap(UserDefaults(suiteName: "find-a-flight-test"))
         defer { defaults.removePersistentDomain(forName: "find-a-flight-test") }
         XCTAssertNil(NativeFlightSearchDisplay.savedOrigin(defaults))

@@ -980,6 +980,21 @@ enum NativeFlightSearchDisplay {
         return calendar.date(from: there.dateComponents([.year, .month, .day], from: date))
     }
 
+    /// Every day a trip may use.
+    static func days(_ now: Date, calendar: Calendar = .current) -> ClosedRange<Date> {
+        let today = calendar.startOfDay(for: now)
+        return today...(calendar.date(byAdding: .day, value: NativeFlightTrip.furthestDays, to: today) ?? today)
+    }
+
+    /// The Plan's days, or two nights from its start when it has no end. Both always fall inside `days`.
+    static func tripDays(startsAt: String?, endsAt: String?, zone: TimeZone?, now: Date, calendar: Calendar = .current) -> (leave: Date, back: Date) {
+        let range = days(now, calendar: calendar)
+        func within(_ date: Date) -> Date { min(max(date, range.lowerBound), range.upperBound) }
+        let leave = within(day(startsAt, zone: zone, calendar: calendar) ?? range.lowerBound)
+        let back = day(endsAt, zone: zone, calendar: calendar) ?? calendar.date(byAdding: .day, value: 2, to: leave) ?? leave
+        return (leave, max(leave, within(back)))
+    }
+
     /// What to look the Plan's area up as: "Midtown, Atlanta" tries both parts.
     static func areaTerms(_ label: String?) -> [String] {
         (label ?? "").split(separator: ",").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -6124,7 +6139,7 @@ struct NativePlanFindFlightSheet: View {
     @State private var travelers: Int
     @State private var fares: NativeFlightFares?
     @State private var faresTrip: NativeFlightTrip?
-    @State private var opening = false
+    @State private var opening: Task<Void, Never>?
     @State private var opened = false
     @State private var message: String?
 
@@ -6132,21 +6147,12 @@ struct NativePlanFindFlightSheet: View {
         self.plan = plan
         self.api = api
         self.onAddFlight = onAddFlight
-        let zone = NativePlanTimeZone.zone(plan.timeZone)
-        let range = Self.days(now)
-        func within(_ date: Date?) -> Date? { date.map { min(max($0, range.lowerBound), range.upperBound) } }
-        let start = within(NativeFlightSearchDisplay.day(plan.startsAt, zone: zone)) ?? range.lowerBound
-        let end = within(NativeFlightSearchDisplay.day(plan.endsAt, zone: zone))
-        _departs = State(initialValue: start)
-        _returns = State(initialValue: max(start, end ?? Calendar.current.date(byAdding: .day, value: 2, to: start) ?? start))
+        let days = NativeFlightSearchDisplay.tripDays(startsAt: plan.startsAt, endsAt: plan.endsAt, zone: NativePlanTimeZone.zone(plan.timeZone), now: now)
+        _departs = State(initialValue: days.leave)
+        _returns = State(initialValue: days.back)
         _roundTrip = State(initialValue: true)
         _travelers = State(initialValue: min(max(plan.partySize ?? 1, 1), NativeFlightTrip.travelerRange.upperBound))
         _from = State(initialValue: NativeFlightSearchDisplay.savedOrigin())
-    }
-
-    private static func days(_ now: Date) -> ClosedRange<Date> {
-        let today = Calendar.current.startOfDay(for: now)
-        return today...(Calendar.current.date(byAdding: .day, value: NativeFlightTrip.furthestDays, to: today) ?? today)
     }
 
     private var trip: NativeFlightTrip? {
@@ -6156,7 +6162,7 @@ struct NativePlanFindFlightSheet: View {
     }
 
     var body: some View {
-        let range = Self.days(Date())
+        let range = NativeFlightSearchDisplay.days(Date())
         NavigationView {
             Form {
                 Section {
@@ -6183,10 +6189,10 @@ struct NativePlanFindFlightSheet: View {
                         Text(hint).font(.subheadline).fixedSize(horizontal: false, vertical: true)
                             .accessibilityIdentifier("native-find-flight-hint")
                     }
-                    Button { Task { await openLiveFares() } } label: {
-                        Text(opening ? "Opening…" : "Check live fares").font(.headline).frame(maxWidth: .infinity, minHeight: 44)
+                    Button { opening = Task { await openLiveFares() } } label: {
+                        Text(opening != nil ? "Opening…" : "Check live fares").font(.headline).frame(maxWidth: .infinity, minHeight: 44)
                     }
-                    .disabled(trip == nil || opening)
+                    .disabled(trip == nil || opening != nil)
                     .accessibilityHint("Opens Aviasales outside Bytspot.")
                     .accessibilityIdentifier("native-find-flight-open")
                     if let message {
@@ -6208,6 +6214,8 @@ struct NativePlanFindFlightSheet: View {
         .navigationViewStyle(.stack)
         .onChange(of: departs) { day in if returns < day { returns = day } }
         .onChange(of: from) { place in if let place { NativeFlightSearchDisplay.saveOrigin(place) } }
+        // Closing the sheet must not leave a slow answer to open the browser later.
+        .onDisappear { opening?.cancel() }
         .task { await fillDestination() }
         .task(id: trip) { await loadFares() }
     }
@@ -6248,14 +6256,13 @@ struct NativePlanFindFlightSheet: View {
     }
 
     @MainActor private func openLiveFares() async {
-        guard let trip, !opening else { return }
-        opening = true
-        defer { opening = false }
+        defer { opening = nil }
+        guard let trip else { return }
         message = nil
         do {
             let found: NativeFlightFares
             if faresTrip == trip, let fares { found = fares } else { found = try await api.fares(trip) }
-            guard trip == self.trip else { return }
+            guard !Task.isCancelled, trip == self.trip else { return }
             guard let link = found.link else {
                 message = "Live fares aren't available right now. Try again."
                 return
@@ -6266,6 +6273,7 @@ struct NativePlanFindFlightSheet: View {
                 if didOpen { opened = true } else { message = "Couldn't open Aviasales. Try again." }
             }
         } catch {
+            guard !Task.isCancelled else { return }
             message = NativePlanDemandFailure.message(for: error)
         }
     }

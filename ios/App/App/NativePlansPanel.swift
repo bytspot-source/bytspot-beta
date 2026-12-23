@@ -975,9 +975,11 @@ enum NativeFlightSearchDisplay {
     /// The Plan's day at its own place, as the same day on the member's calendar.
     static func day(_ iso: String?, zone: TimeZone?, calendar: Calendar = .current) -> Date? {
         guard let date = NativePlanTimelineDisplay.date(iso) else { return nil }
-        var there = calendar
-        there.timeZone = zone ?? calendar.timeZone
-        return calendar.date(from: there.dateComponents([.year, .month, .day], from: date))
+        var here = Calendar(identifier: .gregorian)
+        here.timeZone = calendar.timeZone
+        var there = here
+        there.timeZone = zone ?? here.timeZone
+        return here.date(from: there.dateComponents([.year, .month, .day], from: date))
     }
 
     /// Every day a trip may use.
@@ -1117,9 +1119,11 @@ enum NativePlanFlightDisplay {
         return nil
     }
 
-    /// YYYY-MM-DD as the member picked it on their own calendar.
+    /// YYYY-MM-DD for the day the member picked. Always Gregorian, whatever calendar the iPhone shows.
     static func dayString(_ date: Date, calendar: Calendar = .current) -> String {
-        let parts = calendar.dateComponents([.year, .month, .day], from: date)
+        var gregorian = Calendar(identifier: .gregorian)
+        gregorian.timeZone = calendar.timeZone
+        let parts = gregorian.dateComponents([.year, .month, .day], from: date)
         return String(format: "%04d-%02d-%02d", parts.year ?? 0, parts.month ?? 0, parts.day ?? 0)
     }
 }

@@ -298,6 +298,12 @@ final class NativePlanDemandTests: XCTestCase {
         let day = try XCTUnwrap(NativeFlightSearchDisplay.day("2027-01-16T07:00:00.000Z", zone: TimeZone(identifier: "America/Los_Angeles"), calendar: atlanta))
         XCTAssertEqual(NativePlanFlightDisplay.dayString(day, calendar: atlanta), "2027-01-15", "11 PM on the 15th in Los Angeles")
         XCTAssertNil(NativeFlightSearchDisplay.day(nil, zone: nil))
+        for identifier in [Calendar.Identifier.buddhist, .japanese, .islamicUmmAlQura] {
+            var other = Calendar(identifier: identifier)
+            other.timeZone = atlanta.timeZone
+            let same = try XCTUnwrap(NativeFlightSearchDisplay.day("2027-01-16T07:00:00.000Z", zone: TimeZone(identifier: "America/Los_Angeles"), calendar: other))
+            XCTAssertEqual(NativePlanFlightDisplay.dayString(same, calendar: other), "2027-01-15", "the iPhone's calendar never changes the date sent")
+        }
 
         let now = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-12-23T15:00:00Z"))
         func trip(_ start: String?, _ end: String?) -> [String] {

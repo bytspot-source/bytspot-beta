@@ -182,7 +182,7 @@ test('published legal pages do not promise an automatic refund', () => {
   assert.match(terms, /operated by Bytspot Inc\., a Delaware corporation/);
   assert.match(privacy, /Bytspot Inc\., a Delaware corporation \("we", "us", or "our"\), operates/);
   assert.match(terms, /Last updated: November 19, 2026/);
-  assert.match(privacy, /Last updated: November 19, 2026/);
+  assert.match(privacy, /Last updated: December 23, 2026/);
   assert.match(refunds, /href="\/terms#refunds"/);
   const disclaimer = readFileSync(new URL('../../components/Disclaimer.tsx', import.meta.url), 'utf8');
   assert.doesNotMatch(disclaimer, /real-time crowd|sensor data/i);

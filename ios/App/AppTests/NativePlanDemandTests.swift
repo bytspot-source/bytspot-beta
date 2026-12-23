@@ -252,6 +252,78 @@ final class NativePlanDemandTests: XCTestCase {
                        "the date the member picked on their own calendar")
     }
 
+    func testFindAFlightStaysHiddenOnAnOlderServerAndOnlyOpensThePartnerLink() throws {
+        func flights(_ json: String) throws -> NativePlanFlights { try JSONDecoder().decode(NativePlanFlights.self, from: Data(json.utf8)) }
+        XCTAssertNil(try flights(#"{"tracking":true,"flights":[]}"#).search)
+        XCTAssertEqual(try flights(#"{"tracking":true,"search":true,"flights":[]}"#).search, true)
+
+        func link(_ url: String) -> URL? { NativeFlightFares(url: url, hint: nil).link }
+        XCTAssertNotNil(link("https://tp.media/r?marker=827993.plan&p=4114&u=https%3A%2F%2Fwww.aviasales.com%2Fsearch%2FATL1501MIA18012"))
+        for url in ["http://tp.media/r", "https://tp.media.evil.com/r", "https://tp.media@evil.com/r", "https://user@tp.media/r", "javascript:alert(1)", ""] {
+            XCTAssertNil(link(url), url)
+        }
+        let trip = NativeFlightTrip(from: "ATL", to: "MIA", departOn: "2027-01-15", returnOn: nil, travelers: 2)
+        XCTAssertNil(trip.input["returnOn"])
+        XCTAssertEqual(trip.input["travelers"] as? Int, 2)
+    }
+
+    func testARecentFareIsNeverPresentedAsTheTripsPrice() {
+        func trip(_ back: String?) -> NativeFlightTrip { .init(from: "ATL", to: "MIA", departOn: "2027-01-15", returnOn: back, travelers: 2) }
+        func hint(_ scope: String, _ usd: Int, _ back: String?) -> String? {
+            NativeFlightSearchDisplay.hint(.init(scope: scope, fromUsd: usd), trip: trip(back))
+        }
+        XCTAssertEqual(hint("dates", 209, "2027-01-18"), "Recently seen for your dates: from $209 per person. Live prices may differ, and bags may cost extra.")
+        XCTAssertEqual(hint("month", 46, "2027-01-18"), "Recent January round trips: from $46 per person. Your dates may cost more, and bags may cost extra.")
+        XCTAssertEqual(hint("month", 27, nil), "Recent January one-way fares: from $27 per person. Your dates may cost more, and bags may cost extra.")
+        XCTAssertEqual(hint("month", 90, "2027-02-02"), "Recent January–February round trips: from $90 per person. Your dates may cost more, and bags may cost extra.")
+        XCTAssertNil(hint("month", 0, nil))
+        XCTAssertNil(hint("other", 90, nil))
+        XCTAssertNil(NativeFlightSearchDisplay.hint(nil, trip: trip(nil)))
+    }
+
+    func testFindAFlightStartsFromThePlansPlaceAndDays() throws {
+        func place(_ code: String, _ lat: Double?, _ lng: Double?) -> NativeFlightPlace {
+            .init(code: code, kind: "city", name: code, country: nil, lat: lat, lng: lng)
+        }
+        let miami = place("MIA", 25.77, -80.19)
+        let found = NativeFlightSearchDisplay.destination([place("MIO", 36.87, -94.87), place("XXX", nil, nil), miami], latitude: 25.79, longitude: -80.13)
+        XCTAssertEqual(found, miami, "another Miami is never filled in")
+        XCTAssertNil(NativeFlightSearchDisplay.destination([miami], latitude: nil, longitude: nil))
+        XCTAssertEqual(NativeFlightSearchDisplay.areaTerms("Midtown, Atlanta, GA"), ["Midtown", "Atlanta"])
+        XCTAssertEqual(NativeFlightSearchDisplay.areaTerms(NativePlanPlace.fallbackLabel), [])
+        XCTAssertEqual(NativeFlightSearchDisplay.areaTerms(nil), [])
+
+        var atlanta = Calendar(identifier: .gregorian)
+        atlanta.timeZone = TimeZone(identifier: "America/New_York")!
+        let day = try XCTUnwrap(NativeFlightSearchDisplay.day("2027-01-16T07:00:00.000Z", zone: TimeZone(identifier: "America/Los_Angeles"), calendar: atlanta))
+        XCTAssertEqual(NativePlanFlightDisplay.dayString(day, calendar: atlanta), "2027-01-15", "11 PM on the 15th in Los Angeles")
+        XCTAssertNil(NativeFlightSearchDisplay.day(nil, zone: nil))
+        for identifier in [Calendar.Identifier.buddhist, .japanese, .islamicUmmAlQura] {
+            var other = Calendar(identifier: identifier)
+            other.timeZone = atlanta.timeZone
+            let same = try XCTUnwrap(NativeFlightSearchDisplay.day("2027-01-16T07:00:00.000Z", zone: TimeZone(identifier: "America/Los_Angeles"), calendar: other))
+            XCTAssertEqual(NativePlanFlightDisplay.dayString(same, calendar: other), "2027-01-15", "the iPhone's calendar never changes the date sent")
+        }
+
+        let now = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-12-23T15:00:00Z"))
+        func trip(_ start: String?, _ end: String?) -> [String] {
+            let days = NativeFlightSearchDisplay.tripDays(startsAt: start, endsAt: end, zone: nil, now: now, calendar: atlanta)
+            return [days.leave, days.back].map { NativePlanFlightDisplay.dayString($0, calendar: atlanta) }
+        }
+        XCTAssertEqual(trip("2027-01-15T20:00:00.000Z", "2027-01-18T20:00:00.000Z"), ["2027-01-15", "2027-01-18"])
+        XCTAssertEqual(trip("2027-01-15T20:00:00.000Z", nil), ["2027-01-15", "2027-01-17"])
+        XCTAssertEqual(trip(nil, nil), ["2026-12-23", "2026-12-25"])
+        XCTAssertEqual(trip("2026-12-20T20:00:00.000Z", "2026-12-21T20:00:00.000Z"), ["2026-12-23", "2026-12-23"], "a past Plan starts today")
+        XCTAssertEqual(trip("2028-01-01T20:00:00.000Z", nil), ["2027-11-17", "2027-11-17"], "never past the last day fares can be searched")
+
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: "find-a-flight-test"))
+        defer { defaults.removePersistentDomain(forName: "find-a-flight-test") }
+        XCTAssertNil(NativeFlightSearchDisplay.savedOrigin(defaults))
+        NativeFlightSearchDisplay.saveOrigin(miami, defaults)
+        XCTAssertEqual(NativeFlightSearchDisplay.savedOrigin(defaults), miami)
+        XCTAssertEqual(miami.detail, "All airports")
+    }
+
     func testAFlightIsAddedOnlyFromTheFlightNeed() {
         XCTAssertTrue(NativePlanFlightDisplay.offersFlight(forNeed: "flight"))
         for need in ["coffee", "dining", "nightlife", "stay", "parking", "mobility"] { XCTAssertFalse(NativePlanFlightDisplay.offersFlight(forNeed: need), need) }

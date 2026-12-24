@@ -176,8 +176,9 @@ struct NativeTasteOfHomeHomeSection: View {
         if !store.sellers.isEmpty {
             VStack(alignment: .leading, spacing: 12) {
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(NativeTasteOfHome.title).nativeTitle(21).accessibilityAddTraits(.isHeader)
-                    Text(NativeTasteOfHome.subtitle).nativeBody()
+                    Text(NativeTasteOfHome.title).font(.system(size: 21, weight: .black)).foregroundColor(NativeTheme.textPrimary)
+                        .accessibilityAddTraits(.isHeader)
+                    Text(NativeTasteOfHome.subtitle).font(.system(size: 13.5, weight: .semibold)).foregroundColor(NativeTheme.textSecondary)
                 }
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(alignment: .top, spacing: 12) {

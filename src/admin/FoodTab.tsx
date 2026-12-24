@@ -90,7 +90,7 @@ export function FoodTab({ sendPhoto, errorText }: Tools) {
             <button type="button" className="admin-button primary" disabled={busy} onClick={() => { setError(null); setNote(null); setDraft(EMPTY); }}>Add a seller</button>
           </div>
           {note && <p className="admin-small" role="status">{note}</p>}
-          {error && <p className="admin-warn" role="alert">{error}</p>}
+          {error && !draft && <p className="admin-warn" role="alert">{error}</p>}
         </div>
       </section>
 
@@ -125,6 +125,7 @@ export function FoodTab({ sendPhoto, errorText }: Tools) {
             </label>
             <input className={input} placeholder="Neighborhood, e.g. West End, Atlanta" aria-label="Neighborhood" maxLength={60} value={draft.area} onChange={(e) => setDraft({ ...draft, area: e.target.value })} />
             <input className={input} type="tel" placeholder="Phone for orders" aria-label="Phone for orders" maxLength={40} value={draft.phone} onChange={(e) => setDraft({ ...draft, phone: e.target.value })} />
+            {error && <p className="admin-warn" role="alert">{error}</p>}
             <div className="admin-inline">
               <button type="submit" className="admin-button primary" disabled={busy}>Save</button>
               <button type="button" className="admin-button" disabled={busy} onClick={() => { setDraft(null); setError(null); }}>Cancel</button>

@@ -26,6 +26,41 @@ struct BytspotPlanSurfaceTests {
         #expect(draft.needs.isEmpty)
     }
 
+    @Test func composerSuggestionsGiveWayToTypingAndReturnWhenLeftEmpty() {
+        let move = NativePlanRailTile.move.template
+        var draft = NativePlanCreateSheet.IdeaDraft(tile: .move)
+        #expect(draft.typedName.isEmpty && draft.typedIdea.isEmpty, "the field itself is empty, so there is nothing to backspace")
+        #expect(draft.name == move.title && draft.idea == move.intent)
+        #expect(draft.missingFieldsHint == nil, "keeping the suggestions is enough to continue")
+        draft.typedName = "Airport run"
+        draft.dropBlankText()
+        #expect(draft.name == "Airport run", "leaving the field keeps what was typed")
+        draft.choose(.stay)
+        #expect(draft.name == "Airport run" && draft.suggestedIdea == NativePlanRailTile.stay.template.intent)
+        draft.typedName = ""
+        #expect(draft.name == NativePlanRailTile.stay.template.title)
+        draft.typedIdea = "   "
+        draft.dropBlankText()
+        #expect(draft.idea == NativePlanRailTile.stay.template.intent)
+    }
+
+    @Test func moveOffersAFlightWithoutChoosingIt() {
+        var draft = NativePlanCreateSheet.IdeaDraft(tile: .move)
+        #expect(Set(draft.offeredNeeds) == ["mobility", "parking", "flight"])
+        #expect(draft.needs == ["mobility", "parking"], "Flight is saved only when picked")
+        draft.toggleNeed("flight")
+        #expect(draft.needs == ["mobility", "parking", "flight"])
+        draft.toggleNeed("flight")
+        #expect(draft.offeredNeeds.contains("flight") && !draft.needs.contains("flight"))
+        draft = NativePlanCreateSheet.IdeaDraft(tile: .eatDrink)
+        #expect(!draft.offeredNeeds.contains("flight"))
+    }
+
+    @Test func liveFaresAreLabelledAsAPaidLink() {
+        #expect(NativeFlightSearchDisplay.disclosure.hasPrefix("Paid link."))
+        #expect(!NativeFlightSearchDisplay.disclosure.localizedCaseInsensitiveContains("commission"))
+    }
+
     @Test func composerOnlyKeepsAnAnonymousDraftAcrossItsOwnSignIn() {
         var draft = NativePlanTabView.DraftSession()
         let guestID = draft.id

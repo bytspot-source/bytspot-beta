@@ -115,7 +115,7 @@ Thank you for reviewing Bytspot.
 - **Find a flight** sells nothing in the app. It may show a recently seen fare,
   labelled as recent and not as the price of the trip. Live fares and booking
   are on Aviasales and the airline or agency it links to, in the browser. The
-  screen states that Bytspot may earn a commission. Flights are real-world
+  screen labels it a paid link. Flights are real-world
   travel (Guideline 3.1.3(e)), so In-App Purchase is not used.
 - **Ride and Car pickup** only open Uber or Lyft (with the drop-off filled in),
   or Turo, Zipcar, Enterprise, Hertz or Avis, in their own app or website.

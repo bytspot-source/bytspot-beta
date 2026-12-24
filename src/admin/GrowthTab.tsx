@@ -33,6 +33,7 @@ const HOME_BLOCKS: { key: string; label: string }[] = [
   { key: 'near_you_now', label: 'Near you now' }, { key: 'weather', label: 'Weather' }, { key: 'music', label: 'Music' },
   { key: 'explore', label: 'Things to see nearby' }, { key: 'pick_your_pace', label: 'Pick your pace' },
   { key: 'tonight_events', label: "Tonight's events" }, { key: 'local_services', label: 'Local services' },
+  { key: 'taste_of_home', label: 'Taste of home' },
 ];
 
 const weekLabel = (day: string) => new Date(`${day}T00:00:00Z`).toLocaleDateString(undefined, { month: 'short', day: 'numeric', timeZone: 'UTC' });

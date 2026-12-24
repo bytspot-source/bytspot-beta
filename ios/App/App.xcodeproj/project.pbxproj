@@ -15,6 +15,7 @@
 		B7E1B0042E0000000000B004 /* NativeBestTimeToGoTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7E1B0032E0000000000B003 /* NativeBestTimeToGoTests.swift */; };
 		D52000112026091000000002 /* NativeM2RouteTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D52000122026091000000002 /* NativeM2RouteTests.swift */; };
 		D5200011202609190000000A /* NativePlanDemandTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5200012202609190000000A /* NativePlanDemandTests.swift */; };
+		D52412242026122400000001 /* NativeTasteOfHomeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D52412252026122400000001 /* NativeTasteOfHomeTests.swift */; };
 		D52000112026091000000003 /* NativeM5DetailTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D52000122026091000000003 /* NativeM5DetailTests.swift */; };
 		D6B000012026091000000001 /* NativeDiscoverBookableTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D6B000022026091000000001 /* NativeDiscoverBookableTests.swift */; };
 		D6B000012026091000000002 /* NativeDiscoverAddToPlanTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D6B000022026091000000002 /* NativeDiscoverAddToPlanTests.swift */; };
@@ -69,6 +70,7 @@
 		D92400112026092400000001 /* NativePartyCommerce.swift in Sources */ = {isa = PBXBuildFile; fileRef = D92400122026092400000001 /* NativePartyCommerce.swift */; };
 		D92410012026100900000001 /* NativePrivateSales.swift in Sources */ = {isa = PBXBuildFile; fileRef = D92410022026100900000001 /* NativePrivateSales.swift */; };
 		D92410112026101000000001 /* NativeSafety.swift in Sources */ = {isa = PBXBuildFile; fileRef = D92410122026101000000001 /* NativeSafety.swift */; };
+		D92412242026122400000001 /* NativeTasteOfHome.swift in Sources */ = {isa = PBXBuildFile; fileRef = D92412252026122400000001 /* NativeTasteOfHome.swift */; };
 		D92410212026101200000001 /* NativeSecureBand.swift in Sources */ = {isa = PBXBuildFile; fileRef = D92410222026101200000001 /* NativeSecureBand.swift */; };
 		D92410232026101200000001 /* NativeSecureBandView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D92410242026101200000001 /* NativeSecureBandView.swift */; };
 		D92400212026092400000001 /* NativePartyLineup.swift in Sources */ = {isa = PBXBuildFile; fileRef = D92400222026092400000001 /* NativePartyLineup.swift */; };
@@ -157,6 +159,7 @@
 		B7E1B0032E0000000000B003 /* NativeBestTimeToGoTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeBestTimeToGoTests.swift; sourceTree = "<group>"; };
 		D52000122026091000000002 /* NativeM2RouteTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeM2RouteTests.swift; sourceTree = "<group>"; };
 		D5200012202609190000000A /* NativePlanDemandTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativePlanDemandTests.swift; sourceTree = "<group>"; };
+		D52412252026122400000001 /* NativeTasteOfHomeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeTasteOfHomeTests.swift; sourceTree = "<group>"; };
 		D52000122026091000000003 /* NativeM5DetailTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeM5DetailTests.swift; sourceTree = "<group>"; };
 		D6B000022026091000000001 /* NativeDiscoverBookableTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeDiscoverBookableTests.swift; sourceTree = "<group>"; };
 		D6B000022026091000000002 /* NativeDiscoverAddToPlanTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeDiscoverAddToPlanTests.swift; sourceTree = "<group>"; };
@@ -216,6 +219,7 @@
 		D92400122026092400000001 /* NativePartyCommerce.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativePartyCommerce.swift; sourceTree = "<group>"; };
 		D92410022026100900000001 /* NativePrivateSales.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativePrivateSales.swift; sourceTree = "<group>"; };
 		D92410122026101000000001 /* NativeSafety.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeSafety.swift; sourceTree = "<group>"; };
+		D92412252026122400000001 /* NativeTasteOfHome.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeTasteOfHome.swift; sourceTree = "<group>"; };
 		D92400222026092400000001 /* NativePartyLineup.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativePartyLineup.swift; sourceTree = "<group>"; };
 		D92400322026092400000001 /* NativePartySessionAuthoring.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativePartySessionAuthoring.swift; sourceTree = "<group>"; };
 		D92400422026092400000001 /* NativePartyCommerceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativePartyCommerceTests.swift; sourceTree = "<group>"; };
@@ -293,6 +297,7 @@
 				D6B000022026091000000001 /* NativeDiscoverBookableTests.swift */,
 				D52000122026091000000002 /* NativeM2RouteTests.swift */,
 				D5200012202609190000000A /* NativePlanDemandTests.swift */,
+				D52412252026122400000001 /* NativeTasteOfHomeTests.swift */,
 				D52000122026091000000003 /* NativeM5DetailTests.swift */,
 				D6B000022026091000000002 /* NativeDiscoverAddToPlanTests.swift */,
 				A13F0F002D0000000000F000 /* NativePartyArrivalTests.swift */,
@@ -358,6 +363,7 @@
 				D92400122026092400000001 /* NativePartyCommerce.swift */,
 				D92410022026100900000001 /* NativePrivateSales.swift */,
 				D92410122026101000000001 /* NativeSafety.swift */,
+				D92412252026122400000001 /* NativeTasteOfHome.swift */,
 				D92410222026101200000001 /* NativeSecureBand.swift */,
 				D92410242026101200000001 /* NativeSecureBandView.swift */,
 				D92400222026092400000001 /* NativePartyLineup.swift */,
@@ -661,6 +667,7 @@
 				D92400112026092400000001 /* NativePartyCommerce.swift in Sources */,
 				D92410012026100900000001 /* NativePrivateSales.swift in Sources */,
 				D92410112026101000000001 /* NativeSafety.swift in Sources */,
+				D92412242026122400000001 /* NativeTasteOfHome.swift in Sources */,
 				D92410212026101200000001 /* NativeSecureBand.swift in Sources */,
 				D92410232026101200000001 /* NativeSecureBandView.swift in Sources */,
 				D92400212026092400000001 /* NativePartyLineup.swift in Sources */,
@@ -688,6 +695,7 @@
 				D6B000012026091000000001 /* NativeDiscoverBookableTests.swift in Sources */,
 				D52000112026091000000002 /* NativeM2RouteTests.swift in Sources */,
 				D5200011202609190000000A /* NativePlanDemandTests.swift in Sources */,
+				D52412242026122400000001 /* NativeTasteOfHomeTests.swift in Sources */,
 				D52000112026091000000003 /* NativeM5DetailTests.swift in Sources */,
 				D6B000012026091000000002 /* NativeDiscoverAddToPlanTests.swift in Sources */,
 				A13F0F012D0000000000F001 /* NativePartyArrivalTests.swift in Sources */,

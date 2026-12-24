@@ -965,7 +965,7 @@ struct NativeFlightSearchAPI {
 }
 
 enum NativeFlightSearchDisplay {
-    static let disclosure = "Aviasales shows live fares and sends you to an airline or agency to book. Nothing is booked in Bytspot, and Bytspot may earn a commission."
+    static let disclosure = "Paid link. Aviasales shows live fares and sends you to an airline or agency to book. Nothing is booked in Bytspot."
     static let originKey = "bytspot.flightSearch.origin"
 
     /// A recent fare in plain words. It is never presented as the price of the member's trip.
@@ -5304,7 +5304,27 @@ struct NativePlanCreateSheet: View {
             get { customIdea ?? suggestion.intent }
             set { customIdea = NativePlanDisplay.clamped(newValue, utf16Limit: 280) }
         }
+        /// Only what the guest wrote. Emptying it brings the suggestion back.
+        var typedName: String {
+            get { customName ?? "" }
+            set { if newValue.isEmpty { customName = nil } else { name = newValue } }
+        }
+        var typedIdea: String {
+            get { customIdea ?? "" }
+            set { if newValue.isEmpty { customIdea = nil } else { idea = newValue } }
+        }
+        var suggestedName: String { suggestion.title }
+        var suggestedIdea: String { suggestion.intent }
+        /// Leaving a field with only spaces in it is leaving it empty.
+        mutating func dropBlankText() {
+            if typedName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { customName = nil }
+            if typedIdea.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { customIdea = nil }
+        }
         var needs: Set<String> { customNeeds ?? Set(suggestion.needs) }
+        /// What Details shows: the chosen needs, and Flight on Move to pick or leave.
+        var offeredNeeds: [String] {
+            NativePlanDisplay.normalizedNeeds(tile == .move ? needs.union(["flight"]) : needs)
+        }
         var missingFieldsHint: String? {
             switch (name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                     idea.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) {
@@ -5353,6 +5373,7 @@ struct NativePlanCreateSheet: View {
         var id: Self { self }
     }
     private enum DetailField { case when, whereTo, size, budget }
+    private enum TextEntry { case name, idea }
     @ObservedObject var sessionStore: BytspotSessionStore
     let isEmbedded: Bool
     let currentDraftID: () -> UUID?
@@ -5395,6 +5416,7 @@ struct NativePlanCreateSheet: View {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @AccessibilityFocusState private var headingFocused: Bool
     @AccessibilityFocusState private var feedbackFocused: Bool
+    @FocusState private var textEntry: TextEntry?
     @State private var ideaDraft: IdeaDraft
     @State private var pickerSheet: PickerSheet?
     @State private var expandedDetail: DetailField?
@@ -5439,9 +5461,9 @@ struct NativePlanCreateSheet: View {
                         switch step {
                         case .idea:
                             railTiles
-                            field("Plan name", text: $ideaDraft.name, identifier: "native-plan-create-title")
-                            field("One-line idea", text: $ideaDraft.idea, identifier: "native-plan-create-intent")
-                            Label(ideaDraft.missingFieldsHint ?? "Edit the suggestions or write your own.",
+                            field("Plan name", text: $ideaDraft.typedName, suggestion: ideaDraft.suggestedName, entry: .name, identifier: "native-plan-create-title")
+                            field("One-line idea", text: $ideaDraft.typedIdea, suggestion: ideaDraft.suggestedIdea, entry: .idea, identifier: "native-plan-create-intent")
+                            Label(ideaDraft.missingFieldsHint ?? "Keep the suggestions, or tap to write your own.",
                                   systemImage: canSubmit ? "pencil" : "info.circle")
                                 .font(.footnote).foregroundColor(secondaryInk)
                         case .details:
@@ -5492,6 +5514,7 @@ struct NativePlanCreateSheet: View {
             }
         }
         .task(id: place) { await adoptPlaceTimeZone() }
+        .onChange(of: textEntry) { _ in ideaDraft.dropBlankText() }
         .onChange(of: scenePhase) { phase in
             guard phase == .active, let id = pendingDraftRide else { return }
             pendingDraftRide = nil
@@ -5919,13 +5942,25 @@ struct NativePlanCreateSheet: View {
         }
     }
 
-    private func field(_ label: String, text: Binding<String>, identifier: String) -> some View {
+    /// The suggestion shows in grey until the guest taps the field, and is used when they leave it empty.
+    private func field(_ label: String, text: Binding<String>, suggestion: String, entry: TextEntry, identifier: String) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(label).font(.headline).accessibilityHidden(true)
-            TextField(label, text: text)
-                .font(.body).textFieldStyle(.plain).padding(12)
+            TextField("", text: text)
+                .font(.body).textFieldStyle(.plain).focused($textEntry, equals: entry).submitLabel(.done)
+                .overlay(alignment: .leading) {
+                    if text.wrappedValue.isEmpty && textEntry != entry {
+                        Text(suggestion).font(.body).foregroundColor(secondaryInk).lineLimit(1)
+                            .allowsHitTesting(false).accessibilityHidden(true)
+                    }
+                }
+                .padding(12)
                 .frame(minHeight: NativePolish.controlSize).background(cardBackground)
-                .accessibilityLabel("\(label), required").accessibilityIdentifier(identifier)
+                .contentShape(Rectangle())
+                .onTapGesture { textEntry = entry }
+                .accessibilityLabel(label)
+                .accessibilityHint(text.wrappedValue.isEmpty ? "Uses “\(suggestion)” if you leave this empty." : "")
+                .accessibilityIdentifier(identifier)
         }
     }
 
@@ -5953,11 +5988,11 @@ struct NativePlanCreateSheet: View {
     private var needsRow: some View {
         VStack(alignment: .leading, spacing: 4) {
             sectionAction("Still to plan", "Edit needs", id: "native-plan-create-edit-needs") { pickerSheet = .needs }
-            if selectedNeeds.isEmpty {
+            if ideaDraft.offeredNeeds.isEmpty {
                 Text("No needs selected.").font(.subheadline).foregroundColor(secondaryInk)
             } else {
                 LazyVGrid(columns: columns(2), spacing: 8) {
-                    ForEach(selectedNeeds, id: \.self) { need in needButton(need) }
+                    ForEach(ideaDraft.offeredNeeds, id: \.self) { need in needButton(need) }
                 }
             }
         }

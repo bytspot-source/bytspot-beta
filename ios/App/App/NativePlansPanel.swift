@@ -896,6 +896,8 @@ struct NativeFlightPlace: Codable, Equatable, Identifiable {
     let country: String?
     let lat: Double?
     let lng: Double?
+    /// The city an airport serves. Older servers omit it.
+    var city: String? = nil
 
     var id: String { code }
     var label: String { "\(name) (\(code))" }
@@ -936,8 +938,19 @@ struct NativeFlightFares: Decodable, Equatable {
     }
 }
 
+/// Where Find a flight was opened. Travelpayouts reports clicks by it.
+enum NativeFlightSurface: String { case plan, discover, home }
+
 struct NativeFlightSearchAPI {
     let client: BytspotAPIClient
+    var surface = NativeFlightSurface.plan
+
+    /// Needs no sign-in. An older server has no such route, which reads as off.
+    func isOffered() async throws -> Bool {
+        struct Status: Decodable { let search: Bool }
+        let payload = try await client.trpcQueryPayload(path: "/trpc/flightSearch.status", input: [:])
+        return try JSONDecoder().decode(Status.self, from: JSONSerialization.data(withJSONObject: payload)).search
+    }
 
     func places(_ term: String) async throws -> [NativeFlightPlace] {
         struct Found: Decodable { let places: [NativeFlightPlace] }
@@ -946,7 +959,7 @@ struct NativeFlightSearchAPI {
     }
 
     func fares(_ trip: NativeFlightTrip) async throws -> NativeFlightFares {
-        let payload = try await client.trpcQueryPayload(path: "/trpc/flightSearch.trip", input: trip.input)
+        let payload = try await client.trpcQueryPayload(path: "/trpc/flightSearch.trip", input: trip.input.merging(["surface": surface.rawValue]) { $1 })
         return try JSONDecoder().decode(NativeFlightFares.self, from: JSONSerialization.data(withJSONObject: payload))
     }
 }
@@ -1233,6 +1246,14 @@ struct NativePlanDates: Equatable {
         zone = next
     }
 
+    /// Moves suggested times that have already passed to an hour from now. Never used on times the member picked.
+    mutating func bringForward(now: Date = Date()) {
+        guard enabled else { return }
+        let soonest = Self.minute(now).addingTimeInterval(3600)
+        start = max(start, soonest)
+        end = end.map { max($0, start.addingTimeInterval(3600)) }
+    }
+
     var label: String {
         func stamp(_ date: Date) -> String {
             let suffix = NativePlanTimeZone.suffix(zone, at: date).map { " \($0)" } ?? ""
@@ -1503,14 +1524,47 @@ enum NativePlanRailTile: String, CaseIterable, Identifiable {
     }
 }
 
+/// A flight search turned into the start of a Plan. Everything stays editable in Start Plan.
+struct NativePlanTripDraft: Equatable {
+    let city: String
+    let place: NativePlanPlace?
+    let startsAt: Date
+    let endsAt: Date?
+    let partySize: Int
+
+    /// Noon on the day they leave to 6 PM on the day they return, on the member's calendar.
+    init(to destination: NativeFlightPlace, departs: Date, returns: Date?, travelers: Int, now: Date = Date(), calendar: Calendar = .current) {
+        func at(_ hour: Int, _ day: Date) -> Date { calendar.date(bySettingHour: hour, minute: 0, second: 0, of: day) ?? day }
+        city = destination.city ?? destination.name
+        place = destination.lat.flatMap { lat in destination.lng.flatMap { NativePlanPlace(label: destination.city ?? destination.name, latitude: lat, longitude: $0) } }
+        let start = max(at(12, departs), NativePlanDates.minute(now).addingTimeInterval(3600))
+        startsAt = start
+        endsAt = returns.map { max(at(18, $0), start.addingTimeInterval(3600)) }
+        partySize = travelers
+    }
+
+    var template: NativePlanDisplay.PlanTemplate {
+        .init(id: "trip", title: NativePlanDisplay.clamped("Trip to \(city)", utf16Limit: 80), intent: NativePlanDisplay.clamped("A trip to \(city).", utf16Limit: 280), needs: ["stay", "flight"])
+    }
+
+    var dates: NativePlanDates {
+        var dates = NativePlanDates()
+        dates.enabled = true
+        dates.start = startsAt
+        dates.end = endsAt
+        return dates
+    }
+}
+
 /// A Plan card on Home opening Start Plan on a rail, with an optional idea in place of the rail's own.
 struct NativePlanHandoff: Equatable {
     let tile: NativePlanRailTile
     var templateID: String?
+    var trip: NativePlanTripDraft?
     let id = UUID()
 
     var template: NativePlanDisplay.PlanTemplate {
-        templateID.flatMap(NativePlanDisplay.planTemplate(id:)) ?? tile.template
+        trip?.template ?? templateID.flatMap(NativePlanDisplay.planTemplate(id:)) ?? tile.template
     }
 }
 
@@ -5308,7 +5362,7 @@ struct NativePlanCreateSheet: View {
     let onSignIn: (() -> Void)?
     let onCreated: (String) -> Void
 
-    init(sessionStore: BytspotSessionStore, template: NativePlanDisplay.PlanTemplate? = nil, railTile: NativePlanRailTile? = nil, isEmbedded: Bool = false, currentDraftID: @escaping () -> UUID?, onCancel: (() -> Void)? = nil, onSavingChanged: @escaping (Bool) -> Void = { _ in }, onSignIn: (() -> Void)? = nil, onCreated: @escaping (String) -> Void) {
+    init(sessionStore: BytspotSessionStore, template: NativePlanDisplay.PlanTemplate? = nil, railTile: NativePlanRailTile? = nil, trip: NativePlanTripDraft? = nil, isEmbedded: Bool = false, currentDraftID: @escaping () -> UUID?, onCancel: (() -> Void)? = nil, onSavingChanged: @escaping (Bool) -> Void = { _ in }, onSignIn: (() -> Void)? = nil, onCreated: @escaping (String) -> Void) {
         self.sessionStore = sessionStore
         self.isEmbedded = isEmbedded
         self.currentDraftID = currentDraftID
@@ -5317,6 +5371,13 @@ struct NativePlanCreateSheet: View {
         self.onSignIn = onSignIn
         self.onCreated = onCreated
         _ideaDraft = State(initialValue: IdeaDraft(template: template, tile: railTile))
+        if let trip {
+            _dates = State(initialValue: trip.dates)
+            _place = State(initialValue: trip.place)
+            _setsPartySize = State(initialValue: true)
+            _partySize = State(initialValue: trip.partySize)
+            _suggestedDates = State(initialValue: trip.dates)
+        }
     }
 
     @Environment(\.dismiss) private var dismiss
@@ -5340,6 +5401,8 @@ struct NativePlanCreateSheet: View {
     private var hasSubmitted: Bool { !submission.allowsEdits }
     private var busy: Bool { submission.isSaving }
     @State private var dates = NativePlanDates()
+    /// A flight search's dates, until the member changes them or their place's zone is known.
+    @State private var suggestedDates: NativePlanDates?
     @State private var budget = NativePlanBudget()
     @State private var resolvingZone = false
     @State private var setsPartySize = false
@@ -5461,7 +5524,11 @@ struct NativePlanCreateSheet: View {
         resolvingZone = true
         let resolved = await place?.timeZone()
         guard !Task.isCancelled else { return }
+        let untouched = dates == suggestedDates
+        suggestedDates = nil
         dates.changeZone(to: resolved)
+        // Noon today where they are can already be past where they're going.
+        if untouched { dates.bringForward() }
         resolvingZone = false
     }
 
@@ -6129,10 +6196,13 @@ struct NativePlanNeedsPlaceView: View {
 /// Fills in a trip and opens its live fares on Aviasales. Nothing is booked or saved here,
 /// and the Plan Budget is not touched: a recent fare is not what the member will pay.
 struct NativePlanFindFlightSheet: View {
-    let plan: NativePlan
+    /// Nil when opened from Home or Discover: the member fills in the trip.
+    let plan: NativePlan?
     let api: NativeFlightSearchAPI
-    /// Nil while flight tracking is off.
+    /// Nil while flight tracking is off, or without a Plan to add the flight to.
     let onAddFlight: (() -> Void)?
+    /// Turns the trip into a Plan. Only offered when there isn't one yet.
+    let onStartPlan: ((NativePlanTripDraft) -> Void)?
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
     @State private var from: NativeFlightPlace?
@@ -6147,15 +6217,16 @@ struct NativePlanFindFlightSheet: View {
     @State private var opened = false
     @State private var message: String?
 
-    init(plan: NativePlan, api: NativeFlightSearchAPI, onAddFlight: (() -> Void)?, now: Date = Date()) {
+    init(plan: NativePlan?, api: NativeFlightSearchAPI, onAddFlight: (() -> Void)? = nil, onStartPlan: ((NativePlanTripDraft) -> Void)? = nil, now: Date = Date()) {
         self.plan = plan
         self.api = api
         self.onAddFlight = onAddFlight
-        let days = NativeFlightSearchDisplay.tripDays(startsAt: plan.startsAt, endsAt: plan.endsAt, zone: NativePlanTimeZone.zone(plan.timeZone), now: now)
+        self.onStartPlan = onStartPlan
+        let days = NativeFlightSearchDisplay.tripDays(startsAt: plan?.startsAt, endsAt: plan?.endsAt, zone: NativePlanTimeZone.zone(plan?.timeZone), now: now)
         _departs = State(initialValue: days.leave)
         _returns = State(initialValue: days.back)
         _roundTrip = State(initialValue: true)
-        _travelers = State(initialValue: min(max(plan.partySize ?? 1, 1), NativeFlightTrip.travelerRange.upperBound))
+        _travelers = State(initialValue: min(max(plan?.partySize ?? 1, 1), NativeFlightTrip.travelerRange.upperBound))
         _from = State(initialValue: NativeFlightSearchDisplay.savedOrigin())
     }
 
@@ -6210,6 +6281,16 @@ struct NativePlanFindFlightSheet: View {
                             .accessibilityIdentifier("native-find-flight-add")
                     }
                 }
+                if opened, let onStartPlan, let to, trip != nil {
+                    Section(footer: Text("Keeps the city, dates and group together. Once you've booked, add your flight there for reminders and delay alerts.")) {
+                        Button("Start a Plan for this trip") {
+                            onStartPlan(NativePlanTripDraft(to: to, departs: departs, returns: roundTrip ? max(departs, returns) : nil, travelers: travelers))
+                            dismiss()
+                        }
+                        .frame(minHeight: 44)
+                        .accessibilityIdentifier("native-find-flight-start-plan")
+                    }
+                }
             }
             .navigationTitle("Find a flight")
             .navigationBarTitleDisplayMode(.inline)
@@ -6238,7 +6319,7 @@ struct NativePlanFindFlightSheet: View {
     }
 
     @MainActor private func fillDestination() async {
-        guard to == nil, plan.latitude != nil else { return }
+        guard to == nil, let plan, plan.latitude != nil else { return }
         for term in NativeFlightSearchDisplay.areaTerms(plan.areaLabel) {
             guard let found = try? await api.places(term), !Task.isCancelled else { return }
             if let place = NativeFlightSearchDisplay.destination(found, latitude: plan.latitude, longitude: plan.longitude) {

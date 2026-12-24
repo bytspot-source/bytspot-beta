@@ -35,6 +35,7 @@ struct NativePlanTabView: View {
             sessionStore: sessionStore,
             template: appliedHandoff?.template,
             railTile: appliedHandoff?.tile,
+            trip: appliedHandoff?.trip,
             isEmbedded: true,
             currentDraftID: { [id = draft.id] in draft.id == id ? id : nil },
             onCancel: {

@@ -7322,6 +7322,15 @@ final class NativeAuthLaunchInputTests: XCTestCase {
             guard case .host(let category) = NativeHomeFeature.current(moment(at(hour))) else { return XCTFail("hour \(hour) should be a Host card") }
             XCTAssertTrue(NativeHomeFeature.suits(category, moment(at(hour))), "\(category) at \(hour)")
         }
+        // Find a flight takes three hours a day, and only while the server offers it.
+        for hour in 0..<24 {
+            let offered = NativeHomeFeature.current(moment(at(hour)), offersFlight: true)
+            XCTAssertEqual(offered == .flight, [10, 15, 20].contains(hour), "hour \(hour)")
+            if offered != .flight { XCTAssertEqual(offered, NativeHomeFeature.current(moment(at(hour)))) }
+            XCTAssertNotEqual(NativeHomeFeature.current(moment(at(hour))), .flight, "hidden until the server offers it")
+        }
+        XCTAssertNotNil(UIImage(named: NativeHomeFeature.flight.imageName))
+        XCTAssertTrue(NativeDiscoverBookablePresentation.railTokens.contains(NativeFindFlightCard.rail))
         XCTAssertFalse(NativeHomeFeature.suits(.cars, moment(at(11), raining: true)))
         XCTAssertFalse(NativeHomeFeature.suits(.outdoor, moment(at(11), raining: true)))
         XCTAssertTrue(NativeHomeFeature.suits(.cars, moment(at(11))))

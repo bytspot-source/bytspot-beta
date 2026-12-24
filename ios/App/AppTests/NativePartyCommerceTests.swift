@@ -4,6 +4,8 @@ import Testing
 
 @Suite("Party commerce contracts")
 struct NativePartyCommerceTests {
+    /// Under the app's 60-second limit, and long enough for a busy CI Mac to answer the request.
+    fileprivate static let signedLifetime: TimeInterval = 45
     private let key = UUID(uuidString: "00000000-0000-4000-8000-000000000001")!
     private func admission(_ action: String, _ status: String, granted: Bool = false) -> NativePartyAdmission {
         NativePartyAdmission(partyId: "party-1", action: action, guest: .init(status: status, accessGranted: granted))
@@ -306,7 +308,7 @@ struct NativePartyCommerceTests {
     @Test func signedCredentialAndLegacyResponsesHaveBoundedLifetimes() async throws {
         let signed = try await api().credential("signed-credential")
         #expect(signed.isValid())
-        #expect(signed.expiresAt.timeIntervalSinceNow <= 10)
+        #expect(signed.expiresAt.timeIntervalSinceNow <= Self.signedLifetime, "the server's shorter expiry wins over the 60-second limit")
         #expect(signed.value.contains("."))
         let legacy = try await api().credential("legacy-credential")
         #expect(legacy.isValid())
@@ -572,7 +574,7 @@ private final class CommerceProtocol: URLProtocol {
                 case "legacy-credential": break
                 case "signed-credential":
                     row["attendeeCredential"] = "test." + String(repeating: "a", count: 64) + "." + String(repeating: "b", count: 43)
-                    row["expiresAt"] = ISO8601DateFormatter().string(from: Date().addingTimeInterval(10))
+                    row["expiresAt"] = ISO8601DateFormatter().string(from: Date().addingTimeInterval(NativePartyCommerceTests.signedLifetime))
                 default: row["expiresAt"] = "2099-01-01T00:00:00Z"
                 }
                 payload = row

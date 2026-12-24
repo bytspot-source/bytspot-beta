@@ -4,6 +4,7 @@ import { BOOKING_PROVIDERS, BOOKING_PROVIDER_IDS, tableBookingFrom, type Booking
 import { DISCOVERY_ALSO_ON, DISCOVERY_RAIL_LABELS, DISCOVERY_RAIL_TOKENS } from '../utils/discoveryRails';
 import { pitchMessage, type PitchLink } from './pitchMessage.ts';
 import { GrowthTab } from './GrowthTab.tsx';
+import { FoodTab } from './FoodTab.tsx';
 import { Chips, LetterBar, Pager, SearchBox, SortSelect, useDebounced, type Option } from './ListControls.tsx';
 import './admin.css';
 import { MenuEvidenceReview } from './MenuEvidenceReview.tsx';
@@ -259,6 +260,11 @@ function readAsDataUri(file: File): Promise<string> {
     reader.onerror = () => reject(reader.error ?? new Error('Could not read that file'));
     reader.readAsDataURL(file);
   });
+}
+
+async function sendFoodPhoto(listingId: string, file: File): Promise<void> {
+  const body = JSON.stringify({ dataUri: await readAsDataUri(file) });
+  await readReply(await adminFetch(`/admin/food/${encodeURIComponent(listingId)}/photo`, { method: 'POST', body }));
 }
 
 function SignIn({ onSignedIn }: { onSignedIn: () => void }) {
@@ -1906,7 +1912,7 @@ function Dashboard() {
 export default function AdminApp() {
   const [signedIn, setSignedIn] = useState(() => Boolean(localStorage.getItem(TOKEN_KEY)));
   const [access, setAccess] = useState<'checking' | 'ok' | string>('checking');
-  const [tab, setTab] = useState<'places' | 'vendors' | 'hostBands' | 'reports' | 'fees' | 'growth'>('places');
+  const [tab, setTab] = useState<'places' | 'vendors' | 'hostBands' | 'food' | 'reports' | 'fees' | 'growth'>('places');
   const [awaiting, setAwaiting] = useState(0);
   const [openReports, setOpenReports] = useState(0);
 
@@ -1952,6 +1958,7 @@ export default function AdminApp() {
                   Vendors{awaiting > 0 ? ` (${awaiting} waiting)` : ''}
                 </Button>
                 <Button kind={tab === 'hostBands' ? 'primary' : 'quiet'} onClick={() => setTab('hostBands')}>Host bands</Button>
+                <Button kind={tab === 'food' ? 'primary' : 'quiet'} onClick={() => setTab('food')}>Food sellers</Button>
                 <Button kind={tab === 'reports' ? 'primary' : 'quiet'} onClick={() => setTab('reports')}>
                   Reports{openReports > 0 ? ` (${openReports} open)` : ''}
                 </Button>
@@ -1960,6 +1967,7 @@ export default function AdminApp() {
               </nav>
               {tab === 'places' ? <PlacesTab /> : tab === 'vendors' ? <VendorsTab onCount={setAwaiting} />
                 : tab === 'hostBands' ? <HostBandsTab />
+                : tab === 'food' ? <FoodTab sendPhoto={sendFoodPhoto} errorText={errorText} />
                 : tab === 'reports' ? <ReportsTab onCount={setOpenReports} /> : tab === 'growth' ? <GrowthTab /> : <FeesTab />}
             </>
           )}

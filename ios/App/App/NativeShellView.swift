@@ -8003,6 +8003,9 @@ private struct NativeHomeDashboardView: View {
             if shouldShowHomeEmptyState { noLocalRecommendationsSection }
             paceSection.countsHomeTaps(.pickYourPace)
             tonightSection.countsHomeTaps(.tonightEvents)
+            if NativeHomeRegionPresentation.isAtlanta(locationStore.coordinate) {
+                NativeTasteOfHomeHomeSection().countsHomeTaps(.tasteOfHome)
+            }
             yourPeopleSection
         }
         .accessibilityIdentifier("native-home-dashboard")
@@ -8091,6 +8094,7 @@ private struct NativeHomeDashboardView: View {
 
     private func homeDidShow() {
         topCardVisitNow = Date()
+        Task { await NativeFoodStore.shared.refresh() }
         openValetPreviewIfRequested(); locationStore.startIfAuthorized(); contactsAuthorization = CNContactStore.authorizationStatus(for: .contacts)
     }
 
@@ -9370,6 +9374,14 @@ private struct NativeHomeSearchSheet: View {
     var contextSubtitle: String? = nil
     @FocusState private var fieldFocused: Bool
     @StateObject private var voice = NativeVoiceSearch()
+    @ObservedObject private var foodStore = NativeFoodStore.shared
+
+    private var foodMatches: [NativeFoodSeller] { NativeTasteOfHome.matches(query, in: foodStore.sellers) }
+
+    /// A search that named a food seller stays open on the sellers it found.
+    private func submit() {
+        if foodMatches.isEmpty { onSubmit() } else { fieldFocused = false }
+    }
 
     private var suggestions: [NativeSearchSuggestion] {
         NativeSearchRouter.suggestions(query: query, snapshot: snapshot, location: location, limit: 8)
@@ -9395,7 +9407,7 @@ private struct NativeHomeSearchSheet: View {
                     .focused($fieldFocused)
                     .submitLabel(.search)
                     .autocorrectionDisabled()
-                    .onSubmit(onSubmit)
+                    .onSubmit(submit)
                     .accessibilityIdentifier("native-search-field")
                 if !query.isEmpty && !voice.isListening {
                     Button(action: { query = "" }) {
@@ -9422,6 +9434,9 @@ private struct NativeHomeSearchSheet: View {
 
             ScrollView(showsIndicators: false) {
                 VStack(spacing: 10) {
+                    if !foodMatches.isEmpty {
+                        NativeTasteOfHomeSearchSection(sellers: foodMatches)
+                    }
                     if !findResults.isEmpty {
                         NativeFindResultsSection(results: findResults, onSelect: onSelectFind)
                     }
@@ -9437,6 +9452,7 @@ private struct NativeHomeSearchSheet: View {
         // The keyboard comes up with the sheet, so typing starts straight away.
         .onAppear { DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { if !voice.isListening { fieldFocused = true } } }
         .onDisappear { voice.stop() }
+        .task { await foodStore.refresh() }
         .onReceive(voice.$transcript) { words in if voice.isListening, !words.isEmpty { query = words } }
         .accessibilityIdentifier(contextTitle == "Home Search" ? "native-home-search-sheet" : "native-map-search-sheet")
     }
@@ -12661,6 +12677,7 @@ private struct NativeDiscoverView: View {
     var consumeHandoffFilter: () -> Void = {}
     var openPlan: (NativePlanHandoff) -> Void = { _ in }
     @ObservedObject private var flightSearch = NativeFlightSearchStatus.shared
+    @ObservedObject private var foodStore = NativeFoodStore.shared
     @State private var showFindFlight = false
     @Environment(\.nativeTabIsActive) private var isTabActive
     @State private var selectedFilter: String? = Self.previewFilter
@@ -12946,6 +12963,7 @@ private struct NativeDiscoverView: View {
 
     private var discoverDeck: some View {
         let cards = rankedCards
+        let showsFood = NativeTasteOfHome.showsInDiscover(rail: selectedFilter, focus: typeFocus, sellers: foodStore.sellers)
         return VStack(spacing: 24) {
             if selectedFilter == NativeFindFlightCard.rail, flightSearch.isOffered {
                 NativeFindFlightCard {
@@ -12953,6 +12971,7 @@ private struct NativeDiscoverView: View {
                 }
             }
             NativeWindowAskRail(coordinate: locationStore.coordinate, openAuth: openNativeAuth)
+            if showsFood { NativeTasteOfHomeDiscoverSection(sellers: foodStore.sellers) }
             if let typeFocus {
                 Button(action: { self.typeFocus = nil }) {
                     Label("\(typeFocus.title) only · Show all Eat & Drink", systemImage: "xmark.circle.fill")
@@ -12971,7 +12990,7 @@ private struct NativeDiscoverView: View {
                     }
                     .frame(maxWidth: .infinity, minHeight: 44)
                     .accessibilityIdentifier("native-discover-empty")
-                } else {
+                } else if !showsFood {
                     VStack(spacing: 10) {
                         Text(NativeDiscoverTypeFocus.emptyMessage(rail: selectedFilter, focus: typeFocus))
                             .font(.headline).foregroundColor(.white).multilineTextAlignment(.center)
@@ -13238,6 +13257,7 @@ private struct NativeDiscoverView: View {
     }
 
     private func refreshDiscoverFeedOnOpen() async {
+        Task { await NativeFoodStore.shared.refresh() }
         applyFilterHandoffIfRequested()
         applyShellFilterHandoffIfRequested()
         await tabContentStore.refresh(sessionStore: sessionStore, location: locationStore.coordinate)
@@ -26748,7 +26768,7 @@ struct NativeHomeHideButton: View {
 
 /// Counts taps on Home blocks for the admin Growth tab. The block only; nothing about the guest.
 enum NativeHomeTapCounter {
-    enum Block: String { case todaysPick = "todays_pick", featuredService = "featured_service", startHere = "start_here", nearYouNow = "near_you_now", weather, music, explore, pickYourPace = "pick_your_pace", tonightEvents = "tonight_events", localServices = "local_services" }
+    enum Block: String { case todaysPick = "todays_pick", featuredService = "featured_service", startHere = "start_here", nearYouNow = "near_you_now", weather, music, explore, pickYourPace = "pick_your_pace", tonightEvents = "tonight_events", localServices = "local_services", tasteOfHome = "taste_of_home" }
 
     static func note(_ block: Block) {
         Task.detached(priority: .utility) {

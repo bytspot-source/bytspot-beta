@@ -6228,6 +6228,27 @@ struct NativePlanNeedsPlaceView: View {
 }
 
 
+/// Bytspot's starfield behind a system form or list, which is otherwise plain white in light mode.
+/// iOS 15 can't clear the system background, so it keeps the plain dark one.
+private struct NativeStarfieldForm: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(iOS 16.0, *) {
+            content.scrollContentBackground(.hidden).background(NativeDeepSpaceGround().accessibilityHidden(true))
+        } else {
+            content
+        }
+    }
+}
+
+private extension View {
+    func nativeStarfieldForm() -> some View { modifier(NativeStarfieldForm()) }
+
+    /// For the sheet around it: dark controls, Bytspot's accent, and its own sky.
+    func nativeStarfieldSheet() -> some View {
+        accentColor(NativeTheme.cyan).environment(\.nativeDeepSpaceGroundDrawn, false).preferredColorScheme(.dark)
+    }
+}
+
 /// Fills in a trip and opens its live fares on Aviasales. Nothing is booked or saved here,
 /// and the Plan Budget is not touched: a recent fare is not what the member will pay.
 struct NativePlanFindFlightSheet: View {
@@ -6275,63 +6296,68 @@ struct NativePlanFindFlightSheet: View {
         let range = NativeFlightSearchDisplay.days(Date())
         NavigationView {
             Form {
-                Section {
-                    placeRow("From", place: $from, id: "from")
-                    placeRow("To", place: $to, id: "to")
-                    if let from, let to, from.code == to.code {
-                        Text("Choose two different places.").foregroundColor(NativeTheme.orange)
-                    }
-                }
-                Section {
-                    DatePicker("Leave", selection: $departs, in: range, displayedComponents: .date)
-                        .accessibilityIdentifier("native-find-flight-leave")
-                    Toggle("Round trip", isOn: $roundTrip).tint(NativeTheme.cyan)
-                        .accessibilityIdentifier("native-find-flight-round-trip")
-                    if roundTrip {
-                        DatePicker("Return", selection: $returns, in: min(departs, range.upperBound)...range.upperBound, displayedComponents: .date)
-                            .accessibilityIdentifier("native-find-flight-return")
-                    }
-                    Stepper("Travelers: \(travelers)", value: $travelers, in: NativeFlightTrip.travelerRange)
-                        .accessibilityIdentifier("native-find-flight-travelers")
-                }
-                Section(footer: Text(NativeFlightSearchDisplay.disclosure)) {
-                    if let trip, faresTrip == trip, let hint = NativeFlightSearchDisplay.hint(fares?.hint, trip: trip) {
-                        Text(hint).font(.subheadline).fixedSize(horizontal: false, vertical: true)
-                            .accessibilityIdentifier("native-find-flight-hint")
-                    }
-                    Button { opening = Task { await openLiveFares() } } label: {
-                        Text(opening != nil ? "Opening…" : "Check live fares").font(.headline).frame(maxWidth: .infinity, minHeight: 44)
-                    }
-                    .disabled(trip == nil || opening != nil)
-                    .accessibilityHint("Opens Aviasales outside Bytspot.")
-                    .accessibilityIdentifier("native-find-flight-open")
-                    if let message {
-                        Text(message).foregroundColor(NativeTheme.orange).accessibilityIdentifier("native-find-flight-error")
-                    }
-                }
-                if opened, let onAddFlight {
-                    Section(footer: Text("Bytspot tells you when to leave and about delays. To count the fare, enter what you paid in the Plan's budget.")) {
-                        Button("Booked? Add your flight") { onAddFlight(); dismiss() }
-                            .frame(minHeight: 44)
-                            .accessibilityIdentifier("native-find-flight-add")
-                    }
-                }
-                if opened, let onStartPlan, let to, trip != nil {
-                    Section(footer: Text("Keeps the city, dates and group together. Once you've booked, add your flight there for reminders and delay alerts.")) {
-                        Button("Start a Plan for this trip") {
-                            onStartPlan(NativePlanTripDraft(to: to, departs: departs, returns: roundTrip ? max(departs, returns) : nil, travelers: travelers))
-                            dismiss()
+                Group {
+                    Section {
+                        placeRow("From", place: $from, id: "from")
+                        placeRow("To", place: $to, id: "to")
+                        if let from, let to, from.code == to.code {
+                            Text("Choose two different places.").foregroundColor(NativeTheme.orange)
                         }
-                        .frame(minHeight: 44)
-                        .accessibilityIdentifier("native-find-flight-start-plan")
+                    }
+                    Section {
+                        DatePicker("Leave", selection: $departs, in: range, displayedComponents: .date)
+                            .accessibilityIdentifier("native-find-flight-leave")
+                        Toggle("Round trip", isOn: $roundTrip).tint(NativeTheme.cyan)
+                            .accessibilityIdentifier("native-find-flight-round-trip")
+                        if roundTrip {
+                            DatePicker("Return", selection: $returns, in: min(departs, range.upperBound)...range.upperBound, displayedComponents: .date)
+                                .accessibilityIdentifier("native-find-flight-return")
+                        }
+                        Stepper("Travelers: \(travelers)", value: $travelers, in: NativeFlightTrip.travelerRange)
+                            .accessibilityIdentifier("native-find-flight-travelers")
+                    }
+                    Section(footer: Text(NativeFlightSearchDisplay.disclosure)) {
+                        if let trip, faresTrip == trip, let hint = NativeFlightSearchDisplay.hint(fares?.hint, trip: trip) {
+                            Text(hint).font(.subheadline).fixedSize(horizontal: false, vertical: true)
+                                .accessibilityIdentifier("native-find-flight-hint")
+                        }
+                        Button { opening = Task { await openLiveFares() } } label: {
+                            Text(opening != nil ? "Opening…" : "Check live fares").font(.headline).frame(maxWidth: .infinity, minHeight: 44)
+                        }
+                        .disabled(trip == nil || opening != nil)
+                        .accessibilityHint("Opens Aviasales outside Bytspot.")
+                        .accessibilityIdentifier("native-find-flight-open")
+                        if let message {
+                            Text(message).foregroundColor(NativeTheme.orange).accessibilityIdentifier("native-find-flight-error")
+                        }
+                    }
+                    if opened, let onAddFlight {
+                        Section(footer: Text("Bytspot tells you when to leave and about delays. To count the fare, enter what you paid in the Plan's budget.")) {
+                            Button("Booked? Add your flight") { onAddFlight(); dismiss() }
+                                .frame(minHeight: 44)
+                                .accessibilityIdentifier("native-find-flight-add")
+                        }
+                    }
+                    if opened, let onStartPlan, let to, trip != nil {
+                        Section(footer: Text("Keeps the city, dates and group together. Once you've booked, add your flight there for reminders and delay alerts.")) {
+                            Button("Start a Plan for this trip") {
+                                onStartPlan(NativePlanTripDraft(to: to, departs: departs, returns: roundTrip ? max(departs, returns) : nil, travelers: travelers))
+                                dismiss()
+                            }
+                            .frame(minHeight: 44)
+                            .accessibilityIdentifier("native-find-flight-start-plan")
+                        }
                     }
                 }
+                .listRowBackground(NativePolish.elevatedSurface)
             }
+            .nativeStarfieldForm()
             .navigationTitle("Find a flight")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } } }
         }
         .navigationViewStyle(.stack)
+        .nativeStarfieldSheet()
         .onChange(of: departs) { day in if returns < day { returns = day } }
         .onChange(of: from) { place in if let place { NativeFlightSearchDisplay.saveOrigin(place) } }
         // Closing the sheet must not leave a slow answer to open the browser later.
@@ -6412,18 +6438,22 @@ private struct NativeFlightPlacePicker: View {
 
     var body: some View {
         List {
-            if let note { Text(note).foregroundColor(.secondary) }
-            ForEach(places) { place in
-                Button { selection = place; dismiss() } label: {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(place.label).foregroundColor(.primary)
-                        Text(place.detail).font(.footnote).foregroundColor(.secondary)
+            Group {
+                if let note { Text(note).foregroundColor(.secondary) }
+                ForEach(places) { place in
+                    Button { selection = place; dismiss() } label: {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(place.label).foregroundColor(.primary)
+                            Text(place.detail).font(.footnote).foregroundColor(.secondary)
+                        }
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                     }
-                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    .accessibilityIdentifier("native-flight-place-\(place.code)")
                 }
-                .accessibilityIdentifier("native-flight-place-\(place.code)")
             }
+            .listRowBackground(NativePolish.elevatedSurface)
         }
+        .nativeStarfieldForm()
         .searchable(text: $term, placement: .navigationBarDrawer(displayMode: .always), prompt: "City or airport")
         .disableAutocorrection(true)
         .navigationTitle(title)
@@ -6465,21 +6495,25 @@ struct NativePlanAddFlightSheet: View {
     var body: some View {
         NavigationView {
             Form {
-                Section(footer: Text("Use the flight number and date on your ticket. Bytspot follows it on FlightAware and tells you when to leave, about delays and about gate changes.")) {
-                    TextField("Flight number, e.g. DL 1234", text: $number)
-                        .textInputAutocapitalization(.characters).autocorrectionDisabled()
-                        .accessibilityIdentifier("native-plan-flight-number")
-                    DatePicker("Departure date", selection: $day, in: Calendar.current.startOfDay(for: Date())..., displayedComponents: .date)
-                        .accessibilityIdentifier("native-plan-flight-date")
+                Group {
+                    Section(footer: Text("Use the flight number and date on your ticket. Bytspot follows it on FlightAware and tells you when to leave, about delays and about gate changes.")) {
+                        TextField("Flight number, e.g. DL 1234", text: $number)
+                            .textInputAutocapitalization(.characters).autocorrectionDisabled()
+                            .accessibilityIdentifier("native-plan-flight-number")
+                        DatePicker("Departure date", selection: $day, in: Calendar.current.startOfDay(for: Date())..., displayedComponents: .date)
+                            .accessibilityIdentifier("native-plan-flight-date")
+                    }
+                    Section(footer: Text("Off: only you see it and get its reminders. On: friends on this Plan see its times and delays, never your gate.")) {
+                        Toggle("Share with the Plan", isOn: $share).tint(NativeTheme.cyan)
+                            .accessibilityIdentifier("native-plan-flight-share")
+                    }
+                    if let message {
+                        Text(message).foregroundColor(NativeTheme.orange).accessibilityIdentifier("native-plan-flight-error")
+                    }
                 }
-                Section(footer: Text("Off: only you see it and get its reminders. On: friends on this Plan see its times and delays, never your gate.")) {
-                    Toggle("Share with the Plan", isOn: $share).tint(NativeTheme.cyan)
-                        .accessibilityIdentifier("native-plan-flight-share")
-                }
-                if let message {
-                    Text(message).foregroundColor(NativeTheme.orange).accessibilityIdentifier("native-plan-flight-error")
-                }
+                .listRowBackground(NativePolish.elevatedSurface)
             }
+            .nativeStarfieldForm()
             .navigationTitle("Add your flight")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -6491,6 +6525,7 @@ struct NativePlanAddFlightSheet: View {
                 }
             }
         }
+        .nativeStarfieldSheet()
     }
 
     @MainActor private func save() async {

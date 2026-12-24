@@ -294,6 +294,18 @@ final class NativePlanDemandTests: XCTestCase {
         let today = NativePlanTripDraft(to: airport, departs: try at("2026-12-23T05:00:00Z"), returns: try at("2026-12-23T05:00:00Z"), travelers: 1, now: tonight, calendar: calendar)
         XCTAssertGreaterThan(today.startsAt, tonight, "a trip today never starts in the past")
         XCTAssertGreaterThan(try XCTUnwrap(today.endsAt), today.startsAt)
+        let morning = try at("2026-12-23T15:00:00Z"), london = TimeZone(identifier: "Europe/London")
+        let sameDay = NativePlanTripDraft(to: airport, departs: try at("2026-12-23T05:00:00Z"), returns: try at("2026-12-23T05:00:00Z"), travelers: 1, now: morning, calendar: calendar)
+        var moved = sameDay.dates
+        moved.start = NativePlanTimeZone.sameWallTime(moved.start, from: calendar.timeZone, to: try XCTUnwrap(london))
+        moved.end = moved.end.map { NativePlanTimeZone.sameWallTime($0, from: calendar.timeZone, to: london!) }
+        XCTAssertNotNil(moved.problem(now: morning), "noon in London has passed at 10 AM in Atlanta")
+        moved.bringForward(now: morning)
+        XCTAssertNil(moved.problem(now: morning))
+        XCTAssertEqual(moved.start, try at("2026-12-23T16:00:00Z"))
+        var later = trip.dates
+        later.bringForward(now: morning)
+        XCTAssertEqual(later, trip.dates, "a later trip keeps its times")
         let nowhere = NativeFlightPlace(code: "XXX", kind: "city", name: "Somewhere", country: nil, lat: nil, lng: nil)
         XCTAssertNil(NativePlanTripDraft(to: nowhere, departs: leave, returns: nil, travelers: 1, now: now, calendar: calendar).place)
 

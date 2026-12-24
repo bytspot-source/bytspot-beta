@@ -1246,6 +1246,14 @@ struct NativePlanDates: Equatable {
         zone = next
     }
 
+    /// Moves suggested times that have already passed to an hour from now. Never used on times the member picked.
+    mutating func bringForward(now: Date = Date()) {
+        guard enabled else { return }
+        let soonest = Self.minute(now).addingTimeInterval(3600)
+        start = max(start, soonest)
+        end = end.map { max($0, start.addingTimeInterval(3600)) }
+    }
+
     var label: String {
         func stamp(_ date: Date) -> String {
             let suffix = NativePlanTimeZone.suffix(zone, at: date).map { " \($0)" } ?? ""
@@ -5368,6 +5376,7 @@ struct NativePlanCreateSheet: View {
             _place = State(initialValue: trip.place)
             _setsPartySize = State(initialValue: true)
             _partySize = State(initialValue: trip.partySize)
+            _suggestedDates = State(initialValue: trip.dates)
         }
     }
 
@@ -5392,6 +5401,8 @@ struct NativePlanCreateSheet: View {
     private var hasSubmitted: Bool { !submission.allowsEdits }
     private var busy: Bool { submission.isSaving }
     @State private var dates = NativePlanDates()
+    /// A flight search's dates, until the member changes them or their place's zone is known.
+    @State private var suggestedDates: NativePlanDates?
     @State private var budget = NativePlanBudget()
     @State private var resolvingZone = false
     @State private var setsPartySize = false
@@ -5513,7 +5524,11 @@ struct NativePlanCreateSheet: View {
         resolvingZone = true
         let resolved = await place?.timeZone()
         guard !Task.isCancelled else { return }
+        let untouched = dates == suggestedDates
+        suggestedDates = nil
         dates.changeZone(to: resolved)
+        // Noon today where they are can already be past where they're going.
+        if untouched { dates.bringForward() }
         resolvingZone = false
     }
 

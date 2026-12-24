@@ -490,7 +490,7 @@ struct BytspotNativeShellView: View {
                     }
                     if selectedTab == .discover || keptAliveTabs.contains(.discover) {
                         keptAliveTab(.discover) {
-                            NativeDiscoverView(openHybrid: openHybrid, openNativeTab: selectNativeTab, openDirectRoute: { venue in NativeAppleMapsHandoff.open(venue) }, openNativeAccess: { openNativeEquivalent(for: .access) }, openNativeAuth: { openNativeAuth(mode: .login) }, onRideBookingCompleted: { ride in navigation.presentBooking(ride: ride) }, handoffFilter: pendingDiscoverFilter, consumeHandoffFilter: { pendingDiscoverFilter = nil })
+                            NativeDiscoverView(openHybrid: openHybrid, openNativeTab: selectNativeTab, openDirectRoute: { venue in NativeAppleMapsHandoff.open(venue) }, openNativeAccess: { openNativeEquivalent(for: .access) }, openNativeAuth: { openNativeAuth(mode: .login) }, onRideBookingCompleted: { ride in navigation.presentBooking(ride: ride) }, handoffFilter: pendingDiscoverFilter, consumeHandoffFilter: { pendingDiscoverFilter = nil }, openPlan: openPlanHandoff)
                         }
                     }
                     if selectedTab == .map || keptAliveTabs.contains(.map) {
@@ -7687,6 +7687,8 @@ private struct NativeHomeDashboardView: View {
     @ObservedObject private var feedbackStore = NativeFeedbackStore.shared
     @ObservedObject private var openStatusStore = NativeOpenStatusStore.shared
     @ObservedObject private var cardFacts = NativePlaceCardFactsStore.shared
+    @ObservedObject private var flightSearch = NativeFlightSearchStatus.shared
+    @State private var showFindFlight = false
     @State private var searchText = ""
     @State private var homeFindResults: [NativeFindResult] = []
     @State private var homeFindTask: Task<Void, Never>?
@@ -7910,7 +7912,7 @@ private struct NativeHomeDashboardView: View {
     }
 
     private var featuredService: NativeHomeFeature? {
-        homePickShowing ? nil : NativeHomeFeature.current(homeMoment)
+        homePickShowing ? nil : NativeHomeFeature.current(homeMoment, offersFlight: flightSearch.isOffered)
     }
 
     private func openHomePickDetails(_ pick: HomePick) {
@@ -7955,6 +7957,8 @@ private struct NativeHomeDashboardView: View {
         switch feature {
         case .plan(let plan): openPlan(plan.planHandoff)
         case .host(let category): openHost(category)
+        case .flight:
+            if sessionStore.canAttachBearerToken { showFindFlight = true } else { openNativeAuth(.login, nil) }
         }
     }
 
@@ -8046,6 +8050,7 @@ private struct NativeHomeDashboardView: View {
                 detail
             }
         }
+        .findsFlights(isPresented: $showFindFlight, surface: .home, sessionStore: sessionStore, startPlan: openPlan)
         .sheet(isPresented: $showFreshAirSheet, onDismiss: openFreshAirChoice) {
             NativeHomeFreshAirSheet(places: thingsToSee.map { NativeHomeFreshAirSheet.Item(place: $0, venue: recommendedVenue($0)) }) { venue in
                 freshAirChoice = venue
@@ -12654,6 +12659,9 @@ private struct NativeDiscoverView: View {
     var onRideBookingCompleted: (NativeMobilityRideRecord) -> Void = { _ in }
     var handoffFilter: String? = nil
     var consumeHandoffFilter: () -> Void = {}
+    var openPlan: (NativePlanHandoff) -> Void = { _ in }
+    @ObservedObject private var flightSearch = NativeFlightSearchStatus.shared
+    @State private var showFindFlight = false
     @Environment(\.nativeTabIsActive) private var isTabActive
     @State private var selectedFilter: String? = Self.previewFilter
     /// Narrows Eat & Drink to coffee places or restaurants when Home's Coffee or Food opened it.
@@ -12799,6 +12807,7 @@ private struct NativeDiscoverView: View {
             guard isTabActive else { return }
             discoverCardIndex = min(discoverCardIndex, max(ids.count - 1, 0))
         }
+        .findsFlights(isPresented: $showFindFlight, surface: .discover, sessionStore: sessionStore, startPlan: openPlan)
         .sheet(isPresented: $showRideHandoff) {
             NativeValetPremiumRideSheet(openNativeTab: openNativeTab, openNativeAccess: openNativeAccess, openNativeAuth: openNativeAuth)
         }
@@ -12938,6 +12947,11 @@ private struct NativeDiscoverView: View {
     private var discoverDeck: some View {
         let cards = rankedCards
         return VStack(spacing: 24) {
+            if selectedFilter == NativeFindFlightCard.rail, flightSearch.isOffered {
+                NativeFindFlightCard {
+                    if sessionStore.canAttachBearerToken { showFindFlight = true } else { openNativeAuth() }
+                }
+            }
             NativeWindowAskRail(coordinate: locationStore.coordinate, openAuth: openNativeAuth)
             if let typeFocus {
                 Button(action: { self.typeFocus = nil }) {
@@ -26419,6 +26433,7 @@ enum NativeHomePlanMoment: String, CaseIterable {
 /// images.unsplash.com id: morning-coffee 1495474472287-4d71bcdd2085,
 /// lunch 1504674900247-0877df9cc836, coffee-break 1445116572660-236099ec97a0,
 /// dinner 1414235077428-338989a2e8c0, plan-night 1572116469696-31de0f17cc34,
+/// find-flight 1436491865332-7a61a109cc05,
 /// fresh-air 1441974231531-c6227db76b6e, after-hours 1470229722913-7c0e2dbbafd3,
 /// host-party 1530103862676-de8c9debad1d, host-nightlife 1566737236500-c8ac43014a67,
 /// host-music 1507676184212-d03ab07a01bf, host-sports 1577223625816-7546f13df25d,
@@ -26484,6 +26499,10 @@ enum NativeLeadRotation {
 enum NativeHomeFeature: Equatable {
     case plan(NativeHomePlanMoment)
     case host(NativeHostCategory)
+    case flight
+
+    /// Morning, afternoon and evening hours Find a flight takes from the Plan and Host cards.
+    static let flightHours: Set<Int> = [10, 15, 20]
 
     /// Each hour, minutes 0-39 belong to a stock card and 40-59 to a real pick with a sharp photo.
     static func pickHasTurn(_ moment: NativeHomeMoment) -> Bool {
@@ -26491,8 +26510,9 @@ enum NativeHomeFeature: Equatable {
     }
 
     /// Even hours show the Plan card for the time of day, odd hours a Host card.
-    static func current(_ moment: NativeHomeMoment) -> NativeHomeFeature {
-        moment.hour % 2 == 0 ? .plan(NativeHomePlanMoment.current(moment)) : .host(hostCategory(moment))
+    static func current(_ moment: NativeHomeMoment, offersFlight: Bool = false) -> NativeHomeFeature {
+        if offersFlight && flightHours.contains(moment.hour) { return .flight }
+        return moment.hour % 2 == 0 ? .plan(NativeHomePlanMoment.current(moment)) : .host(hostCategory(moment))
     }
 
     /// The Host categories that suit the moment, taken in turn hour by hour.
@@ -26523,6 +26543,7 @@ enum NativeHomeFeature: Equatable {
         switch self {
         case .plan(let plan): return "plan-\(plan.rawValue)"
         case .host(let category): return "host-\(category.rawValue)"
+        case .flight: return "flight"
         }
     }
 
@@ -26530,6 +26551,7 @@ enum NativeHomeFeature: Equatable {
         switch self {
         case .plan(let plan): return plan.imageName
         case .host(let category): return "HomeServices/host-\(category.rawValue)"
+        case .flight: return "HomeServices/find-flight"
         }
     }
 
@@ -26537,6 +26559,7 @@ enum NativeHomeFeature: Equatable {
         switch self {
         case .plan(let plan): return plan.eyebrow
         case .host: return "HOST"
+        case .flight: return "GET AWAY"
         }
     }
 
@@ -26544,6 +26567,7 @@ enum NativeHomeFeature: Equatable {
         switch self {
         case .plan(let plan): return plan.title(moment)
         case .host(let category): return Self.hostTitle(category)
+        case .flight: return "Find a flight"
         }
     }
 
@@ -26551,6 +26575,7 @@ enum NativeHomeFeature: Equatable {
         switch self {
         case .plan(let plan): return plan.subtitle
         case .host: return "Set it up in Host Studio, then invite your people."
+        case .flight: return NativeFindFlightCard.subtitle
         }
     }
 
@@ -26558,6 +26583,7 @@ enum NativeHomeFeature: Equatable {
         switch self {
         case .plan: return "Start a plan"
         case .host: return "Start hosting"
+        case .flight: return "Search flights"
         }
     }
 
@@ -26625,6 +26651,86 @@ enum NativeHomePace: String, CaseIterable, Identifiable {
     static func minuteOfDay(_ date: Date, calendar: Calendar) -> Int {
         let parts = calendar.dateComponents([.hour, .minute], from: date)
         return (parts.hour ?? 0) * 60 + (parts.minute ?? 0)
+    }
+}
+
+/// Whether the server offers Find a flight. Off until it says so, and asked again on the next visit after a failure.
+@MainActor
+final class NativeFlightSearchStatus: ObservableObject {
+    static let shared = NativeFlightSearchStatus()
+    @Published private(set) var isOffered = false
+
+    func refresh(_ api: NativeFlightSearchAPI = NativeFlightSearchAPI(client: BytspotAPIClient())) async {
+        guard !isOffered, let offered = try? await api.isOffered(), offered else { return }
+        isOffered = true
+    }
+}
+
+/// The first card under Discover's Move pill, above whatever places are nearby.
+struct NativeFindFlightCard: View {
+    static let rail = "move"
+    static let subtitle = "Check live fares for your dates."
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 14) {
+                Image("NeedChips/flight").resizable().scaledToFill()
+                    .frame(width: 64, height: 64)
+                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Find a flight").font(.headline).foregroundColor(NativeTheme.textPrimary)
+                    Text(Self.subtitle).font(.subheadline).foregroundColor(NativeTheme.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 8)
+                Image(systemName: "chevron.right").font(.system(size: 13, weight: .bold)).foregroundColor(NativeTheme.textTertiary)
+                    .accessibilityHidden(true)
+            }
+            .multilineTextAlignment(.leading)
+            .padding(12)
+            .background(NativePolish.elevatedSurface)
+            .clipShape(RoundedRectangle(cornerRadius: NativePolish.cardRadius, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: NativePolish.cardRadius, style: .continuous).stroke(NativePolish.softBorder, lineWidth: 1))
+            .contentShape(RoundedRectangle(cornerRadius: NativePolish.cardRadius, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("native-discover-find-flight")
+    }
+}
+
+/// Find a flight without a Plan. The sheet closes before Start Plan opens on the trip.
+private struct NativeFindFlightPresenter: ViewModifier {
+    @Binding var isPresented: Bool
+    let surface: NativeFlightSurface
+    let sessionStore: BytspotSessionStore
+    let startPlan: (NativePlanHandoff) -> Void
+    @Environment(\.nativeTabIsActive) private var isTabActive
+    @State private var trip: NativePlanTripDraft?
+
+    func body(content: Content) -> some View {
+        content
+            .task(id: isTabActive) { if isTabActive { await NativeFlightSearchStatus.shared.refresh() } }
+            .sheet(isPresented: $isPresented, onDismiss: {
+                guard let chosen = trip else { return }
+                trip = nil
+                startPlan(NativePlanHandoff(tile: .move, trip: chosen))
+            }) {
+                NativePlanFindFlightSheet(
+                    plan: nil,
+                    api: NativeFlightSearchAPI(client: BytspotAPIClient(tokenProvider: { [weak sessionStore] in
+                        sessionStore?.canAttachBearerToken == true ? sessionStore?.token : nil
+                    }), surface: surface),
+                    onStartPlan: { trip = $0 }
+                )
+            }
+    }
+}
+
+extension View {
+    func findsFlights(isPresented: Binding<Bool>, surface: NativeFlightSurface, sessionStore: BytspotSessionStore, startPlan: @escaping (NativePlanHandoff) -> Void) -> some View {
+        modifier(NativeFindFlightPresenter(isPresented: isPresented, surface: surface, sessionStore: sessionStore, startPlan: startPlan))
     }
 }
 

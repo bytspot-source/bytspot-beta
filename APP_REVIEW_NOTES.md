@@ -34,9 +34,11 @@ Thank you for reviewing Bytspot.
   - **Plan Budget and trip dates** — in **Start Plan → Details**, or **Edit** on a
     saved Plan, set a start and end date, a group size and a budget. Costs are the
     member's own estimates plus any Bytspot offers they accepted
-  - **Find a flight** — in a Plan with **Flight** among its needs, tap **Find a
-    flight**, choose the cities and dates, then **Check live fares**. This opens
-    Aviasales in the browser
+  - **Find a flight** — while signed in, open **Discover → Move** and tap **Find
+    a flight**, choose the cities and dates, then **Check live fares**. This
+    opens Aviasales in the browser. Back in the app, **Start a Plan for this
+    trip** fills in a Plan. It is also in a Plan with **Flight** among its needs,
+    and on Home at some times of day
   - **Concierge budget** — in **Concierge**, type "Plan dinner and drinks for 2
     with $150 total". A budget card shows estimated costs where
     prices are known. The budget is added to a Plan only if the member turns on **Include budget in Plan**

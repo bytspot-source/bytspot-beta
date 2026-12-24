@@ -267,6 +267,40 @@ final class NativePlanDemandTests: XCTestCase {
         XCTAssertEqual(trip.input["travelers"] as? Int, 2)
     }
 
+    func testAFlightSearchBecomesAPlanForTheSameTrip() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "America/New_York")!
+        func at(_ iso: String) throws -> Date { try XCTUnwrap(ISO8601DateFormatter().date(from: iso)) }
+        let now = try at("2026-12-23T15:00:00Z")
+        let airport = NativeFlightPlace(code: "JFK", kind: "airport", name: "John F. Kennedy International Airport", country: "United States", lat: 40.64, lng: -73.79, city: "New York")
+        let leave = try at("2027-01-15T05:00:00Z"), back = try at("2027-01-18T05:00:00Z")
+
+        let trip = NativePlanTripDraft(to: airport, departs: leave, returns: back, travelers: 3, now: now, calendar: calendar)
+        XCTAssertEqual(trip.template.title, "Trip to New York", "the city, not the airport")
+        XCTAssertEqual(trip.place?.label, "New York")
+        XCTAssertEqual(trip.startsAt, try at("2027-01-15T17:00:00Z"), "noon in Atlanta")
+        XCTAssertEqual(trip.endsAt, try at("2027-01-18T23:00:00Z"), "6 PM on the last day")
+        XCTAssertEqual(trip.partySize, 3)
+        XCTAssertEqual(trip.dates.startsAt, trip.startsAt)
+        XCTAssertEqual(trip.dates.endsAt, trip.endsAt)
+        XCTAssertTrue(trip.template.needs.contains("flight"), "so the Plan offers Add your flight")
+        XCTAssertTrue(Set(trip.template.needs).isSubset(of: NativePlanDisplay.selectableNeeds))
+        XCTAssertEqual(NativePlanHandoff(tile: .move, trip: trip).template, trip.template)
+        XCTAssertEqual(NativePlanHandoff(tile: .move).template, NativePlanRailTile.move.template)
+
+        let oneWay = NativePlanTripDraft(to: airport, departs: leave, returns: nil, travelers: 1, now: now, calendar: calendar)
+        XCTAssertNil(oneWay.endsAt)
+        let tonight = try at("2026-12-23T22:30:00Z")
+        let today = NativePlanTripDraft(to: airport, departs: try at("2026-12-23T05:00:00Z"), returns: try at("2026-12-23T05:00:00Z"), travelers: 1, now: tonight, calendar: calendar)
+        XCTAssertGreaterThan(today.startsAt, tonight, "a trip today never starts in the past")
+        XCTAssertGreaterThan(try XCTUnwrap(today.endsAt), today.startsAt)
+        let nowhere = NativeFlightPlace(code: "XXX", kind: "city", name: "Somewhere", country: nil, lat: nil, lng: nil)
+        XCTAssertNil(NativePlanTripDraft(to: nowhere, departs: leave, returns: nil, travelers: 1, now: now, calendar: calendar).place)
+
+        let older = #"{"code":"MIA","kind":"city","name":"Miami","country":"United States","lat":25.8,"lng":-80.2}"#
+        XCTAssertNil(try JSONDecoder().decode(NativeFlightPlace.self, from: Data(older.utf8)).city, "a city saved by the last version still opens")
+    }
+
     func testARecentFareIsNeverPresentedAsTheTripsPrice() {
         func trip(_ back: String?) -> NativeFlightTrip { .init(from: "ATL", to: "MIA", departOn: "2027-01-15", returnOn: back, travelers: 2) }
         func hint(_ scope: String, _ usd: Int, _ back: String?) -> String? {

@@ -195,6 +195,22 @@ async function bootPromo() {
   createRoot(document.getElementById('root')!).render(createElement(PromoPage, { id: promoIdFromPath(window.location.pathname), fromTv }));
 }
 
+/** Bytspot TV, opened on a venue's TV. */
+function isScreenPath(): boolean {
+  return /^\/screen\/?$/.test(window.location.pathname);
+}
+
+async function bootScreen() {
+  const [{ createRoot }, { createElement }, { default: TvApp }] = await Promise.all([
+    import('react-dom/client'),
+    import('react'),
+    import('./tv/TvApp.tsx'),
+  ]);
+  document.title = 'Bytspot TV';
+  document.querySelector('meta[name="apple-itunes-app"]')?.remove();
+  createRoot(document.getElementById('root')!).render(createElement(TvApp));
+}
+
 unregisterLegacyServiceWorkers();
 if (!APP_STORE_CONSUMER_ONLY_COMPILE_TIME && isAdminPath()) {
   void bootAdmin();
@@ -202,6 +218,8 @@ if (!APP_STORE_CONSUMER_ONLY_COMPILE_TIME && isAdminPath()) {
   void bootPitch();
 } else if (!APP_STORE_CONSUMER_ONLY_COMPILE_TIME && isPromoPath()) {
   void bootPromo();
+} else if (!APP_STORE_CONSUMER_ONLY_COMPILE_TIME && isScreenPath()) {
+  void bootScreen();
 } else if (!renderNativeHandoffOnly()) {
   void bootLegalPages();
 }

@@ -8,7 +8,7 @@ type Promo = {
   id: string; venueId: string; venueName: string; venueHidden: boolean; kind: string; title: string; details: string | null;
   startsAt: string; endsAt: string; action: PromoAction; actionUrl: string | null; state: 'draft' | 'live' | 'paused' | 'ended';
   photoUrl: string | null;
-  numbers: { views: number; opens: number; scans: number; actions: number; checkIns: number };
+  numbers: { views: number; opens: number; scans: number; actions: number; checkIns: number; plays: number };
 };
 type Tools = { sendPhoto: (promoId: string, file: File) => Promise<void>; errorText: (err: unknown) => string };
 
@@ -116,6 +116,7 @@ export function PromosTab({ sendPhoto, errorText }: Tools) {
             <p className="admin-small">{promo.venueName} · {promoKindLabel(promo.kind)} · {when(promo.startsAt)} to {when(promo.endsAt)} · {PROMO_ACTION_LABELS[promo.action]}</p>
             {promo.venueHidden && <p className="admin-warn">This place is hidden, so guests don't see its promos.</p>}
             <p className="admin-small">Seen on Home {promo.numbers.views} · Opened {promo.numbers.opens} · Button taps {promo.numbers.actions} · Checked in while it ran {promo.numbers.checkIns}</p>
+            <p className="admin-small">On TV: played {promo.numbers.plays} · Scanned {promo.numbers.scans}</p>
             {promo.state !== 'ended' && (
               <div className="admin-inline">
                 <button type="button" className={`admin-button ${promo.state === 'live' ? '' : 'primary'}`} disabled={busy}

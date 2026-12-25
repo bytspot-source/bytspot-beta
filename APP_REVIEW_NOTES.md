@@ -39,6 +39,11 @@ Thank you for reviewing Bytspot.
     opens Aviasales in the browser. Back in the app, **Start a Plan for this
     trip** fills in a Plan. It is also in a Plan with **Flight** among its needs,
     and on Home at some times of day
+  - **Taste of home** — open **Discover → Eat & Drink** to see local sellers of
+    food from different cultures. Open a seller, then **Call to order** opens the
+    phone app; on a device that can't call, the number is shown instead. No
+    sign-in is needed. Home also shows a **Taste of home** row, in the Atlanta
+    area only
   - **Concierge budget** — in **Concierge**, type "Plan dinner and drinks for 2
     with $150 total". A budget card shows estimated costs where
     prices are known. The budget is added to a Plan only if the member turns on **Include budget in Plan**
@@ -117,6 +122,10 @@ Thank you for reviewing Bytspot.
   are on Aviasales and the airline or agency it links to, in the browser. The
   screen labels it a paid link. Flights are real-world
   travel (Guideline 3.1.3(e)), so In-App Purchase is not used.
+- **Taste of home** lists independent food sellers that Bytspot approves. Guests
+  call the seller, then pay and pick up in person. Bytspot takes no order or
+  payment. Food is a physical good (Guideline 3.1.3(e)), so In-App Purchase is
+  not used. Sellers cooking in a home kitchen carry a notice saying so.
 - **Ride and Car pickup** only open Uber or Lyft (with the drop-off filled in),
   or Turo, Zipcar, Enterprise, Hertz or Avis, in their own app or website.
   Bytspot books, quotes and charges nothing for them. The Plan lists the ride

@@ -6,6 +6,7 @@ import { pitchMessage, type PitchLink } from './pitchMessage.ts';
 import { GrowthTab } from './GrowthTab.tsx';
 import { FoodTab } from './FoodTab.tsx';
 import { PromosTab } from './PromosTab.tsx';
+import { TvTab } from './TvTab.tsx';
 import { Chips, LetterBar, Pager, SearchBox, SortSelect, useDebounced, type Option } from './ListControls.tsx';
 import './admin.css';
 import { MenuEvidenceReview } from './MenuEvidenceReview.tsx';
@@ -1915,7 +1916,7 @@ function Dashboard() {
 export default function AdminApp() {
   const [signedIn, setSignedIn] = useState(() => Boolean(localStorage.getItem(TOKEN_KEY)));
   const [access, setAccess] = useState<'checking' | 'ok' | string>('checking');
-  const [tab, setTab] = useState<'places' | 'vendors' | 'hostBands' | 'food' | 'promos' | 'reports' | 'fees' | 'growth'>('places');
+  const [tab, setTab] = useState<'places' | 'vendors' | 'hostBands' | 'food' | 'promos' | 'tv' | 'reports' | 'fees' | 'growth'>('places');
   const [awaiting, setAwaiting] = useState(0);
   const [openReports, setOpenReports] = useState(0);
 
@@ -1963,6 +1964,7 @@ export default function AdminApp() {
                 <Button kind={tab === 'hostBands' ? 'primary' : 'quiet'} onClick={() => setTab('hostBands')}>Host bands</Button>
                 <Button kind={tab === 'food' ? 'primary' : 'quiet'} onClick={() => setTab('food')}>Food sellers</Button>
                 <Button kind={tab === 'promos' ? 'primary' : 'quiet'} onClick={() => setTab('promos')}>Promos</Button>
+                <Button kind={tab === 'tv' ? 'primary' : 'quiet'} onClick={() => setTab('tv')}>Bytspot TV</Button>
                 <Button kind={tab === 'reports' ? 'primary' : 'quiet'} onClick={() => setTab('reports')}>
                   Reports{openReports > 0 ? ` (${openReports} open)` : ''}
                 </Button>
@@ -1973,6 +1975,7 @@ export default function AdminApp() {
                 : tab === 'hostBands' ? <HostBandsTab />
                 : tab === 'food' ? <FoodTab sendPhoto={sendFoodPhoto} errorText={errorText} />
                 : tab === 'promos' ? <PromosTab sendPhoto={sendPromoPhoto} errorText={errorText} />
+                : tab === 'tv' ? <TvTab errorText={errorText} />
                 : tab === 'reports' ? <ReportsTab onCount={setOpenReports} /> : tab === 'growth' ? <GrowthTab /> : <FeesTab />}
             </>
           )}

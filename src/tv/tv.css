@@ -1,0 +1,27 @@
+/* Sized from the screen's height so text reads the same on any TV. The 5vh and
+   5vw edges stay inside what older TVs crop. */
+html, body { margin: 0; background: #050816; overflow: hidden; }
+.tv { position: fixed; inset: 0; box-sizing: border-box; background: #050816; color: #F5F7FB; cursor: none;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+.tv p, .tv h1, .tv ul { margin: 0; }
+.tv-center { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4vh; text-align: center; padding: 5vh 5vw; }
+.tv-photo { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; transition: opacity 0.8s ease; }
+.tv-shade { position: absolute; inset: 0; background: linear-gradient(90deg, rgba(5, 8, 22, 0.92) 0%, rgba(5, 8, 22, 0.72) 55%, rgba(5, 8, 22, 0.45) 100%); }
+.tv-slide { position: absolute; inset: 0; box-sizing: border-box; padding: 6vh 5vw; display: flex; flex-direction: column; justify-content: space-between; animation: tv-in 0.8s ease; }
+.tv-row { display: flex; align-items: flex-end; justify-content: space-between; gap: 5vw; }
+.tv-words { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2.4vh; }
+.tv-brand + .tv-words { margin-top: 7vh; }
+.tv-brand { font-size: 3.6vh; font-weight: 700; }
+.tv-kind { font-size: 3.8vh; font-weight: 800; color: #00BFFF; }
+.tv-title { font-size: 10vh; line-height: 1.05; font-weight: 800; letter-spacing: -0.01em; overflow-wrap: anywhere; }
+.tv-when { font-size: 5vh; font-weight: 700; }
+.tv-text { font-size: 3.8vh; line-height: 1.4; color: #C9D1E3; }
+.tv-code { font-size: 22vh; line-height: 1; font-weight: 800; letter-spacing: 0.12em; margin-right: -0.12em; }
+.tv-list { list-style: none; padding: 0; display: flex; flex-direction: column; gap: 3vh; }
+.tv-list li { display: flex; justify-content: space-between; gap: 4vw; font-size: 4.6vh; }
+.tv-list span { color: #C9D1E3; white-space: nowrap; }
+.tv-code-card { flex: none; width: 34vh; background: #fff; color: #04111F; border-radius: 3vh; padding: 2vh; box-sizing: border-box; text-align: center; }
+.tv-code-card p { font-size: 2.9vh; font-weight: 800; }
+.tv-qr { width: 100%; height: auto; display: block; }
+@keyframes tv-in { from { opacity: 0; } to { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .tv-slide { animation: none; } .tv-photo { transition: none; } }

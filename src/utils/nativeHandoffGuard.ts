@@ -144,6 +144,17 @@ export function nativeHandoffContext(rawUrl: string): NativeHandoffContext | nul
   };
 }
 
+/** The invite code a friend's link carries, or null. Older links carry a member id, which nobody types. */
+export function inviteCodeFrom(rawUrl: string): string | null {
+  try {
+    const url = new URL(rawUrl);
+    const code = url.searchParams.get('ref')?.trim().toUpperCase() ?? '';
+    return url.pathname === '/' && /^[ABCDEFGHJKMNPQRSTUVWXYZ23456789]{6}$/.test(code) ? code : null;
+  } catch {
+    return null;
+  }
+}
+
 export function shouldBlockLegacyPwaFallback(rawUrl: string): boolean {
   return nativeHandoffContext(rawUrl) !== null;
 }

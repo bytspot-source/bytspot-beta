@@ -7696,6 +7696,42 @@ final class NativeAuthLaunchInputTests: XCTestCase {
         XCTAssertNil(NativePendingInviteCode.current(in: defaults))
     }
 
+    @MainActor
+    func testOpenedInviteLinksKeepTheCodeForSignUp() throws {
+        NativePendingInviteCode.clear()
+        defer { NativePendingInviteCode.clear() }
+        for link in ["https://bytspot.app/?ref=AMA7K2", "https://bytspot.app?ref=ama7k2", "bytspot://home?ref=AMA7K2"] {
+            NativePendingInviteCode.clear()
+            let coordinator = NativeNavigationCoordinator()
+            let captured = expectation(forNotification: NativePendingInviteCode.capturedNotification, object: nil)
+            XCTAssertTrue(coordinator.handle(url: try XCTUnwrap(URL(string: link))), link)
+            wait(for: [captured], timeout: 1)
+            XCTAssertEqual(NativePendingInviteCode.current(), "AMA7K2", link)
+            XCTAssertEqual(coordinator.requestedTab, .home)
+            XCTAssertNil(coordinator.requestedDestination)
+        }
+        // A link without a usable code keeps the one already waiting.
+        for link in ["https://bytspot.app/?ref=user_123", "bytspot://home", "https://bytspot.app/"] {
+            _ = NativeNavigationCoordinator().handle(url: try XCTUnwrap(URL(string: link)))
+            XCTAssertEqual(NativePendingInviteCode.current(), "AMA7K2", link)
+        }
+    }
+
+    @MainActor
+    func testATagLinkWithAReferrerStillOpensTheTag() throws {
+        NativePendingInviteCode.clear()
+        let coordinator = NativeNavigationCoordinator()
+        XCTAssertTrue(coordinator.handle(url: try XCTUnwrap(URL(string: "https://bytspot.app/?patchId=BYT424-0301&ref=AMA7K2"))))
+        guard case .patch = coordinator.requestedDestination else { return XCTFail("Expected the tag destination") }
+        XCTAssertNil(NativePendingInviteCode.current())
+    }
+
+    func testReferralRewardIsShownOnlyWhenTheServerPaysIt() throws {
+        let paying = try JSONDecoder().decode(NativeInvite.self, from: Data(#"{"code":"AMA7K2","link":"","referralCount":0,"pointsPerReferral":100}"#.utf8))
+        XCTAssertEqual(NativeInviteShare.rewardLine(for: paying), "Earn 100 points when a friend joins with your link or code and confirms their email.")
+        XCTAssertNil(NativeInviteShare.rewardLine(for: NativeInvite(code: "AMA7K2", link: "", referralCount: 0)))
+    }
+
     func testSignInInputsCarryThePendingInviteCodeAsRef() {
         let apple = NativeAuthDataAPI.appleSignInInput(identityToken: "tok", email: nil, name: nil, pendingInviteCode: "AMA7K2")
         XCTAssertEqual(apple["ref"] as? String, "AMA7K2")

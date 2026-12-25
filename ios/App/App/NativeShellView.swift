@@ -2661,7 +2661,7 @@ private struct NativeProfilePanelSheet: View {
         switch panel {
         case .reservations: return NativeArrivalLedgerContract.summary
         case .access: return "Active parking reservations and valet ride receipts appear here when created."
-        case .points: return "Verified check-ins earn points. Points remain separate from Green, Platinum, and Black membership."
+        case .points: return "Verified check-ins and friends you invite earn points. Points remain separate from Green, Platinum, and Black membership."
         case .plans: return "A Plan holds who’s coming and what the night still needs. Only what Bytspot can settle counts against a Plan; anything the app can’t control stays a reference."
         case .personalInformation: return "Manage profile details for this account. Guest changes stay on this iPhone."
         case .vehicles: return "Add vehicles for parking, valet, and smoother arrivals."
@@ -2694,7 +2694,7 @@ private struct NativeProfilePanelSheet: View {
         case .plans:
             return []
         case .points:
-            return [("Check in to earn", "Verified venue and experience check-ins add points.", "mappin.and.ellipse"), ("One balance", "Points history stays separate from membership access.", "clock.arrow.circlepath")]
+            return [("Check in to earn", "Verified venue and experience check-ins add points.", "mappin.and.ellipse"), ("Invite friends", "Earn points when a friend joins from your invite link, code or Plan link.", "person.badge.plus"), ("One balance", "Points history stays separate from membership access.", "clock.arrow.circlepath")]
         case .personalInformation:
             return [("Profile identity", "Bytspot Member · Guest access.", "person.crop.circle.fill"), ("Contact details", "Name, email, phone, and birthday stay together here.", "text.badge.checkmark"), ("Ready to save", "Sign in to sync details across devices.", "checkmark.shield.fill")]
         case .vehicles:
@@ -5687,7 +5687,14 @@ private struct NativeNetworkHubView: View {
                 addByIDRow
                 if let ownID = sessionStore.authenticatedUserID, !ownID.isEmpty { ownBytspotIDRow(ownID) }
                 Button(action: { Task { await contactSyncStore.syncDeviceContacts(sessionStore: sessionStore) } }) { NativeCTA(title: contactSyncStore.phase == .syncing ? "Syncing contacts…" : "Find people from contacts", color: NativeTheme.purple, foreground: .white) }.buttonStyle(.plain).disabled(isWorking || contactSyncStore.phase == .syncing || contactSyncStore.phase == .requesting)
-                if let ownInvite { ownInviteCodeRow(ownInvite) }
+                if let ownInvite {
+                    ownInviteCodeRow(ownInvite)
+                    if let reward = NativeInviteShare.rewardLine(for: ownInvite) {
+                        Text(reward).font(.system(size: 12.5, weight: .semibold)).foregroundColor(NativeProfileStyle.body)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .accessibilityIdentifier("native-network-invite-reward")
+                    }
+                }
                 if ownInvite != nil || NativeFriendInviteLink.url(forUserID: sessionStore.authenticatedUserID) != nil {
                     Button(action: shareInvite) { NativeCTA(title: "Invite friends", color: NativeTheme.purple.opacity(0.14), foreground: NativeTheme.purple) }
                         .buttonStyle(.plain)
@@ -21618,8 +21625,8 @@ enum NativeConciergeHelpTopic: String, CaseIterable, Equatable {
             return ["Tap Save on a place's card or page.",
                     "Find everything you saved in Profile → Saved."]
         case .points:
-            return ["Open a place and tap Check in while you're there.",
-                    "A check-in made at the place earns 10 points. One made from farther away earns none.",
+            return ["Open a place and tap Check in while you're there to earn 10 points. A check-in from farther away earns none.",
+                    "Invite a friend from Profile → Network, or share a Plan link. You earn 100 points when they join and confirm their email.",
                     "See your points in Profile → Wallet → Points."]
         case .notifications:
             return ["Open Profile → Notifications to choose what Bytspot sends you.",

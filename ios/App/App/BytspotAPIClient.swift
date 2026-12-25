@@ -3473,6 +3473,8 @@ struct NativeInvite: Codable, Equatable {
     let code: String
     let link: String
     let referralCount: Int
+    /// Nil from a server that does not pay for referrals.
+    var pointsPerReferral: Int? = nil
 }
 
 /// An invite code entered before an account exists. It rides along on the
@@ -3504,6 +3506,19 @@ enum NativePendingInviteCode {
 
     static func clear(in defaults: UserDefaults = .standard) {
         defaults.removeObject(forKey: storageKey)
+    }
+
+    /// Posted when an opened link brought a code, so a sign-up form already on screen fills it in.
+    static let capturedNotification = Notification.Name("BytspotPendingInviteCodeCaptured")
+
+    /// Keeps the code an invite link carries (`https://bytspot.app/?ref=CODE`) for the next sign-up.
+    @discardableResult
+    static func capture(from url: URL, in defaults: UserDefaults = .standard) -> Bool {
+        guard let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              let ref = components.queryItems?.first(where: { $0.name == "ref" })?.value, isValid(ref) else { return false }
+        save(ref, in: defaults)
+        NotificationCenter.default.post(name: capturedNotification, object: nil)
+        return true
     }
 }
 

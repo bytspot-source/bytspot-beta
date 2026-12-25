@@ -91,6 +91,12 @@ enum NativeInviteShare {
         invite.referralCount > 0 ? "Your invite code: \(invite.code) · \(invite.referralCount) joined" : "Your invite code: \(invite.code)"
     }
 
+    /// What the member earns, or nil when the server does not pay for referrals.
+    static func rewardLine(for invite: NativeInvite) -> String? {
+        guard let points = invite.pointsPerReferral, points > 0 else { return nil }
+        return "Earn \(points) points when a friend joins with your link or code and confirms their email."
+    }
+
     static func resolveShareItems(loaded: NativeInvite?, userID: String?, fetch: () async throws -> NativeInvite) async -> [Any]? {
         if let loaded { return shareItems(for: loaded) }
         if let fetched = try? await fetch() { return shareItems(for: fetched) }

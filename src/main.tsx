@@ -1,5 +1,5 @@
 import './index.css';
-import { canonicalLegalPath, HOME_HANDOFF_SUBTITLE, HOME_HANDOFF_TITLE, nativeHandoffContext } from './utils/nativeHandoffGuard';
+import { canonicalLegalPath, HOME_HANDOFF_SUBTITLE, HOME_HANDOFF_TITLE, inviteCodeFrom, nativeHandoffContext } from './utils/nativeHandoffGuard';
 
 const APP_STORE_CONSUMER_ONLY_COMPILE_TIME = import.meta.env.VITE_APP_STORE_CONSUMER_ONLY === 'true';
 
@@ -19,6 +19,8 @@ body{margin:0;background:#050816;color:#F5F7FB;font-family:-apple-system,BlinkMa
 .bh-primary{background:#00BFFF;color:#04111F}
 .bh-secondary{border:1px solid rgba(255,255,255,.22);color:#F5F7FB}
 .bh-note{margin:16px 0 0;font-size:13px;line-height:1.5;color:#9AA5BD}
+.bh-code{margin:20px 0 0;padding:14px 16px;border-radius:16px;border:1px solid rgba(0,191,255,.35);background:rgba(0,191,255,.1);font-size:15px;line-height:1.5}
+.bh-code strong{font-size:20px;letter-spacing:.08em}
 .bh-links{display:flex;flex-wrap:wrap;gap:18px;margin-top:24px;padding-top:18px;border-top:1px solid rgba(255,255,255,.1)}
 .bh-links a{color:#9AA5BD;font-size:13px;text-decoration:none}
 `;
@@ -96,6 +98,10 @@ function renderNativeHandoffOnly() {
   const title = escapeHtml(context.title);
   const subtitle = escapeHtml(context.subtitle);
   const appSchemeURL = escapeHtml(context.appSchemeURL);
+  const inviteCode = context.kind === 'app' ? inviteCodeFrom(window.location.href) : null;
+  const invite = inviteCode
+    ? `<p class="bh-code">A friend invited you. Your invite code is <strong>${inviteCode}</strong><br>Get the app, then tap this link again or enter the code when you sign up.</p>`
+    : '';
   root.innerHTML = `
     <style>${HANDOFF_CSS}</style>
     <main class="bh" data-native-handoff="${escapeHtml(context.kind)}">
@@ -103,6 +109,7 @@ function renderNativeHandoffOnly() {
         <a class="bh-brand" href="/"><img src="/icon-192.png" alt="" width="40" height="40"><span>Bytspot</span></a>
         <h1>${title}</h1>
         <p class="bh-sub">${subtitle}</p>
+        ${invite}
         <a class="bh-btn bh-primary" href="${APP_STORE_URL}">Download on the App Store</a>
         <a class="bh-btn bh-secondary" href="${appSchemeURL}">Open in Bytspot</a>
         <p class="bh-note">Already have Bytspot? Tap Open in Bytspot.</p>

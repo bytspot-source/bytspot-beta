@@ -35,7 +35,8 @@
           { "/": "/terms", "comment": "Native legal surface" },
           { "/": "/disclaimer", "comment": "Native legal surface" },
           { "/": "/", "?": { "patchId": "?*" }, "comment": "Canonical patchId query parameter" },
-          { "/": "/", "?": { "patch": "?*" }, "comment": "Legacy patch query parameter" }
+          { "/": "/", "?": { "patch": "?*" }, "comment": "Legacy patch query parameter" },
+          { "/": "/", "?": { "ref": "?*" }, "comment": "Friend invite link; the app keeps the code for sign-up" }
         ]
       }
     ]

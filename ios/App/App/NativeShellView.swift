@@ -1039,7 +1039,7 @@ struct BytspotNativeShellView: View {
     /// dropped by the launch/post-auth suppression window.
     static func destinationBypassesLaunchSuppression(_ destination: NativeContextualDestination) -> Bool {
         switch destination {
-        case .party, .patch, .plan, .sale, .vendorPatch, .venue: return true
+        case .party, .patch, .plan, .sale, .vendorPatch, .venue, .promo: return true
         case .profile, .accessWallet, .booking, .legal: return false
         }
     }
@@ -1452,6 +1452,11 @@ private struct NativeContextualDestinationView: View {
                 } else if case .vendorPatch(let code) = destination {
                     NativeVendorPatchView(code: code, requestAuthentication: requestVendorPatchAuthentication)
                         .environmentObject(sessionStore)
+                        .navigationBarHidden(true)
+                } else if case .promo(let promoID) = destination {
+                    NativePromoLinkView(promoID: promoID, requestAuthentication: requestVendorPatchAuthentication)
+                        .environmentObject(sessionStore)
+                        .environmentObject(locationStore)
                         .navigationBarHidden(true)
                 } else if case .venue(let slug) = destination {
                     NativeVenueLinkSheet(slug: slug, openAccess: openAccess)
@@ -7709,6 +7714,8 @@ private struct NativeHomeDashboardView: View {
     @State private var aiPickDetailVenue: NativeVenueSummary?
     @State private var serverRecommendations: NativeRecommendations?
     @State private var homePartyInvitation: NativeNearbyParty?
+    @ObservedObject private var promoStore = NativePromoStore.shared
+    @State private var homePromo: NativeVenuePromo?
     @State private var showFreshAirSheet = false
     @State private var freshAirChoice: NativeVenueSummary?
     @State private var homePickPhoto: UIImage?
@@ -8095,6 +8102,7 @@ private struct NativeHomeDashboardView: View {
     private func homeDidShow() {
         topCardVisitNow = Date()
         Task { await NativeFoodStore.shared.refresh() }
+        Task { await NativePromoStore.shared.refresh() }
         openValetPreviewIfRequested(); locationStore.startIfAuthorized(); contactsAuthorization = CNContactStore.authorizationStatus(for: .contacts)
     }
 
@@ -8997,13 +9005,18 @@ private struct NativeHomeDashboardView: View {
         NativeHomeTimedCards.showsTonightEvents(now: headerNow) ? Array(regionalSnapshot.events.prefix(6)) : []
     }
 
+    private var tonightPromos: [NativeVenuePromo] {
+        Array(NativePromos.current(promoStore.promos, now: headerNow, near: locationStore.coordinate).prefix(NativePromos.homeLimit))
+    }
+
     @ViewBuilder private var tonightSection: some View {
         let music = tonightMusic
         let events = tonightEvents
-        if !NativeHomeTimedCards.hiddenToday(hiddenTimedCards, now: headerNow).contains(.music), !(music.isEmpty && events.isEmpty) {
+        let promos = tonightPromos
+        if !NativeHomeTimedCards.hiddenToday(hiddenTimedCards, now: headerNow).contains(.music), !(music.isEmpty && events.isEmpty && promos.isEmpty) {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(alignment: .firstTextBaseline) {
-                    Text(events.isEmpty && musicWindow == .weekend ? "This weekend" : "Tonight").nativeTitle(21)
+                    Text(events.isEmpty && promos.isEmpty && musicWindow == .weekend ? "This weekend" : "Tonight").nativeTitle(21)
                     Spacer()
                     if musicListings.count > music.count {
                         Button("See all") { showAllMusic = true }
@@ -9015,6 +9028,12 @@ private struct NativeHomeDashboardView: View {
                 }
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(alignment: .top, spacing: 12) {
+                        ForEach(promos) { promo in
+                            NativePromoHomeCard(promo: promo, now: headerNow,
+                                                distance: locationStore.coordinate.distanceLabel(toLatitude: promo.venue.lat, longitude: promo.venue.lng)) {
+                                nativeImpactLight(); homePromo = promo
+                            }
+                        }
                         ForEach(music) { listing in
                             NativeMusicListingCard(listing: listing, open: { homePartyInvitation = $0 }).frame(width: 268)
                         }
@@ -9028,6 +9047,7 @@ private struct NativeHomeDashboardView: View {
                 }
             }
             .accessibilityIdentifier("native-home-tonight")
+            .presentsPromo($homePromo, surface: .home, openVenue: { aiPickDetailVenue = $0 }, openAuth: { openNativeAuth(.login, nil) })
             .sheet(isPresented: $showAllMusic) {
                 NativeMusicListSheet(title: musicWindow.title, listings: musicListings, filter: $allMusicFilter) { party in
                     showAllMusic = false
@@ -17092,10 +17112,12 @@ struct NativeMapAnnotationPayload: Equatable, Identifiable {
     let isRouteMode: Bool
     /// Night glow strength, 0 for none. See `NativeMapLookPolicy.glow`.
     let glow: CGFloat
+    /// What is on here tonight, shown in place of the caption.
+    let badge: String?
 
     init?(id: String, title: String, caption: String, latitude: Double?, longitude: Double?,
           selectedID: String?, isRouteMode: Bool = false, glow: CGFloat = 0, venueImage: URL? = nil,
-          provenance: NativeVenuePhotoProvenance = .borrowed, details: NativeVenueRichDetails? = nil) {
+          provenance: NativeVenuePhotoProvenance = .borrowed, details: NativeVenueRichDetails? = nil, badge: String? = nil) {
         guard let point = NativeM2RoutePoint(latitude: latitude, longitude: longitude) else { return nil }
         self.id = id
         self.title = title
@@ -17105,6 +17127,7 @@ struct NativeMapAnnotationPayload: Equatable, Identifiable {
         self.isDimmed = selectedID != nil && id != selectedID
         self.isRouteMode = isRouteMode && selectedID != nil
         self.glow = min(1, max(0, glow))
+        self.badge = badge
         // Use the existing source-bound authority; never infer ownership from a host/ID.
         self.photoURL = NativeVenueHeroMedia.heroURLs(venueImage: venueImage, provenance: provenance, details: details)
             .compactMap { NativeVenueDetailsDTO.safeHTTPSURL($0.absoluteString) }.first
@@ -17387,8 +17410,10 @@ private final class NativePhotoMapAnnotationView: MKAnnotationView {
 
     func configure(_ payload: NativeMapAnnotationPayload) {
         nameLabel.text = payload.title
-        captionLabel.text = payload.caption
-        accessibilityLabel = [payload.title, payload.caption].filter { !$0.isEmpty }.joined(separator: ", ")
+        captionLabel.text = payload.badge ?? payload.caption
+        captionLabel.textColor = payload.badge == nil ? .secondaryLabel : .white
+        captionLabel.backgroundColor = payload.badge == nil ? .systemBackground : UIColor(NativeTheme.purple)
+        accessibilityLabel = [payload.title, payload.badge ?? "", payload.caption].filter { !$0.isEmpty }.joined(separator: ", ")
         accessibilityIdentifier = "native-map-pin-\(payload.id)"
         accessibilityTraits = payload.isSelected ? [.button, .selected] : [.button]
         let accent = UIColor(NativeTheme.cyan)
@@ -17859,6 +17884,9 @@ private struct NativeMapExploreView: View {
     @State private var selectedMode = modeTitles[0]
     @State private var selectedPin: NativeMapPin?
     @State private var mapInvitation: NativeNearbyParty?
+    @ObservedObject private var promoStore = NativePromoStore.shared
+    @State private var mapPromo: NativeVenuePromo?
+    @State private var showsOnlyTonight = false
     @State private var routeFocusedPinID: String?
     @State private var activeRoutePinID: String?
     @State private var routeTravelTime: (pinID: String, seconds: TimeInterval)?
@@ -18266,12 +18294,7 @@ private struct NativeMapExploreView: View {
                     panelFootprint: saleMeetStore.card != nil ? saleMeetCardHeight : shouldShowSpatialSheet ? mapPanelFootprint(available: proxy.size.height) : 0,
                     routeOrigin: saleMeetPoint == nil && routeDestinationPin == nil ? nil : routeOrigin,
                     routeDestination: saleMeetPoint?.coordinate ?? routeDestinationPin?.coordinate,
-                    onSelect: { id in
-                        // Other places stay in the background while a meet is showing.
-                        guard saleMeetStore.card == nil else { return }
-                        if let party = mapParties.first(where: { $0.id == id })?.nearbyParty { mapInvitation = party }
-                        else { selectGeographicPin(id) }
-                    }, onUserPan: {
+                    onSelect: openMapPin, onUserPan: {
                         userMovedCamera = true
                         dropRecenterModeForUserPan()
                     }, onRegionChange: { region = $0 }, onTrackingChange: {
@@ -18293,6 +18316,7 @@ private struct NativeMapExploreView: View {
                         .padding(.trailing, NativePolish.mapSearchTrailingInset)
                         .padding(.top, NativePolish.mapSearchTopInset)
                 }
+                .overlay(alignment: .topLeading) { tonightFilter }
                 .overlay(alignment: .topTrailing) {
                     let fits = mapControlsFit(available: proxy.size.height)
                     mapControls
@@ -20175,8 +20199,43 @@ private struct NativeMapExploreView: View {
         }
     }
 
+    private var mapPromos: [String: NativeVenuePromo] {
+        let current = NativePromos.current(promoStore.promos, now: Date(), near: locationStore.coordinate)
+        return Dictionary(current.map { ($0.venue.id, $0) }, uniquingKeysWith: { first, _ in first })
+    }
+
+    /// Places on the Map with something on tonight.
+    private var tonightPinCount: Int {
+        let promos = mapPromos
+        return pins.filter { promos[$0.id] != nil }.count
+    }
+
+    /// On only while there is something to show, so the Map can't be left empty.
+    private var filtersTonight: Bool { showsOnlyTonight && tonightPinCount > 0 }
+
+    private var tonightFilter: some View {
+        ZStack(alignment: .topLeading) {
+            Color.clear.frame(width: 1, height: 1)
+            if saleMeetStore.card == nil {
+                NativePromoMapFilter(count: tonightPinCount, isOn: $showsOnlyTonight)
+            }
+        }
+        .padding(.leading, NativePolish.mapSearchLeadingInset)
+        .padding(.top, NativePolish.mapSearchTopInset + NativePolish.mapSearchHeight + 4)
+        .task(id: isTabActive) { if isTabActive { await promoStore.refresh() } }
+        .presentsPromo($mapPromo, surface: .map, openVenue: { detailVenue = $0 }, openAuth: openNativeAuth)
+    }
+
+    private func openMapPin(_ id: String) {
+        // Other places stay in the background while a meet is showing.
+        guard saleMeetStore.card == nil else { return }
+        if let party = mapParties.first(where: { $0.id == id })?.nearbyParty { mapInvitation = party }
+        else if routeDestinationPin == nil, let promo = mapPromos[id] { mapPromo = promo }
+        else { selectGeographicPin(id) }
+    }
+
     private var mapParties: [NativeDiscoverSummary] {
-        guard hasResolvedDeviceLocation, showVenues, !showVerifiedOnly, vibeFilter == nil,
+        guard hasResolvedDeviceLocation, !filtersTonight, showVenues, !showVerifiedOnly, vibeFilter == nil,
               selectedMode != "Tap Zones", selectedMode != "Smart Parking", saleMeetStore.card == nil else { return [] }
         return tabContentStore.snapshot(for: locationStore.coordinate).trustworthyNearbyPartyCards.filter {
             $0.nearbyParty?.locationHidden == false && $0.imageUrl != nil
@@ -20186,14 +20245,17 @@ private struct NativeMapExploreView: View {
     private var geographicPayloads: [NativeMapAnnotationPayload] {
         var seen = Set<String>()
         let meet = saleMeetStore.card
+        let promos = mapPromos
+        let onlyTonight = filtersTonight
         let selectedID = meet == nil ? selectedPin?.id : NativePrivateSaleMeetStore.markerID
         var payloads = pins.compactMap { pin -> NativeMapAnnotationPayload? in
-            guard shouldShow(pin), seen.insert(pin.id).inserted else { return nil }
+            let promo = promos[pin.id]
+            guard onlyTonight ? promo != nil : shouldShow(pin), seen.insert(pin.id).inserted else { return nil }
             return NativeMapAnnotationPayload(id: pin.id, title: pin.title, caption: pin.subtitle,
                 latitude: pin.coordinate.latitude, longitude: pin.coordinate.longitude, selectedID: selectedID,
                 isRouteMode: meet != nil || routeDestinationPin != nil,
                 glow: NativeMapLookPolicy.glow(kind: pin.kind, crowdLevel: pin.crowdLevel), venueImage: pin.venue?.imageUrl, provenance: pin.venue?.photoProvenance ?? .borrowed,
-                details: pin.venue?.richDetails)
+                details: pin.venue?.richDetails, badge: promo.map { NativePromos.badge($0, now: Date()) })
         }
         for card in mapParties where seen.insert(card.id).inserted {
             if let payload = NativeMapAnnotationPayload(id: card.id, title: card.title, caption: card.metadataLine,

@@ -12,6 +12,7 @@ enum NativeContextualDestination: Identifiable, Equatable {
     case sale(saleID: String)
     case vendorPatch(code: String)
     case venue(slug: String)
+    case promo(id: String)
 
     var id: String {
         switch self {
@@ -25,6 +26,7 @@ enum NativeContextualDestination: Identifiable, Equatable {
         case .sale(let saleID): return "sale-\(saleID)"
         case .vendorPatch(let code): return "vendor-patch-\(code)"
         case .venue(let slug): return "venue-\(slug)"
+        case .promo(let promoID): return "promo-\(promoID)"
         }
     }
 
@@ -40,6 +42,7 @@ enum NativeContextualDestination: Identifiable, Equatable {
         case .sale: return "Private Sale"
         case .vendorPatch: return NativeVendorPatchRoute.title
         case .venue: return "Spot"
+        case .promo: return "Tonight"
         }
     }
 
@@ -55,6 +58,7 @@ enum NativeContextualDestination: Identifiable, Equatable {
         case .sale: return "Ask the seller for the meet point."
         case .vendorPatch: return NativeVendorPatchRoute.subtitle
         case .venue: return "A place that fits a saved vibe."
+        case .promo: return "What's on at this place."
         }
     }
 
@@ -62,7 +66,7 @@ enum NativeContextualDestination: Identifiable, Equatable {
         switch self {
         case .profile: return .profile
         case .accessWallet, .party, .patch, .booking: return .access
-        case .plan, .legal, .sale: return .home
+        case .plan, .legal, .sale, .promo: return .home
         case .vendorPatch, .venue: return .discover
         }
     }
@@ -79,6 +83,7 @@ enum NativeContextualDestination: Identifiable, Equatable {
         case .sale: return "PRIVATE SALE"
         case .vendorPatch: return NativeVendorPatchRoute.eyebrow
         case .venue: return "DISCOVER"
+        case .promo: return "TONIGHT"
         }
     }
 }
@@ -394,6 +399,11 @@ final class NativeNavigationCoordinator: ObservableObject {
         if let venue = NativeVenueLinkRoute(url: url) {
             requestedTab = .discover
             requestedDestination = .venue(slug: venue.slug)
+            return true
+        }
+        if let promo = NativePromoRoute(url: url) {
+            requestedTab = .home
+            requestedDestination = .promo(id: promo.promoID)
             return true
         }
         if path == "discover" || path.hasPrefix("venue/") || path.hasPrefix("v/") || path.hasPrefix("discover/") { requestedTab = .discover; return true }

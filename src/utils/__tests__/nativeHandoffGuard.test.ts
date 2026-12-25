@@ -5,10 +5,20 @@ import {
   canonicalLegalPath,
   HOME_HANDOFF_SUBTITLE,
   HOME_HANDOFF_TITLE,
+  inviteCodeFrom,
   nativeAppClipArgumentFor,
   nativeHandoffContext,
   shouldBlockLegacyPwaFallback,
 } from '../nativeHandoffGuard.ts';
+
+test('a friend invite link shows its code and hands it to the app', () => {
+  assert.equal(inviteCodeFrom('https://bytspot.app/?ref=AMA7K2'), 'AMA7K2');
+  assert.equal(inviteCodeFrom('https://bytspot.app/?ref=ama7k2'), 'AMA7K2');
+  assert.equal(nativeHandoffContext('https://bytspot.app/?ref=AMA7K2')?.appSchemeURL, 'bytspot://home?ref=AMA7K2');
+  for (const url of ['https://bytspot.app/', 'https://bytspot.app/?ref=user_123', 'https://bytspot.app/?ref=%3Cb%3E', 'https://bytspot.app/privacy?ref=AMA7K2', 'nope']) {
+    assert.equal(inviteCodeFrom(url), null);
+  }
+});
 
 test('blocks group invite URLs from booting the legacy PWA', () => {
   const url = 'https://bytspot.app/group/platinum-private-dinner?tier=platinum&source=app_clip&hero=https%3A%2F%2Fcdn.example%2Fhero.jpg';

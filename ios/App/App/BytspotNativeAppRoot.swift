@@ -1026,6 +1026,7 @@ private struct NativeLandingInviteCodeEntry: View {
                 if limited != newValue { code = limited; return }
                 NativePendingInviteCode.save(limited)
             }
+            .onReceive(NotificationCenter.default.publisher(for: NativePendingInviteCode.capturedNotification)) { _ in showCaptured() }
         } else {
             Button(action: { nativeAuthImpactLight(); expanded = true; focused = true }) {
                 Text("Have an invite code?").font(.system(size: 14, weight: .semibold)).foregroundColor(.white.opacity(0.62)).frame(maxWidth: .infinity).frame(minHeight: 44)
@@ -1033,7 +1034,14 @@ private struct NativeLandingInviteCodeEntry: View {
             .buttonStyle(.plain)
             .accessibilityHint("Shows a field for the invite code a friend sent you.")
             .accessibilityIdentifier("native-launch-invite-code-toggle")
+            .onReceive(NotificationCenter.default.publisher(for: NativePendingInviteCode.capturedNotification)) { _ in showCaptured() }
         }
+    }
+
+    private func showCaptured() {
+        guard let captured = NativePendingInviteCode.current() else { return }
+        code = captured
+        expanded = true
     }
 
     private var isValid: Bool { NativePendingInviteCode.isValid(code) }
@@ -1397,6 +1405,7 @@ struct NativeAuthenticationScreen: View {
         }
         .nativeProviderLinkCover(authCoordinator: authCoordinator, sessionStore: sessionStore)
         .onAppear { focusedField = currentMode == .signup ? .name : .email }
+        .onReceive(NotificationCenter.default.publisher(for: NativePendingInviteCode.capturedNotification)) { _ in inviteCode = NativePendingInviteCode.current() ?? inviteCode }
         .onChange(of: currentMode) { _ in error = ""; touchedFields.removeAll(); focusedField = currentMode == .signup ? .name : .email }
         .onChange(of: focusedField) { newValue in if let field = newValue { touchedFields.insert(field) } }
         .onChange(of: authCoordinator.status) { status in

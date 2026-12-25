@@ -389,6 +389,7 @@ final class NativeNavigationCoordinator: ObservableObject {
         lastURL = url
         let path = normalizedPath(url: url, components: components)
 
+        if path.isEmpty || path == "home", BytspotPatchRoute(url: url) == nil, NativePendingInviteCode.capture(from: url) { requestedTab = .home; return true }
         if path == "home" { requestedTab = .home; return true }
         if path == "map" || path.hasPrefix("map/") { requestedTab = .map; return true }
         if let venue = NativeVenueLinkRoute(url: url) {

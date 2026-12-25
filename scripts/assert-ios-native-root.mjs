@@ -80,6 +80,7 @@ const expectedAasaComponents = [
   { '/': '/disclaimer', comment: 'Native legal surface' },
   { '/': '/', '?': { patchId: '?*' }, comment: 'Canonical patchId query parameter' },
   { '/': '/', '?': { patch: '?*' }, comment: 'Legacy patch query parameter' },
+  { '/': '/', '?': { ref: '?*' }, comment: 'Friend invite link; the app keeps the code for sign-up' },
 ];
 const requiredUniversalLinkPatterns = [
   '/BYT424', '/BYT*', '/p/*', '/party/*', '/plan/*', '/sale/*', '/at/*', '/access', '/access/*', '/patch', '/patch/*', '/t/*', '/v/*', '/clip',

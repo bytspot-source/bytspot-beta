@@ -177,11 +177,31 @@ async function bootPitch() {
   createRoot(document.getElementById('root')!).render(createElement(PitchPage, { code: pitchCodeFromPath(window.location.pathname) }));
 }
 
+/** A promo's link, also the QR code on Bytspot TV: a plain web page for people without the app. */
+function isPromoPath(): boolean {
+  return window.location.pathname.startsWith('/promo/');
+}
+
+async function bootPromo() {
+  const [{ createRoot }, { createElement }, { PromoPage }, { promoIdFromPath }] = await Promise.all([
+    import('react-dom/client'),
+    import('react'),
+    import('./promo/PromoPage.tsx'),
+    import('./promo/promoText.ts'),
+  ]);
+  document.title = 'Tonight · Bytspot';
+  document.querySelector('meta[name="apple-itunes-app"]')?.remove();
+  const fromTv = new URLSearchParams(window.location.search).get('s') === 'tv';
+  createRoot(document.getElementById('root')!).render(createElement(PromoPage, { id: promoIdFromPath(window.location.pathname), fromTv }));
+}
+
 unregisterLegacyServiceWorkers();
 if (!APP_STORE_CONSUMER_ONLY_COMPILE_TIME && isAdminPath()) {
   void bootAdmin();
 } else if (!APP_STORE_CONSUMER_ONLY_COMPILE_TIME && isPitchPath()) {
   void bootPitch();
+} else if (!APP_STORE_CONSUMER_ONLY_COMPILE_TIME && isPromoPath()) {
+  void bootPromo();
 } else if (!renderNativeHandoffOnly()) {
   void bootLegalPages();
 }

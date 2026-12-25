@@ -1,0 +1,28 @@
+export type PromoKind = 'dj' | 'live_music' | 'food' | 'game_night' | 'theme_night';
+export const PROMO_KIND_LABELS: Record<PromoKind, string> = {
+  dj: 'DJ', live_music: 'Live music', food: 'Food special', game_night: 'Game night', theme_night: 'Theme night',
+};
+export const promoKindLabel = (kind: string): string => PROMO_KIND_LABELS[kind as PromoKind] ?? 'Tonight';
+
+/** The id in /promo/<id>, or null. */
+export function promoIdFromPath(pathname: string): string | null {
+  const match = /^\/promo\/([A-Za-z0-9_-]{1,64})\/?$/.exec(pathname);
+  return match ? match[1] : null;
+}
+
+/** "10 PM" or "9:30 PM", at the venue. */
+export function promoTime(iso: string, timeZone: string): string {
+  return new Intl.DateTimeFormat('en-US', { timeZone, hour: 'numeric', minute: '2-digit' }).format(new Date(iso))
+    .replace(':00', '').replace(/\s/g, ' ');
+}
+
+const dayKey = (date: Date, timeZone: string) => new Intl.DateTimeFormat('en-CA', { timeZone }).format(date);
+
+/** "Today · 10 PM–2 AM" or "Fri, Jan 15 · 10 PM–2 AM", at the venue. */
+export function promoWhen(promo: { startsAt: string; endsAt: string; timeZone: string }, now: Date): string {
+  const { startsAt, endsAt, timeZone } = promo;
+  const start = new Date(startsAt);
+  const day = start <= now ? 'On now' : dayKey(start, timeZone) === dayKey(now, timeZone) ? 'Today'
+    : new Intl.DateTimeFormat('en-US', { timeZone, weekday: 'short', month: 'short', day: 'numeric' }).format(start);
+  return `${day} · ${promoTime(startsAt, timeZone)}–${promoTime(endsAt, timeZone)}`;
+}

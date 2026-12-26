@@ -913,7 +913,7 @@ final class NativeConciergeDiscoveryTests: XCTestCase {
         XCTAssertEqual(request.quizAnswers.walk, "close")
         XCTAssertEqual(request.quizAnswers.group, "couple")
         let object = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(request)) as? [String: Any])
-        XCTAssertEqual(Set(object.keys), ["messages", "location", "quizAnswers"])
+        XCTAssertEqual(Set(object.keys), ["messages", "location", "quizAnswers", "showsEvents"])
         let quiz = try XCTUnwrap(object["quizAnswers"] as? [String: String])
         XCTAssertEqual(quiz, ["vibe": "dinner", "walk": "close", "group": "couple"])
         defaults.set("nightclubs,loud,busy,nightclubs", forKey: NativePreferenceFilter.avoidKey)

@@ -458,10 +458,13 @@ struct NativeConciergeRequest: Encodable, Equatable {
     /// Sent only when the guest turned on Smarter answers; omitted, the server uses no AI.
     let smarter: Bool?
     let budgetContext: NativeConciergeBudget?
+    /// This version shows event cards, so the server sends events as data instead of text.
+    let showsEvents: Bool
 
     init(messages: [NativeConciergeMessage], location: NativeLocationCoordinate?, quizAnswers: QuizAnswers,
          preferences: NativePreferenceFilter = .empty, smarter: Bool = false, budgetContext: NativeConciergeBudget? = nil) throws {
         self.budgetContext = budgetContext
+        showsEvents = true
         // No location is allowed. A supplied one must be a real fix, never a fallback point.
         let coordinate = NativeConciergeContract.realCoordinate(location)
         if location != nil, coordinate == nil { throw InputError.needsLocation }
@@ -821,6 +824,8 @@ struct NativeConciergeResponse: Decodable, Equatable {
     let reply: String
     let status: Status
     let cards: [NativeConciergeCard]
+    /// Things on near the guest. Malformed rows are dropped.
+    let events: [NativeConciergeEvent]
     let refinements: [String]
     /// Only a suggestion for one shown card action. The guest must still approve it.
     let proposal: NativeConciergeProposal?
@@ -829,7 +834,7 @@ struct NativeConciergeResponse: Decodable, Equatable {
     /// Flights to the city a request is for. Only sent for another city; malformed entries are dropped.
     let travel: [NativeConciergeTravelOption]
     let budget: NativeConciergeBudget?
-    private enum CodingKeys: String, CodingKey { case version, reply, status, cards, refinements, proposal, proposedPlan, travel, budget }
+    private enum CodingKeys: String, CodingKey { case version, reply, status, cards, events, refinements, proposal, proposedPlan, travel, budget }
 
     init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
@@ -837,6 +842,7 @@ struct NativeConciergeResponse: Decodable, Equatable {
         reply = try values.decode(String.self, forKey: .reply)
         status = try values.decode(Status.self, forKey: .status)
         cards = try values.decode([NativeConciergeCard].self, forKey: .cards)
+        events = status == .ready ? NativeConciergeEvent.list(try? values.decode([NativeConciergeEvent.Lossy].self, forKey: .events)) : []
         refinements = try values.decode([String].self, forKey: .refinements)
         let context = try? values.decode(NativeConciergeBudget.self, forKey: .budget)
         budget = context?.valid == true ? context : nil
@@ -857,7 +863,7 @@ struct NativeConciergeResponse: Decodable, Equatable {
               reply.utf16.count <= 8_000, cards.count <= 3,
               Set(cards.map(\.id)).count == cards.count,
               Set(cards.compactMap(\.placeId)).count == cards.compactMap(\.placeId).count,
-              (status == .ready ? !cards.isEmpty : cards.isEmpty),
+              (status == .ready ? !(cards.isEmpty && events.isEmpty) : cards.isEmpty),
               refinements.count <= 4,
               refinements.allSatisfy({ !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && $0.utf16.count <= NativeConciergeContract.maximumMessageLength }) else {
             throw BytspotAPIClient.APIError.invalidResponse

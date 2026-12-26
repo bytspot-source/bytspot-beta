@@ -22099,8 +22099,11 @@ final class NativeConciergeModel: ObservableObject {
         }
     }
 
-    nonisolated static func announcement(for state: SearchState, cardCount: Int, notice: String?) -> String? {
+    nonisolated static func announcement(for state: SearchState, cardCount: Int, eventCount: Int = 0, notice: String?) -> String? {
         switch state {
+        case .results where eventCount > 0:
+            let events = eventCount == 1 ? "1 event" : "\(eventCount) events"
+            return cardCount == 0 ? "\(events) found." : "\(events) and \(cardCount == 1 ? "1 place" : "\(cardCount) places") found."
         case .results: return cardCount == 1 ? "1 place found." : "\(cardCount) places found."
         case .empty: return "No places found."
         case .failed, .stopped: return notice
@@ -22967,6 +22970,7 @@ private struct NativeConciergeView: View {
                         }.id(turn.id)
                     }
                     if let result = model.result {
+                        ForEach(result.events) { NativeConciergeEventCard(event: $0) }
                         ForEach(result.cards) { card in
                             NativeConciergePlaceCard(card: card,
                                                      distance: (model.realLocation?.distanceMiles(toLatitude: card.lat, longitude: card.lng) ?? .infinity) <= 50
@@ -23100,7 +23104,8 @@ private struct NativeConciergeView: View {
 
     private func announce(_ state: NativeConciergeModel.SearchState) {
         guard UIAccessibility.isVoiceOverRunning,
-              let text = NativeConciergeModel.announcement(for: state, cardCount: model.result?.cards.count ?? 0, notice: model.notice) else { return }
+              let text = NativeConciergeModel.announcement(for: state, cardCount: model.result?.cards.count ?? 0,
+                                                              eventCount: model.result?.events.count ?? 0, notice: model.notice) else { return }
         UIAccessibility.post(notification: .announcement, argument: text)
     }
 

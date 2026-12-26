@@ -93,6 +93,7 @@
 		B3D8A6E7D100EEDA96C20BD3 /* BytspotTrustEngineTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9A1129492FA586137FE60C71 /* BytspotTrustEngineTests.swift */; };
 		A7E1B1012026112800000011 /* WidgetBundle.swift in Sources */ = {isa = PBXBuildFile; fileRef = A7E1B1012026112800000002 /* WidgetBundle.swift */; };
 		A7E1B1012026112800000012 /* NextPlanWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = A7E1B1012026112800000003 /* NextPlanWidget.swift */; };
+		A7E1B1012026122600000001 /* WidgetAssets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = A7E1B1012026122600000002 /* WidgetAssets.xcassets */; };
 		A7E1B1012026112800000013 /* PlanLiveActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = A7E1B1012026112800000004 /* PlanLiveActivity.swift */; };
 		A7E1B1012026112800000014 /* BytspotPlanSurfaces.swift in Sources */ = {isa = PBXBuildFile; fileRef = A7E1B1012026112800000008 /* BytspotPlanSurfaces.swift */; };
 		A7E1B1012026112800000015 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = A7E1B1012026112800000007 /* PrivacyInfo.xcprivacy */; };
@@ -244,6 +245,7 @@
 		A7E1B1012026112800000001 /* Widget.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = Widget.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		A7E1B1012026112800000002 /* WidgetBundle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WidgetBundle.swift; sourceTree = "<group>"; };
 		A7E1B1012026112800000003 /* NextPlanWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NextPlanWidget.swift; sourceTree = "<group>"; };
+		A7E1B1012026122600000002 /* WidgetAssets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = WidgetAssets.xcassets; sourceTree = "<group>"; };
 		A7E1B1012026112800000004 /* PlanLiveActivity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlanLiveActivity.swift; sourceTree = "<group>"; };
 		A7E1B1012026112800000005 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		A7E1B1012026112800000006 /* Widget.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Widget.entitlements; sourceTree = "<group>"; };
@@ -444,6 +446,7 @@
 				A7E1B1012026112800000002 /* WidgetBundle.swift */,
 				A7E1B1012026112800000003 /* NextPlanWidget.swift */,
 				A7E1B1012026112800000004 /* PlanLiveActivity.swift */,
+				A7E1B1012026122600000002 /* WidgetAssets.xcassets */,
 				A7E1B1012026112800000005 /* Info.plist */,
 				A7E1B1012026112800000006 /* Widget.entitlements */,
 				A7E1B1012026112800000007 /* PrivacyInfo.xcprivacy */,
@@ -625,6 +628,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				A7E1B1012026112800000015 /* PrivacyInfo.xcprivacy in Resources */,
+				A7E1B1012026122600000001 /* WidgetAssets.xcassets in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

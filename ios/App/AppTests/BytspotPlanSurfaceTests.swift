@@ -120,6 +120,8 @@ struct BytspotPlanSurfaceTests {
             BytspotSurfaceCopy.findSpotEyebrow,
             BytspotSurfaceCopy.nextPlanEyebrow,
             BytspotSurfaceCopy.happeningEyebrow,
+            BytspotSurfaceCopy.upNextEyebrow,
+            BytspotSurfaceCopy.openPlan,
             BytspotSurfaceCopy.noStops,
             BytspotSurfaceCopy.timeTBD,
             BytspotSurfaceCopy.friendsLabel(0),
@@ -266,6 +268,7 @@ struct BytspotPlanSurfaceTests {
             now: now, selfUserID: "me", busynessSummary: "Packed", busynessIsTypical: true))
         #expect(here.state.phase == "Now")
         #expect(here.state.stopTitle == "Coffee")
+        #expect(here.state.schedule == "Then Dinner, about 8:00 PM")
         #expect(here.state.timing == nil)
         #expect(here.state.friendsLabel == "1 friend in")
         #expect(here.state.friendsCount == 1)
@@ -284,6 +287,7 @@ struct BytspotPlanSurfaceTests {
         #expect(approaching.state.phase == "Next")
         #expect(approaching.state.stopTitle == "Dinner")
         #expect(approaching.state.timing == "18 min drive")
+        #expect(approaching.state.schedule == "About 8:00 PM")
         #expect(approaching.state.compactTiming == "18m")
         #expect(approaching.state.busyness == "Estimated: It's tonight")
         #expect(BytspotSurfaceCopy.containsLiveClaim(approaching.state.timing ?? "") == false)
@@ -307,8 +311,37 @@ struct BytspotPlanSurfaceTests {
         #expect(noItinerary.state.phase == "Next")
         #expect(noItinerary.state.stopTitle == "Coffee")
         #expect(noItinerary.state.timing == nil)
+        #expect(noItinerary.state.schedule == "Until 10:00 PM")
         #expect(noItinerary.state.busyness == nil)
         #expect(BytspotPlanSurfacePolicy.friendsIn(row, selfUserID: nil) == 1)
+    }
+
+    @Test func activityNamesThePlaceAndTheTimeWithoutGuessing() throws {
+        guard #available(iOS 16.2, *) else { return }
+        let now = try date("2026-11-28T19:00:00Z")
+        func item(_ title: String, place: String) -> NativePlan.Item {
+            NativePlan.Item(id: "s", needKind: "activity", title: title, partyId: nil, coffeeReservationId: nil,
+                            capability: "reference", status: "planned", reservation: nil,
+                            destination: .init(name: place, address: nil, lat: 33.78, lng: -84.38))
+        }
+        func shown(_ item: NativePlan.Item, endsAt: String?) throws -> BytspotPlanActivityAttributes.ContentState {
+            try #require(BytspotPlanSurfacePolicy.activity(
+                plan: plan("now", startsAt: "2026-11-28T18:00:00Z", endsAt: endsAt, items: [item]),
+                itinerary: nil, drives: [:], now: now, selfUserID: "me")).state
+        }
+        let named = try shown(item("2464 Fontaine Cir", place: "Fontaine House"), endsAt: "2026-11-30T03:00:00Z")
+        #expect(named.stopTitle == "Fontaine House")
+        #expect(named.schedule == "Until Mon 3:00 AM")
+        let address = try shown(item("2464 Fontaine Cir", place: "2464 Fontaine Cir"), endsAt: "2026-11-29T02:00:00Z")
+        #expect(address.stopTitle == "2464 Fontaine Cir")
+        #expect(address.schedule == "Until 2:00 AM")
+        #expect(try shown(item("Dinner", place: "The Optimist"), endsAt: nil).schedule == nil)
+        #expect(BytspotSurfaceCopy.activityEyebrow(phase: "Now") == "HAPPENING NOW")
+        #expect(BytspotSurfaceCopy.activityEyebrow(phase: "Next") == "UP NEXT")
+
+        // An activity started by an older version has no schedule and still opens.
+        let old = #"{"planName":"A","phase":"Now","stopTitle":"B","friendsLabel":"Just you","friendsCount":0}"#
+        #expect(try JSONDecoder().decode(BytspotPlanActivityAttributes.ContentState.self, from: Data(old.utf8)).schedule == nil)
     }
 
     private func date(_ raw: String) throws -> Date {

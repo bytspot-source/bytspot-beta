@@ -44,6 +44,11 @@ Thank you for reviewing Bytspot.
     phone app; on a device that can't call, the number is shown instead. No
     sign-in is needed. Home also shows a **Taste of home** row, in the Atlanta
     area only
+  - **Venue promos** — on days when a listed bar or restaurant has something on,
+    such as a DJ or live music, **Home → Tonight** shows a card for it and the
+    **Map** marks the place. Open one for details, **Directions** and **Add to
+    Plan**. Promos appear within 30 miles of the venue. Venues are in the Atlanta
+    area, so to see them from elsewhere, review with location access off
   - **Concierge budget** — in **Concierge**, type "Plan dinner and drinks for 2
     with $150 total". A budget card shows estimated costs where
     prices are known. The budget is added to a Plan only if the member turns on **Include budget in Plan**
@@ -58,7 +63,9 @@ Thank you for reviewing Bytspot.
   - **Host Studio** — create and publish a Party, then share its link
   - **Party Control** — the host's view of their guest list, admissions, and
     share-link expiry
-  - **Network** — find contacts already on Bytspot (requires Contacts access)
+  - **Network** — find contacts already on Bytspot (requires Contacts access).
+    **Invite friends** shares a link; a member earns points when a friend joins
+    with it. Points have no cash value and can't be spent in the app
   - **Feedback** — after a Party or Plan ends, guests can rate it (1–5 stars,
     optional tags and note) from a Home card or the notification; hosts see only
     the average and count
@@ -126,6 +133,10 @@ Thank you for reviewing Bytspot.
   call the seller, then pay and pick up in person. Bytspot takes no order or
   payment. Food is a physical good (Guideline 3.1.3(e)), so In-App Purchase is
   not used. Sellers cooking in a home kitchen carry a notice saying so.
+- **Venue promos** are posted by the Bytspot team for real-world venues. A promo
+  may have an **RSVP**, **Get tickets** or **Request a table** button, which
+  opens the party in Bytspot or the venue's own link. Any tickets are for
+  in-person events (Guideline 3.1.3(e)), so In-App Purchase is not used.
 - **Ride and Car pickup** only open Uber or Lyft (with the drop-off filled in),
   or Turo, Zipcar, Enterprise, Hertz or Avis, in their own app or website.
   Bytspot books, quotes and charges nothing for them. The Plan lists the ride

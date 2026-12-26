@@ -44,6 +44,9 @@ Thank you for reviewing Bytspot.
     **Add to Plan**. On the **Map**, the same places carry a badge and a
     **Tonight** filter. No sign-in is needed. Promos show within 30 miles of the
     device, so away from Atlanta, leave location off to see them on Home
+  - **Concierge events** — in **Concierge**, type "events near me this weekend"
+    or "something fun for kids". Event cards link to Ticketmaster in the browser,
+    or open a Bytspot party or promo in the app
   - **Taste of home** — open **Discover → Eat & Drink** to see local sellers of
     food from different cultures. Open a seller, then **Call to order** opens the
     phone app; on a device that can't call, the number is shown instead. No
@@ -131,6 +134,9 @@ Thank you for reviewing Bytspot.
   button opens the place's RSVP, ticket or table booking page. Tickets are for
   real-world, in-person events (Guideline 3.1.3(e)), so In-App Purchase is not
   used. Promos carry no drink prices or drink discounts.
+- **Concierge events** come from Ticketmaster, Bytspot hosts and the Bytspot team.
+  Tickets are for real-world, in-person events and are bought on Ticketmaster in
+  the browser, not in the app (Guideline 3.1.3(e)).
 - **Invite points** are earned when an invited friend joins and confirms their
   email. Points have no cash value and are not sold.
 - **Taste of home** lists independent food sellers that Bytspot approves. Guests

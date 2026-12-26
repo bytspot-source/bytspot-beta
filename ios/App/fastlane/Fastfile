@@ -5,7 +5,7 @@ require "spaceship"
 require "tmpdir"
 
 APP_IDENTIFIER = "com.bytspot.app"
-DEFAULT_IOS_RELEASE_NOTES = "See what's on tonight. DJs, live music, food specials and game nights at Atlanta bars and restaurants now lead Tonight on Home, and show as badges on the Map. Tap one for the details, directions and Add to Plan, or to RSVP, get tickets or request a table where the place offers it.\n\nFind a taste of home. Look for food from your culture by name or dish, then tap Call to order. You order from the seller, and pay and pick up in person. Find sellers on Home in Atlanta, and in Discover under Eat & Drink.\n\nInvite friends and earn points. You get 100 points when a friend joins from your invite link, code or Plan link and confirms their email."
+DEFAULT_IOS_RELEASE_NOTES = "See what's on tonight. DJs, live music, food specials and game nights at Atlanta bars and restaurants now lead Tonight on Home, and show as badges on the Map. Tap one for the details, directions and Add to Plan, or to RSVP, get tickets or request a table where the place offers it.\n\nAsk Concierge what's happening. Try \"Christmas events near me\" or \"something fun for kids\" to see events with dates, venues and ticket links, plus places to go.\n\nFind a taste of home. Look for food from your culture by name or dish, then tap Call to order. You order from the seller, and pay and pick up in person. Find sellers on Home in Atlanta, and in Discover under Eat & Drink.\n\nInvite friends and earn points. You get 100 points when a friend joins from your invite link, code or Plan link and confirms their email.\n\nAlso new: a clearer Lock Screen card for the plan you're on."
 
 def required_env!(name)
   value = ENV[name].to_s.strip

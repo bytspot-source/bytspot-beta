@@ -33,6 +33,8 @@ enum BytspotSurfaceCopy {
     static let findSpotEyebrow = "BYTSPOT"
     static let nextPlanEyebrow = "NEXT PLAN"
     static let happeningEyebrow = "HAPPENING NOW"
+    static let upNextEyebrow = "UP NEXT"
+    static let openPlan = "Open plan"
     static let noStops = "No stops yet"
     static let timeTBD = "Time TBD"
     static let nameLimit = 80
@@ -109,6 +111,24 @@ enum BytspotSurfaceCopy {
         let line = "\(typical ? "Typical" : "Estimated"): \(body)"
         guard isHonestGeneratedCopy(line) else { return nil }
         return line
+    }
+
+    /// The Live Activity's heading for its `phase`, which stays "Now" or "Next".
+    static func activityEyebrow(phase: String) -> String {
+        phase == "Now" ? happeningEyebrow : upNextEyebrow
+    }
+
+    /// "8:00 PM", with the day in front when it isn't today at the plan.
+    static func clock(_ date: Date, now: Date, timeZoneID: String?) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = timeZoneID.flatMap(TimeZone.init(identifier:)) ?? .current
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = formatter.timeZone
+        // 2 AM still belongs to tonight.
+        let isTonight = date.timeIntervalSince(now) < 12 * 3600
+        formatter.dateFormat = isTonight || calendar.isDate(date, inSameDayAs: now) ? "h:mm a" : "EEE h:mm a"
+        return formatter.string(from: date)
     }
 
     static func startTimeLabel(startsAt: Date?, timeZoneID: String?) -> String {
@@ -294,6 +314,8 @@ struct BytspotPlanActivityAttributes: ActivityAttributes {
         /// Already passed through `BytspotSurfaceCopy.busynessLine`, or nil
         /// when the app has no typical or estimated line to show.
         var busyness: String?
+        /// "Until 11:00 PM", "Then Dinner, about 8:00 PM", or nil when no time is known.
+        var schedule: String?
     }
 
     var planID: String

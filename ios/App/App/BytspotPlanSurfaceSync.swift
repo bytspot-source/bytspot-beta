@@ -90,13 +90,42 @@ enum BytspotPlanSurfacePolicy {
         let state = BytspotPlanActivityAttributes.ContentState(
             planName: planName(plan.title),
             phase: focus.phase,
-            stopTitle: focus.title,
+            stopTitle: placeName(focus.title, item: plan.items.first { $0.id == focus.itemID } ?? plan.items.first { $0.title == focus.title }),
             timing: drive.map { BytspotSurfaceCopy.timingLabel(minutes: $0.minutes, fromMaps: $0.fromMaps) },
             compactTiming: drive.map { BytspotSurfaceCopy.compactTiming(minutes: $0.minutes, fromMaps: $0.fromMaps) },
             friendsLabel: BytspotSurfaceCopy.friendsLabel(friends),
             friendsCount: friends,
-            busyness: busynessSummary.flatMap { BytspotSurfaceCopy.busynessLine($0, typical: busynessIsTypical) })
+            busyness: busynessSummary.flatMap { BytspotSurfaceCopy.busynessLine($0, typical: busynessIsTypical) },
+            schedule: schedule(plan: plan, itinerary: itinerary, focus: focus, now: now))
         return BytspotPlanActivityPresentation(planID: plan.id, state: state, staleAt: window.end)
+    }
+
+    /// A stop saved under its street address shows the place's name when the plan has one.
+    static func placeName(_ title: String, item: NativePlan.Item?) -> String {
+        guard title.first?.isNumber == true,
+              let name = item?.destination?.name.trimmingCharacters(in: .whitespacesAndNewlines),
+              !name.isEmpty, name.first?.isNumber == false else { return title }
+        return BytspotSurfaceCopy.clamped(name)
+    }
+
+    /// What the clock says next. A time nobody stated reads "about", and an end nobody set is left out.
+    private static func schedule(plan: NativePlan, itinerary: NativePlanItinerary?,
+                                 focus: (phase: String, title: String, itemID: String?), now: Date) -> String? {
+        func time(_ stop: NativePlanItinerary.Stop) -> String? {
+            guard let arrive = NativePlanTimelineDisplay.date(stop.arriveAt), arrive > now else { return nil }
+            let clock = BytspotSurfaceCopy.clock(arrive, now: now, timeZoneID: plan.timeZone)
+            return stop.timeSource == nil ? "about \(clock)" : clock
+        }
+        let stops = itinerary?.stops ?? []
+        if let index = stops.firstIndex(where: { $0.itemId == focus.itemID }) {
+            if focus.phase == "Next" {
+                if let at = time(stops[index]) { return at.prefix(1).uppercased() + at.dropFirst() }
+            } else if index + 1 < stops.count, let at = time(stops[index + 1]) {
+                return "Then \(BytspotSurfaceCopy.clamped(stops[index + 1].title, limit: 40)), \(at)"
+            }
+        }
+        guard let end = plan.endsAt.flatMap({ ISO8601DateFormatter.partyControlDate(from: $0) }), end > now else { return nil }
+        return "Until \(BytspotSurfaceCopy.clock(end, now: now, timeZoneID: plan.timeZone))"
     }
 
     static func drives(itinerary: NativePlanItinerary, legs: [String: NativePlanTimelineLeg]) -> [String: BytspotKnownDrive] {

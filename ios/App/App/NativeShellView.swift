@@ -26891,19 +26891,26 @@ private struct NativeConciergeSettingsSheet: View {
                 Section {
                     Toggle(isOn: Binding(get: { model.smarterAnswers }, set: { model.requestSmarterAnswers($0) })) {
                         VStack(alignment: .leading, spacing: 4) {
-                            Text(NativeConciergeSmarterAnswers.title).font(.headline)
-                            Text(NativeConciergeSmarterAnswers.disclosure).font(.footnote).foregroundColor(.secondary)
+                            Text(NativeConciergeSmarterAnswers.title).font(.headline).foregroundColor(NativeTheme.textPrimary)
+                            Text(NativeConciergeSmarterAnswers.disclosure).font(.footnote).foregroundColor(NativeTheme.textSecondary)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                     }
+                    .tint(NativeTheme.cyan)
                     .accessibilityIdentifier("native-concierge-smarter-answers")
                 } footer: {
                     Text("Off: Concierge understands your request with Bytspot's own search, and nothing is sent to an AI service.")
+                        .foregroundColor(NativeTheme.textSecondary)
                 }
-                Section("How Concierge uses your messages") {
-                    Text(privacyNotice).font(.footnote).fixedSize(horizontal: false, vertical: true)
+                .listRowBackground(NativePolish.elevatedSurface)
+                Section {
+                    Text(privacyNotice).font(.footnote).foregroundColor(NativeTheme.textPrimary).fixedSize(horizontal: false, vertical: true)
+                } header: {
+                    Text("How Concierge uses your messages").foregroundColor(NativeTheme.textSecondary)
                 }
+                .listRowBackground(NativePolish.elevatedSurface)
             }
+            .nativeStarfieldForm()
             .navigationTitle("Concierge")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
@@ -26917,6 +26924,7 @@ private struct NativeConciergeSettingsSheet: View {
             }
         }
         .navigationViewStyle(.stack)
+        .nativeStarfieldSheet()
     }
 }
 

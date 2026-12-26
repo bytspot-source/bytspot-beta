@@ -6240,7 +6240,7 @@ private struct NativeStarfieldForm: ViewModifier {
     }
 }
 
-private extension View {
+extension View {
     func nativeStarfieldForm() -> some View { modifier(NativeStarfieldForm()) }
 
     /// For the sheet around it: dark controls, Bytspot's accent, and its own sky.

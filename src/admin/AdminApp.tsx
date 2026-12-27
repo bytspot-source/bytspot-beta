@@ -274,30 +274,85 @@ const sendPromoPhoto = (promoId: string, file: File) => sendPhoto(`/admin/promos
 function SignIn({ onSignedIn }: { onSignedIn: () => void }) {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [challenge, setChallenge] = useState<{ id: string; sentTo: string } | null>(null);
+  const [code, setCode] = useState('');
+  const [note, setNote] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  const submit = async (event: FormEvent) => {
-    event.preventDefault();
-    setBusy(true); setError(null);
+  const run = async (work: () => Promise<void>, refused: string) => {
+    setBusy(true); setError(null); setNote(null);
     try {
-      const result = await trpc.auth.login.mutate({ email: email.trim(), password });
-      localStorage.setItem(TOKEN_KEY, result.token);
-      onSignedIn();
+      await work();
     } catch (err) {
-      setError((err as { data?: { code?: string } })?.data?.code === 'UNAUTHORIZED' ? 'Email or password is wrong.' : errorText(err));
+      setError((err as { data?: { code?: string } })?.data?.code === 'UNAUTHORIZED' ? refused : errorText(err));
     } finally {
       setBusy(false);
     }
   };
+  const startOver = () => { localStorage.removeItem(TOKEN_KEY); setChallenge(null); setCode(''); setError(null); setNote(null); };
+
+  /** Emails the code. False when the API does not ask for one. */
+  const sendCode = async (): Promise<boolean> => {
+    try {
+      const result = await trpc.admin.session.sendCode.mutate();
+      if (!result.required) return false;
+      setChallenge({ id: result.challengeId, sentTo: result.sentTo });
+      setCode('');
+      return true;
+    } catch (err) {
+      // An API from before the code step has no such call.
+      if ((err as { data?: { code?: string } })?.data?.code === 'NOT_FOUND') return false;
+      throw err;
+    }
+  };
+
+  const signIn = (event: FormEvent) => {
+    event.preventDefault();
+    void run(async () => {
+      const result = await trpc.auth.login.mutate({ email: email.trim(), password });
+      localStorage.setItem(TOKEN_KEY, result.token);
+      try {
+        if (!(await sendCode())) onSignedIn();
+        setPassword('');
+      } catch (err) {
+        localStorage.removeItem(TOKEN_KEY);
+        throw err;
+      }
+    }, 'Email or password is wrong.');
+  };
+  const verify = (event: FormEvent) => {
+    event.preventDefault();
+    if (!challenge) return;
+    void run(async () => {
+      const result = await trpc.admin.session.verify.mutate({ challengeId: challenge.id, code: code.trim() });
+      localStorage.setItem(TOKEN_KEY, result.token);
+      onSignedIn();
+    }, 'Sign in again.');
+  };
+
+  if (challenge) {
+    return (
+      <form onSubmit={verify} className="admin-signin">
+        <h1>Enter your code</h1>
+        <p className="admin-muted">We emailed a code to {challenge.sentTo}. It can take a minute to arrive.</p>
+        <input className={input} inputMode="numeric" autoComplete="one-time-code" autoFocus placeholder="Code" aria-label="Code" value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, ''))} />
+        {error && <p className="admin-warn" role="alert">{error}</p>}
+        {note && <p className="admin-small" role="status">{note}</p>}
+        <Button type="submit" disabled={busy || !code}>{busy ? 'Checking…' : 'Open Admin'}</Button>
+        <Button kind="quiet" disabled={busy} onClick={() => void run(async () => { await sendCode(); setNote('New code sent. Use the newest email.'); }, 'Sign in again.')}>Send a new code</Button>
+        <Button kind="quiet" disabled={busy} onClick={startOver}>Start over</Button>
+      </form>
+    );
+  }
 
   return (
-    <form onSubmit={submit} className="admin-signin">
+    <form onSubmit={signIn} className="admin-signin">
       <h1>Bytspot Admin</h1>
-      <p className="admin-muted">Sign in with your Bytspot account.</p>
+      <p className="admin-muted">Sign in with your Bytspot account. We'll email you a code to finish.</p>
       <input className={input} type="email" autoComplete="username" placeholder="Email" value={email} onChange={(e) => setEmail(e.target.value)} />
       <input className={input} type="password" autoComplete="current-password" placeholder="Password" value={password} onChange={(e) => setPassword(e.target.value)} />
-      {error && <p className="admin-warn">{error}</p>}
+      {error && <p className="admin-warn" role="alert">{error}</p>}
       <Button type="submit" disabled={busy || !email || !password}>{busy ? 'Signing in…' : 'Sign in'}</Button>
     </form>
   );

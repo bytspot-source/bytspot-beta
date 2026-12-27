@@ -140,6 +140,15 @@ export function PromosTab({ sendPhoto, errorText }: Tools) {
                 </label>
               </div>
             )}
+            {promo.state === 'ended' && (
+              <div className="admin-inline">
+                <button type="button" className="admin-button" disabled={busy}
+                  onClick={() => {
+                    if (!window.confirm(`Remove ${promo.title} at ${promo.venueName}? Its numbers leave this list too.`)) return;
+                    void run(async () => { await trpc.admin.promos.remove.mutate({ promoId: promo.id }); return `${promo.title} is removed.`; });
+                  }}>Remove</button>
+              </div>
+            )}
           </div>
         </section>
       ))}

@@ -370,6 +370,8 @@ final class NativeNavigationCoordinator: ObservableObject {
     @Published var requestedMapCenter: NativeLocationCoordinate?
     /// Set by an offer push or a `/requests` link; the shell opens My Requests.
     @Published var requestsRequested = false
+    /// Set by a friend push or a `/profile/network` link; the shell opens Network.
+    @Published var networkRequested = false
     /// Set by a feedback push or a `/feedback` link; the shell opens the feedback sheet.
     @Published var requestedFeedback: NativeFeedbackTarget?
     /// Set by `bytspot://payouts/host`, where Stripe onboarding sends a host back.
@@ -410,6 +412,7 @@ final class NativeNavigationCoordinator: ObservableObject {
         if path == "discover" || path.hasPrefix("venue/") || path.hasPrefix("v/") || path.hasPrefix("discover/") { requestedTab = .discover; return true }
         if path == "concierge" || path.hasPrefix("concierge/") { requestedTab = .concierge; return true }
         if path == "profile/notifications" { requestedTab = .home; requestedProfilePanel = .notifications; return true }
+        if path == "profile/network" { networkRequested = true; return true }
         if path == "profile/payment" { requestedTab = .home; requestedProfilePanel = .paymentMethods; return true }
         if path == "profile" || path.hasPrefix("profile/") { requestedTab = .home; requestedDestination = .profile; return true }
         if path == "access" { requestedTab = .home; requestedDestination = .accessWallet; return true }

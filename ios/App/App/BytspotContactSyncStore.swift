@@ -17,6 +17,34 @@ struct NativeFriendSuggestion: Identifiable, Equatable {
         if relationshipStatus == "invite_received" { return "Invited you" }
         return "Suggested from your contacts"
     }
+
+    /// `social.friends.list`, in name order.
+    static func friends(from response: Any) -> [NativeFriendSuggestion] {
+        NativeSocialCircle.rows(from: response, keys: ["friends"]).compactMap { value in
+            guard let row = value as? [String: Any], let userID = NativeSocialCircle.cleanValue(row["userId"]) else { return nil }
+            return NativeFriendSuggestion(userId: userID, name: NativeSocialCircle.cleanValue(row["name"]) ?? "Bytspot member", relationshipStatus: "connected", circleIDs: [])
+        }
+        .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+    }
+}
+
+/// Who a friend request goes to: a 6-character invite code, or an account ID.
+enum NativeFriendTarget: Equatable {
+    case code(String)
+    case account(String)
+
+    var type: String {
+        switch self {
+        case .code: return "inviteCode"
+        case .account: return "user"
+        }
+    }
+
+    var value: String {
+        switch self {
+        case .code(let value), .account(let value): return value
+        }
+    }
 }
 
 /// The link a member shares with people who are not on Bytspot yet. The web
@@ -41,7 +69,7 @@ enum NativeFriendInviteLink {
     }
 }
 
-/// Adding a friend needs only the other member's account ID; a circle is
+/// Adding a friend needs only the other member's invite code; a circle is
 /// optional and only groups friends for inviting together.
 enum NativeNetworkFriendPolicy {
     static func canAddFriend(relationship: String?) -> Bool {
@@ -65,10 +93,30 @@ enum NativeNetworkFriendPolicy {
         return id
     }
 
+    /// What was typed in the add field: a code in any letter case, or an
+    /// account ID shared from an older version of the app.
+    static func target(_ raw: String, ownCode: String?, ownID: String?) -> NativeFriendTarget? {
+        if NativePendingInviteCode.isValid(raw) {
+            let code = NativePendingInviteCode.normalized(raw)
+            return code == ownCode?.uppercased() ? nil : .code(code)
+        }
+        guard let id = cleanID(raw, ownID: ownID), id.count > NativePendingInviteCode.length else { return nil }
+        return .account(id)
+    }
+
+    /// What to say once the server has answered a request.
+    static func sentMessage(for invitation: NativeSocialInvitation) -> String {
+        switch invitation.status {
+        case "accepted": return "You're already connected with \(invitation.personName)."
+        case "declined": return "\(invitation.personName) declined your earlier request, so a new one wasn't sent. They can still add you."
+        default: return "Friend request sent to \(invitation.personName)."
+        }
+    }
+
     static func failureMessage(_ error: Error) -> String {
         guard case let BytspotAPIClient.APIError.server(_, body) = error else { return "Couldn't reach Bytspot. Try again." }
         if body.contains("NOT_FOUND") || body.localizedCaseInsensitiveContains("not found") {
-            return "No Bytspot member has that ID. Check it and try again."
+            return "No Bytspot member has that code. Check it and try again."
         }
         let said = NativePlanDemandFailure.serverMessage(in: body)
         return said.isEmpty ? "The friend request couldn't be sent. Try again." : said
@@ -101,6 +149,28 @@ enum NativeInviteShare {
         if let loaded { return shareItems(for: loaded) }
         if let fetched = try? await fetch() { return shareItems(for: fetched) }
         return NativeFriendInviteLink.shareItems(forUserID: userID)
+    }
+}
+
+/// What Network says after looking through contacts.
+enum NativeContactSyncNotice: Equatable {
+    case accessOff, failed, nobodyFound
+
+    static func notice(phase: BytspotContactSyncStore.SyncPhase, matches: Int) -> NativeContactSyncNotice? {
+        switch phase {
+        case .denied: return .accessOff
+        case .failed: return .failed
+        case .done: return matches == 0 ? .nobodyFound : nil
+        case .idle, .requesting, .syncing: return nil
+        }
+    }
+
+    var message: String {
+        switch self {
+        case .accessOff: return "Contacts access is off. Turn it on in Settings to find friends."
+        case .failed: return "Couldn't check your contacts. Try again in a little while."
+        case .nobodyFound: return "No matches yet. Someone shows up here when you both have each other's email saved and have both checked contacts. Adding them by code is faster."
+        }
     }
 }
 

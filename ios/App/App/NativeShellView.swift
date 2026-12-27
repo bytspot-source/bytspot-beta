@@ -355,7 +355,7 @@ struct BytspotNativeShellView: View {
     @State private var welcomeBannerText: String?
     @State private var welcomeBannerGeneration = 0
     @State private var showDisplayNamePrompt = false
-    @State private var networkResumeGeneration = 0
+    @State private var networkResumeRequested = false
     @State private var contextualDestination: NativeContextualDestination?
     @State private var pendingProfilePanel: NativeProfilePanel?
     @State private var pendingDiscoverFilter: String?
@@ -524,7 +524,8 @@ struct BytspotNativeShellView: View {
                         NativeProfileTabView(
                             initialPanel: pendingProfilePanel,
                             consumeInitialPanel: { pendingProfilePanel = nil },
-                            networkResumeGeneration: networkResumeGeneration,
+                            networkResumeRequested: networkResumeRequested,
+                            consumeNetworkResume: { networkResumeRequested = false },
                             requestNetworkAuthentication: { openNativeAuth(mode: .login, pendingIntent: .network) }
                         )
                     }
@@ -662,6 +663,13 @@ struct BytspotNativeShellView: View {
         .onReceive(navigation.$requestsRequested.filter { $0 }) { _ in
             navigation.requestsRequested = false
             showGuestRequests = true
+        }
+        // Signed out, this lands on Profile; Network opens once they sign in there.
+        .onReceive(navigation.$networkRequested.filter { $0 }) { _ in
+            navigation.networkRequested = false
+            contextualDestination = nil
+            selectedTab = .profile
+            networkResumeRequested = true
         }
         // Feedback belongs to an account, so a signed-out tap is dropped.
         .onReceive(navigation.$requestedFeedback.compactMap { $0 }) { target in
@@ -1009,7 +1017,7 @@ struct BytspotNativeShellView: View {
             forceHomeAfterSavePicksAuth()
         case .network:
             selectedTab = .profile
-            networkResumeGeneration += 1
+            networkResumeRequested = true
         }
     }
 
@@ -1376,12 +1384,13 @@ private struct BytspotNativeBottomTabBar: View {
 private struct NativeProfileTabView: View {
     let initialPanel: NativeProfilePanel?
     let consumeInitialPanel: () -> Void
-    let networkResumeGeneration: Int
+    let networkResumeRequested: Bool
+    let consumeNetworkResume: () -> Void
     let requestNetworkAuthentication: () -> Void
 
     var body: some View {
         ScrollView(showsIndicators: false) {
-            NativeProfileAccountView(initialPanel: initialPanel, consumeInitialPanel: consumeInitialPanel, networkResumeGeneration: networkResumeGeneration, requestNetworkAuthentication: requestNetworkAuthentication)
+            NativeProfileAccountView(initialPanel: initialPanel, consumeInitialPanel: consumeInitialPanel, networkResumeRequested: networkResumeRequested, consumeNetworkResume: consumeNetworkResume, requestNetworkAuthentication: requestNetworkAuthentication)
                 .padding(.horizontal, 16)
                 .padding(.top, 16)
                 .padding(.bottom, 112)
@@ -1428,7 +1437,7 @@ private struct NativeContextualDestinationView: View {
                             .navigationBarHidden(true)
                     } else {
                         ScrollView {
-                            NativeProfileAccountView(initialPanel: nil, consumeInitialPanel: consumeInitialProfilePanel, networkResumeGeneration: 0, requestNetworkAuthentication: requestNetworkAuthentication)
+                            NativeProfileAccountView(initialPanel: nil, consumeInitialPanel: consumeInitialProfilePanel, networkResumeRequested: false, consumeNetworkResume: {}, requestNetworkAuthentication: requestNetworkAuthentication)
                                 .environmentObject(sessionStore)
                                 .environmentObject(authCoordinator)
                                 .environmentObject(apiState)
@@ -2255,7 +2264,8 @@ private struct NativeProfileHeaderCard: View {
 private struct NativeProfileAccountView: View {
     let initialPanel: NativeProfilePanel?
     let consumeInitialPanel: () -> Void
-    let networkResumeGeneration: Int
+    let networkResumeRequested: Bool
+    let consumeNetworkResume: () -> Void
     let requestNetworkAuthentication: () -> Void
     @EnvironmentObject private var sessionStore: BytspotSessionStore
     @State private var activePanel: NativeProfilePanel?
@@ -2263,7 +2273,8 @@ private struct NativeProfileAccountView: View {
     @State private var socialCircleSnapshot: NativeSocialCircleSnapshot = .empty
     @State private var didConsumeInitialPanel = false
     @State private var didConsumeDirectSmokePanel = false
-    @State private var lastConsumedNetworkResumeGeneration = 0
+    @State private var friendCount = 0
+    @State private var friendRequestCount = 0
 
     static let menuSectionOrder: [NativeProfileMenuSectionKind] = [.account, .preferences, .appSettings, .safetyLegal]
 
@@ -2276,7 +2287,7 @@ private struct NativeProfileAccountView: View {
             NativeProfileIAHeader(title: "Account Essentials", subtitle: "Identity, payment, and vehicles used at arrival.")
             NativeProfileMenuGroup(section: .account, openPanel: { activePanel = $0 })
             NativeProfileIAHeader(title: "Network", subtitle: "Invite and connect without exposing private contact data.")
-            NativeProfileNetworkOverviewCard(sessionStore: sessionStore, socialCircleSnapshot: socialCircleSnapshot, openNetwork: { showNetworkHub = true })
+            NativeProfileNetworkOverviewCard(sessionStore: sessionStore, socialCircleSnapshot: socialCircleSnapshot, friendCount: friendCount, friendRequestCount: friendRequestCount, openNetwork: { showNetworkHub = true })
             NativeProfileMenuGroup(section: .preferences, openPanel: { activePanel = $0 })
             NativeProfileMenuGroup(section: .appSettings, openPanel: { activePanel = $0 })
             NativeProfileIAHeader(title: "Safety & Legal", subtitle: "Sensitive account actions are separated from everyday controls.")
@@ -2291,10 +2302,11 @@ private struct NativeProfileAccountView: View {
             openNetworkAfterAuthenticationIfNeeded()
         }
         .task(id: sessionStore.isAuthenticated) {
+            openNetworkAfterAuthenticationIfNeeded()
             await refreshSocialCircles()
             await NativeEmailVerificationState.shared.refresh(sessionStore: sessionStore)
         }
-        .onChange(of: networkResumeGeneration) { _ in
+        .onChange(of: networkResumeRequested) { _ in
             openNetworkAfterAuthenticationIfNeeded()
         }
         .sheet(item: $activePanel) { panel in
@@ -2307,7 +2319,7 @@ private struct NativeProfileAccountView: View {
                 sheet
             }
         }
-        .sheet(isPresented: $showNetworkHub) {
+        .sheet(isPresented: $showNetworkHub, onDismiss: { Task { await refreshSocialCircles() } }) {
             let hub = NativeNetworkHubView(initialCircleSnapshot: socialCircleSnapshot, requestAuthentication: requestNetworkAuthentication)
             if #available(iOS 16.0, *) { hub.presentationDetents([.large]).presentationDragIndicator(.visible) } else { hub }
         }
@@ -2325,8 +2337,8 @@ private struct NativeProfileAccountView: View {
     }
 
     private func openNetworkAfterAuthenticationIfNeeded() {
-        guard networkResumeGeneration > lastConsumedNetworkResumeGeneration, sessionStore.isAuthenticated else { return }
-        lastConsumedNetworkResumeGeneration = networkResumeGeneration
+        guard networkResumeRequested, sessionStore.isAuthenticated else { return }
+        consumeNetworkResume()
         showNetworkHub = true
     }
 
@@ -2348,10 +2360,14 @@ private struct NativeProfileAccountView: View {
         guard NativeMigrationConfig.isNativeRootEnabled else { return }
         guard sessionStore.isAuthenticated else {
             socialCircleSnapshot = .empty
+            friendCount = 0
+            friendRequestCount = 0
             return
         }
         let api = NativeProfileDataAPI(client: BytspotAPIClient(tokenProvider: { sessionStore.canAttachBearerToken ? sessionStore.token : nil }))
         socialCircleSnapshot = await api.listSocialCirclesViaRpc()
+        if let friends = try? await api.listFriendsViaRpc() { friendCount = friends.count }
+        if let invitations = try? await api.listSocialInvitationsViaRpc() { friendRequestCount = NativeSocialInvitation.awaitingAnswer(invitations).count }
     }
 }
 
@@ -4379,7 +4395,7 @@ enum NativeNotificationCopy {
     static let bookingsSubtitle = "Offers, bookings, refunds, and cancellations."
     /// Plan changes, party and plan reminders, and a busy next stop already
     /// use the server's `reminders` category.
-    static let reminders = "Party and Plan reminders, Plan changes, and a heads-up when you arrive or your next stop gets busy."
+    static let reminders = "Party and Plan reminders, Plan changes, friend requests, and a heads-up when you arrive or your next stop gets busy."
     static let vibeMatchesTitle = "Vibe matches"
     static let vibeMatchesSubtitle = "A heads-up when a new spot or party fits your vibes. Max 1 a day."
     static let emailsTitle = "Emails from Bytspot"
@@ -5341,9 +5357,10 @@ private struct NativeProfileEmailConfirmCard: View {
 }
 
 private struct NativeProfileNetworkOverviewCard: View {
-    @EnvironmentObject private var contactSyncStore: BytspotContactSyncStore
     let sessionStore: BytspotSessionStore
     let socialCircleSnapshot: NativeSocialCircleSnapshot
+    let friendCount: Int
+    let friendRequestCount: Int
     let openNetwork: () -> Void
 
     var body: some View {
@@ -5356,13 +5373,21 @@ private struct NativeProfileNetworkOverviewCard: View {
                 }
             }
             HStack(spacing: 0) {
-                NativeProfileStat(value: "\(contactSyncStore.suggestions.count)", label: "People")
+                NativeProfileStat(value: "\(friendCount)", label: friendCount == 1 ? "Friend" : "Friends")
                 Rectangle().fill(NativeProfileStyle.hairline).frame(width: 1, height: 25)
                 NativeProfileStat(value: "\(socialCircleSnapshot.groups.count)", label: "Circles")
             }
             Text(sessionStore.isAuthenticated ? "Circles make venue-to-group inviting instant without selecting the same people again." : "Sign in to load your private network.").font(.system(size: 11, weight: .semibold)).foregroundColor(NativeProfileStyle.muted)
             Button(action: openNetwork) {
-                HStack { Text("Open Network").font(.system(size: 14, weight: .black)); Spacer(); Image(systemName: "arrow.up.right").font(.system(size: 13, weight: .black)) }.foregroundColor(NativeProfileStyle.title).padding(.horizontal, 15).frame(height: 44).background(NativeProfileStyle.insetSurface).clipShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
+                HStack {
+                    Text("Open Network").font(.system(size: 14, weight: .black))
+                    Spacer()
+                    if friendRequestCount > 0 {
+                        Text(friendRequestCount == 1 ? "1 request" : "\(friendRequestCount) requests").font(.system(size: 11.5, weight: .black)).foregroundColor(.black)
+                            .padding(.horizontal, 9).frame(minHeight: 22).background(NativeTheme.orange).clipShape(Capsule())
+                            .accessibilityIdentifier("native-profile-network-requests")
+                    }
+                    Image(systemName: "arrow.up.right").font(.system(size: 13, weight: .black)) }.foregroundColor(NativeProfileStyle.title).padding(.horizontal, 15).frame(height: 44).background(NativeProfileStyle.insetSurface).clipShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
             }.buttonStyle(.plain)
         }
         .padding(NativeProfileStyle.cardPadding).nativeProfileCard(accent: NativeTheme.purple)
@@ -5399,8 +5424,9 @@ private struct NativeNetworkHubView: View {
     @State private var hiddenPeople = NativeSafetyHiddenSet()
     @State private var ownInvite: NativeInvite?
     @State private var inviteCodeCopied = false
-    @State private var friendIDQuery = ""
-    @State private var bytspotIDCopied = false
+    @State private var friendCodeQuery = ""
+    @State private var friends: [NativeFriendSuggestion] = []
+    @State private var friendToRemove: NativeFriendSuggestion?
     let requestAuthentication: () -> Void
 
     init(initialCircleSnapshot: NativeSocialCircleSnapshot, requestAuthentication: @escaping () -> Void) {
@@ -5438,6 +5464,11 @@ private struct NativeNetworkHubView: View {
         .accessibilityIdentifier("native-network-hub")
         .nativeSafetyActions($safetyAction, hidden: $hiddenPeople, sessionStore: sessionStore)
         .task(id: sessionStore.isAuthenticated) { await refreshNetwork() }
+        .confirmationDialog("Remove this friend?", isPresented: Binding(get: { friendToRemove != nil }, set: { if !$0 { friendToRemove = nil } }), titleVisibility: .visible, presenting: friendToRemove) { friend in
+            Button("Remove \(friend.name)", role: .destructive) { Task { await removeFriend(friend) } }
+        } message: { _ in
+            Text("You'll also leave each other's circles. They aren't told, and either of you can ask again.")
+        }
         .sheet(item: $hostedControlTarget) { target in
             NativePartyControlView(partyID: target.id).environmentObject(sessionStore)
         }
@@ -5620,6 +5651,10 @@ private struct NativeNetworkHubView: View {
         .accessibilityIdentifier("native-closed-room-recap-\(party.id)")
     }
 
+    private var awaitingCount: Int {
+        hiddenPeople.visible(NativeSocialInvitation.awaitingAnswer(invitations), id: \.personID).count
+    }
+
     private var segmentControl: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
@@ -5628,6 +5663,11 @@ private struct NativeNetworkHubView: View {
                         HStack(spacing: 6) {
                             Image(systemName: item.icon).font(.system(size: 12, weight: .bold))
                             Text(item.rawValue).font(.system(size: 13, weight: .bold)).lineLimit(1).fixedSize()
+                            if item == .invitations, awaitingCount > 0 {
+                                Text("\(awaitingCount)").font(.system(size: 10.5, weight: .black)).foregroundColor(.black)
+                                    .padding(.horizontal, 6).frame(minWidth: 18, minHeight: 18).background(NativeTheme.orange).clipShape(Capsule())
+                                    .accessibilityLabel("\(awaitingCount) waiting")
+                            }
                         }
                         .foregroundColor(segment == item ? .black : NativeProfileStyle.body)
                         .padding(.horizontal, 16)
@@ -5686,12 +5726,14 @@ private struct NativeNetworkHubView: View {
 
     private var peopleContent: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("Add friends from your contacts or by their Bytspot ID. Circles are optional groups for inviting several friends at once.").font(.system(size: 12.5, weight: .semibold)).foregroundColor(NativeProfileStyle.body)
+            Text("Add friends by their invite code or from your contacts. Circles are optional groups for inviting several friends at once.").font(.system(size: 12.5, weight: .semibold)).foregroundColor(NativeProfileStyle.body)
             if sessionStore.isAuthenticated {
                 NativeProfileEmailConfirmCard(sessionStore: sessionStore, compact: true)
-                addByIDRow
-                if let ownID = sessionStore.authenticatedUserID, !ownID.isEmpty { ownBytspotIDRow(ownID) }
+                invitationSection(title: "FRIEND REQUESTS", items: NativeSocialInvitation.awaitingAnswer(invitations))
+                friendsSection
+                addByCodeRow
                 Button(action: { Task { await contactSyncStore.syncDeviceContacts(sessionStore: sessionStore) } }) { NativeCTA(title: contactSyncStore.phase == .syncing ? "Syncing contacts…" : "Find people from contacts", color: NativeTheme.purple, foreground: .white) }.buttonStyle(.plain).disabled(isWorking || contactSyncStore.phase == .syncing || contactSyncStore.phase == .requesting)
+                contactNotice
                 if let ownInvite {
                     ownInviteCodeRow(ownInvite)
                     if let reward = NativeInviteShare.rewardLine(for: ownInvite) {
@@ -5705,22 +5747,25 @@ private struct NativeNetworkHubView: View {
                         .buttonStyle(.plain)
                         .accessibilityHint("Shares a link to join Bytspot.")
                         .accessibilityIdentifier("native-network-invite-friends")
+                    Text("Anyone who joins with your link or code becomes your friend here. You can remove them anytime.")
+                        .font(.system(size: 11, weight: .semibold)).foregroundColor(NativeProfileStyle.muted).fixedSize(horizontal: false, vertical: true)
                 }
                 TextField("Search people", text: $personQuery).textFieldStyle(.plain).padding(.horizontal, 12).frame(height: 42).background(NativeProfileStyle.insetSurface).clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                if contactSyncStore.suggestions.isEmpty {
-                    NativeProfileEmptyState(title: "No people found yet", subtitle: "Sync contacts to load current Bytspot suggestions.", icon: "person.2.slash.fill")
-                } else if filteredPeople.isEmpty {
-                    NativeProfileEmptyState(title: "No matching people", subtitle: "Try another name from your current suggestions.", icon: "magnifyingglass")
-                } else {
+                if friends.isEmpty && contactSyncStore.suggestions.isEmpty {
+                    NativeProfileEmptyState(title: "No friends yet", subtitle: "Add someone by code, check your contacts, or invite a friend.", icon: "person.2.slash.fill")
+                } else if filteredPeople.isEmpty && filteredFriends.isEmpty && !personQuery.isEmpty {
+                    NativeProfileEmptyState(title: "No matching people", subtitle: "Try another name.", icon: "magnifyingglass")
+                } else if !filteredPeople.isEmpty {
+                    networkSectionHeader("FROM YOUR CONTACTS")
                     ForEach(filteredPeople) { suggestion in
                         NativeNetworkSwipeToDeleteRow(enabled: NativeNetworkSwipePolicy.canDismissContact(), label: "Dismiss \(suggestion.name)") {
                             dismissContact(suggestion)
                         } content: {
                             personRow(suggestion)
                         }
+                        if selectedPersonID == suggestion.userId { personActions }
                     }
                 }
-                if selectedPersonID != nil { personActions }
             } else {
                 networkAuthenticationPrompt
             }
@@ -5777,59 +5822,62 @@ private struct NativeNetworkHubView: View {
                 }
                 networkAction(hasSelectedMembership ? "Added to circle" : "Add to circle", icon: hasSelectedMembership ? "checkmark" : "person.badge.plus", color: NativeTheme.emerald, requiresCircle: true, disabled: hasSelectedMembership) { Task { await addSelectedPersonToCircle() } }
             }
+            if let friend = friends.first(where: { $0.userId == selectedPersonID }) {
+                networkAction("Remove friend", icon: "person.badge.minus", color: NativeTheme.orange) { friendToRemove = friend }
+                    .accessibilityIdentifier("native-network-remove-friend")
+            }
         }.padding(13).background(NativePolish.elevatedSurface.opacity(0.72)).clipShape(RoundedRectangle(cornerRadius: 17, style: .continuous))
     }
 
     private var selectedPersonRelationship: String? {
         guard let personID = selectedPersonID else { return nil }
+        if friends.contains(where: { $0.userId == personID }) { return "connected" }
         return contactSyncStore.suggestions.first { $0.userId == personID }?.relationshipStatus
     }
 
-    private var addByIDRow: some View {
+    private var addByCodeRow: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
-                TextField("Add by Bytspot ID", text: $friendIDQuery)
-                    .textFieldStyle(.plain).textInputAutocapitalization(.never).disableAutocorrection(true)
-                    .padding(.horizontal, 12).frame(height: 42).background(NativeProfileStyle.insetSurface).clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                    .accessibilityIdentifier("native-network-add-by-id-field")
-                Button("Add") { Task { await addFriendByID() } }
-                    .font(.system(size: 13, weight: .black)).foregroundColor(.black).padding(.horizontal, 16).frame(height: 42).background(NativeTheme.cyan).clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                    .disabled(isWorking || NativeNetworkFriendPolicy.cleanID(friendIDQuery, ownID: sessionStore.authenticatedUserID) == nil)
-                    .accessibilityIdentifier("native-network-add-by-id")
+                TextField("Friend's invite code", text: $friendCodeQuery)
+                    .textFieldStyle(.plain).textInputAutocapitalization(.characters).disableAutocorrection(true)
+                    .padding(.horizontal, 12).frame(height: 44).background(NativeProfileStyle.insetSurface).clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .accessibilityIdentifier("native-network-add-by-code-field")
+                Button("Add") { Task { await addFriendByCode() } }
+                    .font(.system(size: 13, weight: .black)).foregroundColor(.black).padding(.horizontal, 16).frame(height: 44).background(NativeTheme.cyan).clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .disabled(isWorking || friendTarget == nil)
+                    .accessibilityIdentifier("native-network-add-by-code")
             }
-            Text("Ask a friend for the ID under Your Bytspot ID on their People screen.")
+            Text("Ask a friend for their 6-character invite code. It's on their Network screen.")
                 .font(.system(size: 11, weight: .semibold)).foregroundColor(NativeProfileStyle.muted)
         }
     }
 
-    private func ownBytspotIDRow(_ ownID: String) -> some View {
-        HStack(spacing: 10) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Your Bytspot ID").font(.system(size: 10.5, weight: .black)).foregroundColor(NativeProfileStyle.muted)
-                Text(ownID).font(.system(size: 12.5, weight: .bold, design: .monospaced)).foregroundColor(NativeProfileStyle.title).lineLimit(1).truncationMode(.middle)
-                    .textSelection(.enabled)
-            }
-            Spacer(minLength: 8)
-            Button(action: {
-                UIPasteboard.general.string = ownID
-                nativeImpactLight()
-                bytspotIDCopied = true
-                Task {
-                    try? await Task.sleep(nanoseconds: 2_000_000_000)
-                    bytspotIDCopied = false
+    private var friendTarget: NativeFriendTarget? {
+        NativeNetworkFriendPolicy.target(friendCodeQuery, ownCode: ownInvite?.code, ownID: sessionStore.authenticatedUserID)
+    }
+
+    @ViewBuilder private var contactNotice: some View {
+        if let notice = NativeContactSyncNotice.notice(phase: contactSyncStore.phase, matches: contactSyncStore.suggestions.count) {
+            VStack(alignment: .leading, spacing: 8) {
+                Text(notice.message).font(.system(size: 12.5, weight: .semibold)).foregroundColor(NativeProfileStyle.body).fixedSize(horizontal: false, vertical: true)
+                if notice == .accessOff {
+                    networkAction("Open Settings", icon: "gearshape.fill", color: NativeTheme.purple) {
+                        if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+                    }
                 }
-            }) {
-                Label(bytspotIDCopied ? "Copied" : "Copy", systemImage: bytspotIDCopied ? "checkmark" : "doc.on.doc")
-                    .font(.system(size: 12.5, weight: .black)).foregroundColor(NativeTheme.cyan)
-                    .padding(.horizontal, 12).frame(minHeight: 44)
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel(bytspotIDCopied ? "Bytspot ID copied" : "Copy your Bytspot ID")
-            .accessibilityIdentifier("native-network-own-id-copy")
+            .accessibilityIdentifier("native-network-contacts-notice")
         }
-        .padding(.leading, 14).padding(.trailing, 4)
-        .background(NativeProfileStyle.insetSurface)
-        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+    }
+
+    @ViewBuilder private var friendsSection: some View {
+        if !friends.isEmpty {
+            networkSectionHeader("FRIENDS", count: friends.count)
+            ForEach(filteredFriends) { friend in
+                personRow(friend)
+                if selectedPersonID == friend.userId { personActions }
+            }
+        }
     }
 
     private var circlesContent: some View {
@@ -6097,7 +6145,13 @@ private struct NativeNetworkHubView: View {
 
     private var filteredPeople: [NativeFriendSuggestion] {
         let query = personQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-        let visible = hiddenPeople.visible(contactSyncStore.suggestions, id: \.userId).filter { !dismissedContactIDs.contains($0.userId) }
+        let shownAbove = Set(friends.map(\.userId)).union(NativeSocialInvitation.awaitingAnswer(invitations).map(\.personID))
+        let visible = hiddenPeople.visible(contactSyncStore.suggestions, id: \.userId).filter { !dismissedContactIDs.contains($0.userId) && !shownAbove.contains($0.userId) }
+        return query.isEmpty ? visible : visible.filter { $0.name.localizedCaseInsensitiveContains(query) }
+    }
+    private var filteredFriends: [NativeFriendSuggestion] {
+        let query = personQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        let visible = hiddenPeople.visible(friends, id: \.userId)
         return query.isEmpty ? visible : visible.filter { $0.name.localizedCaseInsensitiveContains(query) }
     }
     private var selectedCircleName: String? { circleSnapshot.groups.first { $0.id == selectedCircleID }?.name }
@@ -6161,14 +6215,34 @@ private struct NativeNetworkHubView: View {
 
     private func refreshNetwork() async {
         dismissedContactIDs = NativeNetworkDismissedContacts.load(userID: sessionStore.authenticatedUserID)
-        guard sessionStore.isAuthenticated else { ownInvite = nil; circleSnapshot = .empty; invitations = []; peopleMetPartyID = nil; peopleMetOptedIn = false; peopleMetPeople = []; hostedParties = []; closedParties = []; attendedRooms = []; showingClosedRooms = false; roomStatusMessage = ""; return }
+        guard sessionStore.isAuthenticated else { ownInvite = nil; circleSnapshot = .empty; invitations = []; friends = []; peopleMetPartyID = nil; peopleMetOptedIn = false; peopleMetPeople = []; hostedParties = []; closedParties = []; attendedRooms = []; showingClosedRooms = false; roomStatusMessage = ""; return }
         await contactSyncStore.refresh(sessionStore: sessionStore)
         ownInvite = try? await inviteAPI.invite()
         circleSnapshot = await api.listSocialCirclesViaRpc()
         invitations = (try? await api.listSocialInvitationsViaRpc()) ?? []
+        await refreshFriends()
         if selectedCircleID == nil { selectedCircleID = circleSnapshot.groups.first?.id }
         await refreshHostedRooms()
         await loadAttendedRooms()
+    }
+
+    private func refreshFriends() async {
+        if let loaded = try? await api.listFriendsViaRpc() { friends = loaded }
+    }
+
+    private func removeFriend(_ friend: NativeFriendSuggestion) async {
+        isWorking = true; defer { isWorking = false }
+        do {
+            try await api.removeFriendViaRpc(userID: friend.userId)
+            friends.removeAll { $0.userId == friend.userId }
+            invitations.removeAll { $0.personID == friend.userId }
+            if selectedPersonID == friend.userId { selectedPersonID = nil }
+            statusMessage = "\(friend.name) removed."
+            circleSnapshot = await api.listSocialCirclesViaRpc()
+            await contactSyncStore.refresh(sessionStore: sessionStore)
+        } catch {
+            statusMessage = "\(friend.name) couldn't be removed. Try again."
+        }
     }
 
     private func refreshHostedRooms() async {
@@ -6236,26 +6310,26 @@ private struct NativeNetworkHubView: View {
 
     private func sendSelectedInvitation() async {
         guard let personID = selectedPersonID else { statusMessage = "Select a person first."; return }
-        await sendFriendInvitation(to: personID, circleID: hasSelectedMembership ? selectedCircleID : nil)
+        await sendFriendInvitation(to: .account(personID), circleID: hasSelectedMembership ? selectedCircleID : nil)
     }
 
-    private func addFriendByID() async {
-        guard let personID = NativeNetworkFriendPolicy.cleanID(friendIDQuery, ownID: sessionStore.authenticatedUserID) else {
-            statusMessage = "Enter your friend's Bytspot ID."
+    private func addFriendByCode() async {
+        guard let target = friendTarget else {
+            statusMessage = "Enter your friend's invite code."
             return
         }
-        if await sendFriendInvitation(to: personID, circleID: nil) { friendIDQuery = "" }
+        if await sendFriendInvitation(to: target, circleID: nil) { friendCodeQuery = "" }
     }
 
     /// A circle is optional: the friend invitation stands on its own.
     @discardableResult
-    private func sendFriendInvitation(to personID: String, circleID: String?) async -> Bool {
+    private func sendFriendInvitation(to target: NativeFriendTarget, circleID: String?) async -> Bool {
         isWorking = true; defer { isWorking = false }
         do {
-            if let invitation = try await api.sendSocialInvitationViaRpc(userID: personID, circleID: circleID) {
+            if let invitation = try await api.sendSocialInvitationViaRpc(to: target, circleID: circleID) {
                 invitations.removeAll { $0.id == invitation.id }
                 invitations.insert(invitation, at: 0)
-                statusMessage = invitation.status == "accepted" ? "You're already connected with \(invitation.personName)." : "Friend request sent to \(invitation.personName)."
+                statusMessage = NativeNetworkFriendPolicy.sentMessage(for: invitation)
             } else {
                 statusMessage = "Friend request sent."
             }
@@ -6270,7 +6344,7 @@ private struct NativeNetworkHubView: View {
 
     private func respond(to invitation: NativeSocialInvitation, response: String) async {
         isWorking = true; defer { isWorking = false }
-        do { try await api.respondToSocialInvitationViaRpc(id: invitation.id, response: response); invitations = try await api.listSocialInvitationsViaRpc(); statusMessage = response == "accepted" ? "Invitation accepted." : "Invitation declined." } catch { statusMessage = "The invitation response couldn't be saved." }
+        do { try await api.respondToSocialInvitationViaRpc(id: invitation.id, response: response); invitations = try await api.listSocialInvitationsViaRpc(); await refreshFriends(); statusMessage = response == "accepted" ? "You and \(invitation.personName) are now friends." : "Invitation declined." } catch { statusMessage = "The invitation response couldn't be saved." }
     }
 
     private func deleteHostedRoom(_ party: NativeHostedParty) async {

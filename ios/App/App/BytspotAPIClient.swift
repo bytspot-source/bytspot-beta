@@ -1518,6 +1518,11 @@ struct NativeSocialInvitation: Equatable, Identifiable {
         return NativeSocialInvitation(id: id, direction: direction, status: NativeSocialCircle.cleanValue(row["status"])?.lowercased() ?? "pending", personID: personID, personName: NativeSocialCircle.cleanValue(person["name"] ?? person["displayName"]) ?? "Bytspot member", circleID: NativeSocialCircle.cleanValue(row["groupId"] ?? row["circleId"] ?? circle?["id"]), circleName: NativeSocialCircle.cleanValue(row["groupName"] ?? row["circleName"] ?? circle?["name"]))
     }
 
+    /// Requests waiting for this member's answer.
+    static func awaitingAnswer(_ invitations: [NativeSocialInvitation]) -> [NativeSocialInvitation] {
+        invitations.filter { $0.direction == "incoming" && $0.status == "pending" }
+    }
+
     static func normalizeList(_ response: Any) -> [NativeSocialInvitation] {
         if let single = normalize(response) { return [single] }
         return NativeSocialCircle.rows(from: response, keys: ["invites", "invitations", "items"]).compactMap(normalize)
@@ -3042,6 +3047,8 @@ enum NativeLiveContentV2Contract {
     static let socialInvitesListRoute = "/trpc/social.invites.list"
     static let socialInvitesRespondRoute = "/trpc/social.invites.respond"
     static let socialInvitesCancelRoute = "/trpc/social.invites.cancel"
+    static let socialFriendsListRoute = "/trpc/social.friends.list"
+    static let socialFriendsRemoveRoute = "/trpc/social.friends.remove"
     static let socialPeopleMetOptInRoute = "/trpc/social.peopleMet.optIn"
     static let socialPeopleMetOptOutRoute = "/trpc/social.peopleMet.optOut"
     static let socialPeopleMetStatusRoute = "/trpc/social.peopleMet.status"
@@ -3856,8 +3863,21 @@ struct NativeProfileDataAPI {
         return NativeSocialInvitation.normalizeList(response)
     }
 
+    func listFriendsViaRpc() async throws -> [NativeFriendSuggestion] {
+        let response = try await client.trpcQueryPayload(path: NativeLiveContentV2Contract.socialFriendsListRoute, input: ["surface": "network"])
+        return NativeFriendSuggestion.friends(from: response)
+    }
+
+    func removeFriendViaRpc(userID: String) async throws {
+        _ = try await client.trpcPayload(path: NativeLiveContentV2Contract.socialFriendsRemoveRoute, method: "POST", input: ["userId": userID, "surface": "network"])
+    }
+
     func sendSocialInvitationViaRpc(userID: String, circleID: String?) async throws -> NativeSocialInvitation? {
-        var input: [String: Any] = ["targetType": "user", "targetValue": userID, "surface": "network"]
+        try await sendSocialInvitationViaRpc(to: .account(userID), circleID: circleID)
+    }
+
+    func sendSocialInvitationViaRpc(to target: NativeFriendTarget, circleID: String?) async throws -> NativeSocialInvitation? {
+        var input: [String: Any] = ["targetType": target.type, "targetValue": target.value, "surface": "network"]
         if let circleID { input["groupId"] = circleID }
         let response = try await client.trpcPayload(path: NativeLiveContentV2Contract.socialInvitesCreateRoute, method: "POST", input: input)
         return NativeSocialInvitation.normalize(response) ?? NativeSocialInvitation.normalizeList(response).first

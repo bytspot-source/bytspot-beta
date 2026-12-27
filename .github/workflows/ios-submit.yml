@@ -20,8 +20,9 @@ concurrency:
 
 jobs:
   submit:
-    runs-on: macos-15
-    timeout-minutes: 20
+    # Apple-silicon runners are often short and the job is dropped after 15 minutes.
+    runs-on: macos-15-intel
+    timeout-minutes: 45
     env:
       LANG: en_US.UTF-8
 

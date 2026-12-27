@@ -4009,8 +4009,62 @@ final class NativeProfileDataAPITests: XCTestCase {
         XCTAssertNil(NativeNetworkFriendPolicy.cleanID("a/b", ownID: nil))
 
         let missing = BytspotAPIClient.APIError.server(status: 404, body: #"{"error":{"message":"That member was not found.","data":{"code":"NOT_FOUND"}}}"#)
-        XCTAssertEqual(NativeNetworkFriendPolicy.failureMessage(missing), "No Bytspot member has that ID. Check it and try again.")
+        XCTAssertEqual(NativeNetworkFriendPolicy.failureMessage(missing), "No Bytspot member has that code. Check it and try again.")
         XCTAssertEqual(NativeNetworkFriendPolicy.failureMessage(URLError(.notConnectedToInternet)), "Couldn't reach Bytspot. Try again.")
+    }
+
+    func testAFriendIsAddedByInviteCodeInAnyLetterCase() {
+        let target = { (raw: String) in NativeNetworkFriendPolicy.target(raw, ownCode: "MYCDE2", ownID: "usr_ama") }
+        XCTAssertEqual(target(" ama7k2 "), .code("AMA7K2"))
+        XCTAssertNil(target("mycde2"), "you can't add yourself")
+        XCTAssertNil(target("ama7"), "an unfinished code is not an account ID")
+        XCTAssertNil(target("AMA0K1"), "codes never use 0 or 1")
+        XCTAssertNil(target(""))
+        // IDs shared from an older version of the app still work.
+        XCTAssertEqual(target("cmh3x9k2p0001"), .account("cmh3x9k2p0001"))
+        XCTAssertNil(target("usr_ama"))
+        XCTAssertEqual(NativeFriendTarget.code("AMA7K2").type, "inviteCode")
+        XCTAssertEqual(NativeFriendTarget.account("cmh3x9k2p0001").type, "user")
+    }
+
+    func testAnAnsweredFriendRequestSaysWhatHappened() {
+        func message(_ status: String) -> String {
+            NativeNetworkFriendPolicy.sentMessage(for: NativeSocialInvitation(id: "i", direction: "outgoing", status: status, personID: "p", personName: "Kofi"))
+        }
+        XCTAssertEqual(message("pending"), "Friend request sent to Kofi.")
+        XCTAssertEqual(message("accepted"), "You're already connected with Kofi.")
+        XCTAssertTrue(message("declined").contains("wasn't sent"))
+    }
+
+    func testFriendsAndWaitingRequestsComeFromTheServerRows() {
+        let friends = NativeFriendSuggestion.friends(from: ["friends": [["userId": "2", "name": "Nia"], ["userId": "1", "name": "ama"], ["name": "No id"]]])
+        XCTAssertEqual(friends.map(\.name), ["ama", "Nia"])
+        XCTAssertTrue(friends.allSatisfy { $0.relationshipStatus == "connected" })
+
+        let row = { (id: String, direction: String, status: String) in
+            NativeSocialInvitation(id: id, direction: direction, status: status, personID: id, personName: id)
+        }
+        let waiting = NativeSocialInvitation.awaitingAnswer([row("a", "incoming", "pending"), row("b", "outgoing", "pending"), row("c", "incoming", "accepted")])
+        XCTAssertEqual(waiting.map(\.id), ["a"])
+    }
+
+    func testNetworkSaysWhyContactsFoundNobody() {
+        XCTAssertEqual(NativeContactSyncNotice.notice(phase: .denied, matches: 0), .accessOff)
+        XCTAssertEqual(NativeContactSyncNotice.notice(phase: .failed, matches: 3), .failed)
+        XCTAssertEqual(NativeContactSyncNotice.notice(phase: .done, matches: 0), .nobodyFound)
+        XCTAssertNil(NativeContactSyncNotice.notice(phase: .done, matches: 1))
+        XCTAssertNil(NativeContactSyncNotice.notice(phase: .syncing, matches: 0))
+    }
+
+    @MainActor
+    func testAFriendPushOpensNetwork() throws {
+        for link in ["https://bytspot.app/profile/network", "bytspot://profile/network"] {
+            let coordinator = NativeNavigationCoordinator()
+            let url = try XCTUnwrap(NativePushURLPolicy.routeURL(from: ["url": link]))
+            XCTAssertTrue(coordinator.handle(url: url), link)
+            XCTAssertTrue(coordinator.networkRequested, link)
+            XCTAssertNil(coordinator.requestedDestination, link)
+        }
     }
 
     func testASignInThatDidNotRestoreClearsAnyStaleMarker() {

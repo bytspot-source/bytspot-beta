@@ -8051,7 +8051,7 @@ private struct NativeHomeDashboardView: View {
     }
 
     @ViewBuilder private var paceSection: some View {
-        let paces = NativeHomePace.visible(now: headerNow, featured: featuredService, hasThingsToSee: !thingsToSee.isEmpty)
+        let paces = NativeHomePace.visible(now: headerNow, hasThingsToSee: !thingsToSee.isEmpty)
         if !paces.isEmpty {
             NativeHomePaceRow(paces: paces, choose: choosePace)
                 .accessibilityIdentifier("native-home-pick-your-pace")
@@ -26800,7 +26800,7 @@ enum NativeHomeFeature: Equatable {
 }
 
 /// "Pick your pace": Fresh air in daylight when there is something to see
-/// nearby, and After hours in the evening.
+/// nearby, and After hours from 5 PM until 2 AM.
 enum NativeHomePace: String, CaseIterable, Identifiable {
     case freshAir, afterHours
     var id: String { rawValue }
@@ -26829,12 +26829,12 @@ enum NativeHomePace: String, CaseIterable, Identifiable {
         }
     }
 
-    static func visible(now: Date, featured: NativeHomeFeature?, hasThingsToSee: Bool, calendar: Calendar = .current) -> [NativeHomePace] {
+    static func visible(now: Date, hasThingsToSee: Bool, calendar: Calendar = .current) -> [NativeHomePace] {
         let minute = minuteOfDay(now, calendar: calendar)
         return allCases.filter { pace in
             switch pace {
             case .freshAir: return hasThingsToSee && (420..<1140).contains(minute)
-            case .afterHours: return (1020..<1320).contains(minute) && featured != .plan(.night)
+            case .afterHours: return minute >= 1020 || minute < 120
             }
         }
     }

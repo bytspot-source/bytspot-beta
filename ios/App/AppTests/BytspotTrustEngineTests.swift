@@ -7408,10 +7408,15 @@ final class NativeAuthLaunchInputTests: XCTestCase {
             XCTAssertFalse(tile.template.title.isEmpty || tile.template.intent.isEmpty, tile.rawValue)
         }
 
-        XCTAssertEqual(NativeHomePace.visible(now: at(12), featured: .plan(.lunch), hasThingsToSee: true, calendar: calendar), [.freshAir])
-        XCTAssertEqual(NativeHomePace.visible(now: at(12), featured: .plan(.lunch), hasThingsToSee: false, calendar: calendar), [])
-        XCTAssertEqual(NativeHomePace.visible(now: at(18, 30), featured: .plan(.dinner), hasThingsToSee: true, calendar: calendar), [.freshAir, .afterHours])
-        XCTAssertEqual(NativeHomePace.visible(now: at(23), featured: .plan(.night), hasThingsToSee: true, calendar: calendar), [])
+        XCTAssertEqual(NativeHomePace.visible(now: at(12), hasThingsToSee: true, calendar: calendar), [.freshAir])
+        XCTAssertEqual(NativeHomePace.visible(now: at(12), hasThingsToSee: false, calendar: calendar), [])
+        XCTAssertEqual(NativeHomePace.visible(now: at(18, 30), hasThingsToSee: true, calendar: calendar), [.freshAir, .afterHours])
+        for (hour, minute) in [(17, 0), (21, 59), (22, 0), (23, 30), (0, 0), (1, 59)] {
+            XCTAssertTrue(NativeHomePace.visible(now: at(hour, minute), hasThingsToSee: true, calendar: calendar).contains(.afterHours), "\(hour):\(minute)")
+        }
+        for (hour, minute) in [(2, 0), (5, 0), (16, 59)] {
+            XCTAssertFalse(NativeHomePace.visible(now: at(hour, minute), hasThingsToSee: true, calendar: calendar).contains(.afterHours), "\(hour):\(minute)")
+        }
 
         func place(_ id: String, _ category: String) -> NativeRecommendedPlace {
             NativeRecommendedPlace(id: id, isBytspotVenue: false, googlePlaceID: nil, name: id, address: "Atlanta", latitude: 33.785, longitude: -84.373, category: category, rating: nil, isOpen: nil, photoURL: nil, crowd: nil, reasons: [])

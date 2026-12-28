@@ -32,6 +32,11 @@ final class NativeVenuePromosTests: XCTestCase {
         XCTAssertEqual(NativePromos.badge(promo(), now: try at("2027-01-16T04:00:00Z")), "DJ now")
     }
 
+    func testATypeAddedLaterStillReads() {
+        XCTAssertEqual(NativePromos.kindLabel("event"), "Event")
+        XCTAssertEqual(NativePromos.kindLabel("something_new"), "Tonight")
+    }
+
     func testEndedAndFarPromosAreLeftOut() throws {
         let list = [promo("on"), promo("ended", end: "2027-01-16T03:30:00.000Z"), promo("far", lat: 40.7, lng: -74.0), promo("bad", end: "soon")]
         let now = try at("2027-01-16T04:00:00Z")

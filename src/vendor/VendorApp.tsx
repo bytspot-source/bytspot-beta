@@ -23,6 +23,7 @@ import { SeatsView } from './SeatsView';
 import { BusinessView, SettingsView } from './BusinessView';
 import { AnalyticsView, EarningsView, PayoutsView } from './MoneyViews';
 import { BookingsView, HomeView, ScannerView } from './BookingsView';
+import { ActivitiesView } from './ActivitiesView';
 import { PatchesView } from './PatchesView';
 import { BandsView } from './BandsView';
 import { TicketsView } from './TicketsView';
@@ -761,7 +762,7 @@ function VendorConsole({
 
 const SETUP_TAB: VendorNavItem = { id: 'setup', label: 'Setup', icon: 'checklist' };
 
-const BUILT_VIEWS = ['home', 'bookings', 'earnings', 'scanner', 'patches', 'bands', 'tickets', 'parties', 'partnerships', 'bookables', 'availability', 'demand', 'locations', 'staff', 'webhooks', 'business', 'analytics', 'payouts', 'settings'];
+const BUILT_VIEWS = ['home', 'bookings', 'earnings', 'scanner', 'activities', 'patches', 'bands', 'tickets', 'parties', 'partnerships', 'bookables', 'availability', 'demand', 'locations', 'staff', 'webhooks', 'business', 'analytics', 'payouts', 'settings'];
 
 function ConsoleShell({
   session,
@@ -833,7 +834,8 @@ function ConsoleShell({
         <button type="button" className="vendor-chip" onClick={onSignOut}>
           Sign out
         </button>
-        {withheld.length > 0 ? (
+        {/* Activities are open before a business can sell, so "cannot publish" would be untrue there. */}
+        {withheld.length > 0 && current !== 'activities' ? (
           <p className="vendor-muted">
             Business is {session.seller.state.toLowerCase()}, so this seat cannot {withheld.join(', ').toLowerCase()}.
           </p>
@@ -884,6 +886,7 @@ function ConsoleShell({
             {current === 'bookings' ? <BookingsView session={session} transport={consoleApi} /> : null}
             {current === 'earnings' ? <EarningsView transport={consoleApi} /> : null}
             {current === 'scanner' ? <ScannerView session={session} transport={consoleApi} /> : null}
+            {current === 'activities' ? <ActivitiesView transport={consoleApi} /> : null}
             {current === 'patches' || current === 'partnerships' ? (
               <PatchesView
                 key={current}

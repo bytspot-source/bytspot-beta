@@ -3,10 +3,10 @@ export type PromoAction = keyof typeof PROMO_ACTION_LABELS;
 export type PromoDraft = {
   id?: string; venueId: string; venueName: string; kind: string; title: string; details: string;
   /** datetime-local values, in this computer's time. */
-  starts: string; ends: string; action: PromoAction; actionUrl: string;
+  starts: string; ends: string; action: PromoAction; actionUrl: string; repeats: boolean;
 };
 export type PromoSave = {
-  id?: string; venueId: string; kind: string; title: string; details?: string; startsAt: string; endsAt: string; action: PromoAction; actionUrl?: string;
+  id?: string; venueId: string; kind: string; title: string; details?: string; startsAt: string; endsAt: string; action: PromoAction; actionUrl?: string; repeats: boolean;
 };
 
 /** An ISO time as a datetime-local value. */
@@ -31,7 +31,7 @@ export function promoSave(draft: PromoDraft, now: Date): { value: PromoSave } | 
   return { value: {
     ...(draft.id ? { id: draft.id } : {}), venueId: draft.venueId, kind: draft.kind, title: draft.title.trim(),
     ...(draft.details.trim() ? { details: draft.details.trim() } : {}),
-    startsAt: start.toISOString(), endsAt: end.toISOString(), action: draft.action,
+    startsAt: start.toISOString(), endsAt: end.toISOString(), action: draft.action, repeats: draft.repeats,
     ...(needsLink ? { actionUrl: draft.actionUrl.trim() } : {}),
   } };
 }

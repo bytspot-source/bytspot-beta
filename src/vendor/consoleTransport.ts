@@ -333,7 +333,60 @@ export interface PartyTableDraft {
   quantity: number;
 }
 
+/** 'pending' waits for Bytspot's approval, and 'rejected' carries the reason. */
+export type ActivityState = 'pending' | 'live' | 'paused' | 'rejected' | 'ended';
+export type ActivityAction = 'none' | 'rsvp' | 'tickets' | 'table';
+
+/** What is on at one of the business's places, once or every week. */
+export interface Activity {
+  id: string;
+  /** Missing once Bytspot has unlinked the place. */
+  locationId?: string;
+  place: string;
+  kind: string;
+  title: string;
+  details?: string;
+  /** Its next date and times, at the place. */
+  date: string;
+  startTime: string;
+  endTime: string;
+  startsAt: string;
+  endsAt: string;
+  timeZone: string;
+  repeatsUntil?: string;
+  action: ActivityAction;
+  actionUrl?: string;
+  photoUrl?: string;
+  state: ActivityState;
+  reviewNote?: string;
+}
+
+export interface Activities {
+  activities: Activity[];
+  /** The places Bytspot has linked to a listing, which are the ones that can post. */
+  places: { id: string; name: string }[];
+}
+
+export interface ActivityDraft {
+  locationId: string;
+  kind: string;
+  title: string;
+  details: string;
+  date: string;
+  startTime: string;
+  endTime: string;
+  repeats: boolean;
+  action: ActivityAction;
+  actionUrl: string;
+  /** A data URI, when a photo was picked. */
+  photo?: string;
+}
+
 export interface ConsoleTransport {
+  activities: () => Promise<SetupResult<Activities>>;
+  createActivity: (draft: ActivityDraft) => Promise<SetupResult<Activity>>;
+  editActivity: (id: string, draft: ActivityDraft) => Promise<SetupResult<Activity>>;
+  removeActivity: (id: string) => Promise<SetupResult<true>>;
   patches: (kind: PatchKind) => Promise<SetupResult<Patch[]>>;
   createPatch: (draft: PatchDraft) => Promise<SetupResult<Patch>>;
   archivePatch: (id: string, kind: PatchKind) => Promise<SetupResult<true>>;
@@ -611,6 +664,59 @@ export function ticketDraftProblems(draft: TicketDraft): string[] {
   return problems;
 }
 
+const ACTIVITY_STATES: ActivityState[] = ['pending', 'live', 'paused', 'rejected', 'ended'];
+const ACTIVITY_ACTIONS: ActivityAction[] = ['none', 'rsvp', 'tickets', 'table'];
+
+/** Undefined for an activity without an id or readable times. */
+export function reviveActivity(json: Json): Activity | undefined {
+  const some = (value: unknown) => str(value) || undefined;
+  if (!str(json.id) || !date(json.startsAt) || !date(json.endsAt)) return undefined;
+  const state = str(json.state) as ActivityState;
+  const action = str(json.action) as ActivityAction;
+  return {
+    id: str(json.id),
+    locationId: some(json.locationId),
+    place: str(json.place),
+    kind: str(json.kind),
+    title: str(json.title) || 'Activity',
+    details: some(json.details),
+    date: str(json.date),
+    startTime: str(json.startTime),
+    endTime: str(json.endTime),
+    startsAt: str(json.startsAt),
+    endsAt: str(json.endsAt),
+    timeZone: str(json.timezone) || 'America/New_York',
+    repeatsUntil: date(json.repeatsUntil) ? str(json.repeatsUntil) : undefined,
+    action: ACTIVITY_ACTIONS.includes(action) ? action : 'none',
+    actionUrl: some(json.actionUrl),
+    photoUrl: /^https:\/\//.test(str(json.photoUrl)) ? str(json.photoUrl) : undefined,
+    state: ACTIVITY_STATES.includes(state) ? state : 'pending',
+    reviewNote: some(json.reviewNote),
+  };
+}
+
+export function reviveActivities(json: Json): Activities {
+  const rows = Array.isArray(json.activities) ? (json.activities as Json[]) : [];
+  const places = Array.isArray(json.places) ? (json.places as Json[]) : [];
+  return {
+    activities: rows.map(reviveActivity).filter((row): row is Activity => row !== undefined),
+    places: places.filter((place) => str(place.id)).map((place) => ({ id: str(place.id), name: str(place.name) })),
+  };
+}
+
+/** What is missing, checked before the round-trip. The API checks the rest, and drink deals. */
+export function activityDraftProblems(draft: ActivityDraft, isNew: boolean): string[] {
+  const problems: string[] = [];
+  const needsLink = draft.action === 'rsvp' || draft.action === 'tickets';
+  if (isNew && !draft.photo) problems.push('Add a photo');
+  if (!draft.locationId) problems.push('Choose one of your places');
+  if (draft.title.trim().length < 3) problems.push('Name it, like DJ Kay all night');
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(draft.date)) problems.push('Choose a date');
+  if (!/^\d{2}:\d{2}$/.test(draft.startTime) || !/^\d{2}:\d{2}$/.test(draft.endTime)) problems.push('Choose when it starts and ends');
+  if (needsLink && !/^https:\/\/\S+\.\S+/.test(draft.actionUrl.trim())) problems.push('Paste the full https link the button opens');
+  return problems;
+}
+
 const INVITE_STATES: PartyInviteState[] = ['PENDING', 'ACCEPTED'];
 
 export function revivePartyInvite(json: Json): PartyInvite | undefined {
@@ -876,8 +982,26 @@ export function httpConsoleTransport(authorized: AuthorizedFetch): ConsoleTransp
 
   const booking = (json: Json) => reviveBooking((json.booking ?? {}) as Json);
   const ticket = (json: Json) => reviveTicket((json.ticket ?? {}) as Json);
+  const activity = (json: Json) => reviveActivity((json.activity ?? {}) as Json);
+  const activityBody = (draft: ActivityDraft) => post({
+    locationId: draft.locationId,
+    kind: draft.kind,
+    title: draft.title.trim(),
+    ...(draft.details.trim() ? { details: draft.details.trim() } : {}),
+    date: draft.date,
+    startTime: draft.startTime,
+    endTime: draft.endTime,
+    repeats: draft.repeats,
+    action: draft.action,
+    ...(draft.action === 'rsvp' || draft.action === 'tickets' ? { actionUrl: draft.actionUrl.trim() } : {}),
+    ...(draft.photo ? { photo: draft.photo } : {}),
+  });
 
   return {
+    activities: () => send('/vendor/activities', get, reviveActivities),
+    createActivity: (draft) => send('/vendor/activities', activityBody(draft), activity),
+    editActivity: (id, draft) => send(`/vendor/activities/${encodeURIComponent(id)}`, activityBody(draft), activity),
+    removeActivity: (id) => send(`/vendor/activities/${encodeURIComponent(id)}/remove`, post({}), () => true as const),
     patches: (kind) => send(`/vendor/patches?kind=${encodeURIComponent(kind)}`, get, revivePatches),
     createPatch: (draft) =>
       send(
@@ -1019,6 +1143,10 @@ export function demoConsoleTransport(): ConsoleTransport {
     paidCents: 0, netCents: 0, refunds: 0, payAtVenueCents: 0, checkIns: 0, checkInGuests: 0, top: [],
   };
   return {
+    activities: async () => ({ status: 200, value: { activities: [], places: [] } }),
+    createActivity: async () => ({ status: 409, blockers: ['Activities are not available in the demo build'] }),
+    editActivity: async () => ({ status: 404, blockers: ['That activity is not here'] }),
+    removeActivity: async () => ({ status: 404, blockers: ['That activity is not here'] }),
     patches: async () => ({ status: 200, value: [] }),
     createPatch: async () => ({ status: 409, blockers: ['Patches are not available in the demo build'] }),
     archivePatch: async () => ({ status: 404, blockers: ['That patch is not here'] }),

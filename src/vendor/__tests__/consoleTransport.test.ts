@@ -27,6 +27,10 @@ import {
   safeDashboardUrl,
   sameLocalDay,
   ticketDraftProblems,
+  activityDraftProblems,
+  reviveActivities,
+  reviveActivity,
+  type ActivityDraft,
 } from '../consoleTransport.ts';
 import type { AuthorizedFetch } from '../setupTransport.ts';
 
@@ -468,4 +472,47 @@ test('an item is read, linked and its member\'s visit logged through the pass ro
   assert.equal((await demo.readBand('BYT424-0301')).status, 404);
   assert.equal((await demo.linkBand('BYT424-0301', 'ord_1')).status, 404);
   assert.equal((await demo.logVisit('BYT424-0301')).status, 404);
+});
+
+const activityRow = {
+  id: 'act_1', locationId: 'loc_1', place: 'Bar One', kind: 'dj', title: 'DJ Kay', details: null, date: '2027-01-15', startTime: '22:00', endTime: '02:00',
+  startsAt: '2027-01-16T03:00:00.000Z', endsAt: '2027-01-16T07:00:00.000Z', timezone: 'America/New_York', repeatsUntil: null, action: 'none', actionUrl: null,
+  photoUrl: 'https://api.bytspot.app/media/promo/ph1', state: 'rejected', reviewNote: 'Blurry', sellerId: 'sel_1',
+};
+
+test('an activity keeps only what the console shows, and one it can\'t read is dropped', () => {
+  const activity = reviveActivity(activityRow);
+  assert.equal(activity?.reviewNote, 'Blurry');
+  assert.equal(activity?.repeatsUntil, undefined);
+  assert.equal(activity && 'sellerId' in activity, false);
+  assert.equal(reviveActivity({ ...activityRow, state: 'something_new' })?.state, 'pending', 'an unknown state never reads as approved');
+  assert.equal(reviveActivity({ ...activityRow, photoUrl: 'javascript:alert(1)' })?.photoUrl, undefined);
+  assert.deepEqual(
+    reviveActivities({ activities: [activityRow, { ...activityRow, startsAt: 'soon' }], places: [{ id: 'loc_1', name: 'Bar One' }, { name: 'No id' }] }),
+    { activities: [activity], places: [{ id: 'loc_1', name: 'Bar One' }] },
+  );
+});
+
+test('activities go to their API paths, with a photo only when one was picked', async () => {
+  const { authorized, calls } = stubFetch((path) => ({ status: 200, body: path.endsWith('/remove') ? { removed: true } : { activity: activityRow, activities: [activityRow], places: [] } }));
+  const api = httpConsoleTransport(authorized);
+  const draft: ActivityDraft = {
+    locationId: 'loc_1', kind: 'dj', title: ' DJ Kay ', details: ' ', date: '2027-01-15', startTime: '22:00', endTime: '02:00', repeats: true, action: 'none', actionUrl: 'https://left.over',
+  };
+  assert.equal((await api.activities()).value?.activities.length, 1);
+  assert.equal((await api.createActivity({ ...draft, photo: 'data:image/jpeg;base64,AAAA' })).value?.id, 'act_1');
+  assert.equal((await api.editActivity('act 1', { ...draft, action: 'tickets', actionUrl: ' https://tix.example/1 ' })).value?.id, 'act_1');
+  assert.equal((await api.removeActivity('act_1')).value, true);
+  assert.deepEqual(calls.map((call) => call.path), ['/vendor/activities', '/vendor/activities', '/vendor/activities/act%201', '/vendor/activities/act_1/remove']);
+  const sent = { locationId: 'loc_1', kind: 'dj', title: 'DJ Kay', date: '2027-01-15', startTime: '22:00', endTime: '02:00', repeats: true, action: 'none' };
+  assert.deepEqual(JSON.parse(String(calls[1].init?.body)), { ...sent, photo: 'data:image/jpeg;base64,AAAA' });
+  assert.deepEqual(JSON.parse(String(calls[2].init?.body)), { ...sent, action: 'tickets', actionUrl: 'https://tix.example/1' });
+});
+
+test('an activity needs a place, a name, a time and, the first time, a photo', () => {
+  const draft: ActivityDraft = { locationId: 'loc_1', kind: 'dj', title: 'DJ Kay', details: '', date: '2027-01-15', startTime: '22:00', endTime: '02:00', repeats: false, action: 'none', actionUrl: '' };
+  assert.deepEqual(activityDraftProblems(draft, true), ['Add a photo']);
+  assert.deepEqual(activityDraftProblems(draft, false), []);
+  assert.deepEqual(activityDraftProblems({ ...draft, action: 'rsvp', actionUrl: 'bar.example' }, false), ['Paste the full https link the button opens']);
+  assert.equal(activityDraftProblems({ ...draft, locationId: '', title: ' ', date: '', startTime: '' }, true).length, 5);
 });

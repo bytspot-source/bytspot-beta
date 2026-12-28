@@ -155,6 +155,7 @@ test('navigation is derived from the same roles the ontology enforces', () => {
   assert.ok(managerMore.includes('staff'));
   assert.ok(managerMore.includes('bands'));
   assert.ok(managerMore.includes('tickets'));
+  assert.ok(managerMore.includes('activities'));
   // A host asking the business to sell is answered by whoever shapes its supply.
   assert.ok(managerMore.includes('parties'));
   assert.equal(managerMore.includes('payouts'), false);
@@ -214,10 +215,12 @@ test('navigation follows the session, so suspending the business removes the tab
   assert.ok(draftIds.includes('availability'));
   assert.ok(draftIds.includes('bookables'));
   assert.equal(draftIds.includes('staff'), false);
-  assert.deepEqual(ids(vendorSetupNav(draft)), ['bookables', 'parties', 'availability']);
+  // Activities too: Bytspot approves each one and no money moves, so they don't wait for payouts.
+  assert.deepEqual(ids(vendorSetupNav(draft)), ['bookables', 'activities', 'parties', 'availability']);
   // A service provider schedules its own work but does not create what is sold.
   const provider: VendorViewer = { role: 'serviceProvider', businessMode: 'standard', capabilities: new Set(['SCHEDULE']) };
   assert.equal(ids(vendorSetupNav(provider)).includes('bookables'), false);
+  assert.equal(ids(vendorSetupNav(provider)).includes('activities'), false);
 
   // Without a session the role's own list is used, which is the widest it gets.
   const roleOnly: VendorViewer = { role: 'owner', businessMode: 'standard' };

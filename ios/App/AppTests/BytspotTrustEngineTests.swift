@@ -2184,10 +2184,12 @@ final class BytspotTrustEngineTests: XCTestCase {
     }
 
     @MainActor
-    func testAPartnerKeepsItsOwnCardWhenGoogleListsTheSamePlace() {
+    func testAPlaceOnBytspotKeepsItsOwnCardWhenGoogleListsTheSamePlace() {
         var partner = venue(name: "Tribe & Spice", category: "dining", address: "Midtown")
         partner.control = .bytspot
         let listed = venue(name: "Lucian", category: "dining", address: "Buckhead")
+        var renamed = venue(name: "My Sisters Room/ MSR", category: "bar", address: "Midtown")
+        renamed.googlePlaceID = "SistersRoom"
         func google(_ title: String) -> NativeDiscoverSummary {
             NativeDiscoverSummary(id: "place-\(title)", type: "dining", title: title, subtitle: "Near you", distance: "0.4 mi", rating: "4.6",
                                   icon: "fork.knife", verified: false, entryType: "free", cta: "Open details", imageUrl: nil, categoryLabel: "Dining",
@@ -2195,12 +2197,14 @@ final class BytspotTrustEngineTests: XCTestCase {
                                   latitude: 33.7866, longitude: -84.3833)
         }
         let location = NativeLocationCoordinate(latitude: 33.7866, longitude: -84.3833, isFallback: false)
-        let ids = NativeTabContentStore.liveDiscoverCards(apiCards: [], venues: [partner, listed],
-                                                          placeCards: [google("Tribe & Spice"), google("Lucian")], location: location).map(\.id)
+        let ids = NativeTabContentStore.liveDiscoverCards(apiCards: [], venues: [partner, listed, renamed],
+                                                          placeCards: [google("Tribe & Spice"), google("Lucian"), google("SistersRoom"), google("NewPlace")], location: location).map(\.id)
         XCTAssertTrue(ids.contains("venue-\(partner.id)"), "the partner's own card, which carries the badge")
         XCTAssertFalse(ids.contains("place-Tribe & Spice"), "not a second card for the same place")
-        XCTAssertTrue(ids.contains("place-Lucian"), "a place that is not a partner keeps Google's card, as before")
-        XCTAssertFalse(ids.contains("venue-\(listed.id)"))
+        XCTAssertTrue(ids.contains("venue-\(listed.id)"), "a listed place keeps its booking link and check-in")
+        XCTAssertFalse(ids.contains("place-Lucian"))
+        XCTAssertFalse(ids.contains("place-SistersRoom"), "the same Google place under another name")
+        XCTAssertTrue(ids.contains("place-NewPlace"), "a place we have not listed still shows")
     }
 
     @MainActor

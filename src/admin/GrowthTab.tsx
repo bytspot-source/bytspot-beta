@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { DISCOVERY_RAIL_LABELS, DISCOVERY_RAIL_TOKENS } from '../utils/discoveryRails';
 import { trpc } from '../utils/trpc';
 
 type Week = {
@@ -6,6 +7,8 @@ type Week = {
   plansWithFriends: number; planJoins: number; partyJoins: number; shareViews: number; bookingTaps: number; checkIns: number;
   /** Absent from servers before Home tap counting. */
   homeTaps?: Record<string, number>;
+  /** Absent from servers before Discover tap counting. */
+  discoverTaps?: Record<string, { open: number; card: number }>;
 };
 type Cohort = { weekStart: string; signedUp: number; day1: number | null; week1: number | null; month1: number | null };
 type Range = '8w' | '3m' | '6m' | '12m';
@@ -15,7 +18,7 @@ const RANGES: { id: Range; label: string }[] = [
   { id: '8w', label: '8 weeks' }, { id: '3m', label: '3 months' }, { id: '6m', label: '6 months' }, { id: '12m', label: '12 months' },
 ];
 
-const ROWS: { key: Exclude<keyof Week, 'homeTaps'>; label: string; hint: string }[] = [
+const ROWS: { key: Exclude<keyof Week, 'homeTaps' | 'discoverTaps'>; label: string; hint: string }[] = [
   { key: 'activeUsers', label: 'Active members', hint: 'Used the signed-in app at least once that week' },
   { key: 'newUsers', label: 'New members', hint: 'Accounts created' },
   { key: 'newFromInvites', label: 'New from invites', hint: "Joined a friend's Plan or Party within a day of signing up, or used a member's invite code" },
@@ -110,6 +113,30 @@ export function GrowthTab() {
                 <tr key={block.key}>
                   <th>{block.label}</th>
                   {report.weeks.map((w) => <td key={w.weekStart}>{w.homeTaps ? (w.homeTaps[block.key] ?? 0) : '—'}</td>)}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </section>
+      <section className="admin-card">
+        <h2>Discover pills</h2>
+        <p className="admin-muted">
+          Times each pill was opened, then taps on what was under it. Only the pill and the time are recorded, never who tapped. Counting starts with the next app version.
+        </p>
+        <div className="admin-scroll">
+          <table className="admin-table">
+            <thead>
+              <tr><th />{report.weeks.map((w) => <th key={w.weekStart}>{columnLabel(w.weekStart)}</th>)}</tr>
+            </thead>
+            <tbody>
+              {DISCOVERY_RAIL_TOKENS.map((rail, i) => (
+                <tr key={rail}>
+                  <th>{DISCOVERY_RAIL_LABELS[i]}</th>
+                  {report.weeks.map((w) => {
+                    const taps = w.discoverTaps?.[rail];
+                    return <td key={w.weekStart}>{taps ? `${taps.open} · ${taps.card}` : '—'}</td>;
+                  })}
                 </tr>
               ))}
             </tbody>

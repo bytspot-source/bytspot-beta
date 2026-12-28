@@ -8061,7 +8061,7 @@ private struct NativeHomeDashboardView: View {
     private func choosePace(_ pace: NativeHomePace) {
         switch pace {
         case .freshAir: showFreshAirSheet = true
-        case .afterHours: perform(.discoverFilter("nightlife"))
+        case .afterHours: perform(.discoverFilter(NativeHomePace.afterHoursFilter))
         }
     }
 
@@ -12781,6 +12781,7 @@ private struct NativeDiscoverView: View {
     @ObservedObject private var foodStore = NativeFoodStore.shared
     @State private var showFindFlight = false
     @Environment(\.nativeTabIsActive) private var isTabActive
+    @State private var handoffCount = 0
     @State private var selectedFilter: String? = Self.previewFilter
     /// Narrows Eat & Drink to coffee places or restaurants when Home's Coffee or Food opened it.
     @State private var typeFocus: NativeDiscoverTypeFocus?
@@ -12870,29 +12871,34 @@ private struct NativeDiscoverView: View {
     static let filterRowCount = 1
     static let filterEnvironmentKey = "BYT_NATIVE_DISCOVER_FILTER"
     static let filterDefaultsKey = "bytspot_native_discover_filter"
+    private static let topID = "native-discover-top"
 
     static let emptyDeckTitle = "Nothing near you yet"
     static let emptyDeckSubtitle = "Places and plans appear here as businesses near you list them."
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                filterSystem
-                discoverDeck
+        ScrollViewReader { page in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    filterSystem.id(Self.topID)
+                    discoverDeck
+                }
+                .padding(20)
+                .padding(.bottom, 12)
             }
-            .padding(20)
-            .padding(.bottom, 12)
+            .onChange(of: handoffCount) { _ in page.scrollTo(Self.topID, anchor: .top) }
         }
         .refreshable {
             catalogReloadID = UUID()
             await tabContentStore.refresh(sessionStore: sessionStore, location: locationStore.coordinate, force: true)
         }
-        .onAppear { locationStore.startIfAuthorized(); applyFilterHandoffIfRequested(); applyShellFilterHandoffIfRequested() }
+        .onAppear { locationStore.startIfAuthorized(); applyFilterHandoffIfRequested() }
+        .receivesHandoff(handoffFilter, perform: applyShellFilterHandoff)
         .onChange(of: isTabActive) { active in
             guard active else { return }
             let turn = NativeLeadRotation.turn(NativeHomeMoment(now: Date()))
             if turn != leadTurn { leadTurn = turn; deckCache.cards = nil; discoverCardIndex = 0 }
-            locationStore.startIfAuthorized(); applyFilterHandoffIfRequested(); applyShellFilterHandoffIfRequested()
+            locationStore.startIfAuthorized(); applyFilterHandoffIfRequested()
             Task { await refreshDiscoverFeedOnOpen() }
         }
         .task { await refreshDiscoverFeedOnOpen() }
@@ -12918,7 +12924,6 @@ private struct NativeDiscoverView: View {
             guard !locationStore.isUsingFallback else { return }
             Task { await tabContentStore.refresh(sessionStore: sessionStore, location: locationStore.coordinate) }
         }
-        .onChange(of: handoffFilter ?? "") { _ in applyShellFilterHandoffIfRequested() }
         .onChange(of: selectedFilter) { _ in discoverCardIndex = 0 }
         .onChange(of: typeFocus) { _ in deckCache.cards = nil; discoverCardIndex = 0 }
         .onChange(of: isTabActive ? rankedCards.map(\.browseID) : []) { ids in
@@ -13042,24 +13047,37 @@ private struct NativeDiscoverView: View {
     }
 
     private var categoryRail: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                ForEach(Self.categoryLabels, id: \.self) { label in
-                    NativeDiscoverFilterChip(
-                        title: label,
-                        active: active(label)
-                    ) {
-                        typeFocus = nil
-                        selectedFilter = Self.filterValue(for: label)
+        ScrollViewReader { rail in
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(Self.categoryLabels, id: \.self) { label in
+                        NativeDiscoverFilterChip(
+                            title: label,
+                            active: active(label)
+                        ) {
+                            typeFocus = nil
+                            selectedFilter = Self.filterValue(for: label)
+                        }
                     }
                 }
+                .padding(6)
             }
-            .padding(6)
+            .onAppear { showSelectedPill(in: rail, filter: selectedFilter) }
+            .onChange(of: RailTarget(filter: selectedFilter, handoff: handoffCount)) { showSelectedPill(in: rail, filter: $0.filter) }
         }
         .background(NativeVendorSurface())
         .clipShape(Capsule())
         .overlay(Capsule().stroke(Color.white.opacity(0.16), lineWidth: 1))
         .accessibilityIdentifier("native-discover-category-rail")
+    }
+
+    /// A new handoff counts even for the pill already open: its chip may have been scrolled away.
+    private struct RailTarget: Equatable { let filter: String?; let handoff: Int }
+
+    /// Later pills sit off screen, so the one Home opened is brought into view.
+    private func showSelectedPill(in rail: ScrollViewProxy, filter: String?) {
+        guard let label = Self.categoryLabels.first(where: { Self.filterValue(for: $0) == filter }) else { return }
+        rail.scrollTo(label, anchor: .center)
     }
 
     private var discoverDeck: some View {
@@ -13360,10 +13378,8 @@ private struct NativeDiscoverView: View {
     private func refreshDiscoverFeedOnOpen() async {
         Task { await NativeFoodStore.shared.refresh() }
         applyFilterHandoffIfRequested()
-        applyShellFilterHandoffIfRequested()
         await tabContentStore.refresh(sessionStore: sessionStore, location: locationStore.coordinate)
         applyFilterHandoffIfRequested()
-        applyShellFilterHandoffIfRequested()
     }
 
     private func refreshTransactions() async {
@@ -13476,13 +13492,14 @@ private struct NativeDiscoverView: View {
         UserDefaults.standard.synchronize()
     }
 
-    private func applyShellFilterHandoffIfRequested() {
-        guard let filter = Self.normalizedFilter(handoffFilter) else { return }
+    /// A category without a pill opens Explore, never whichever pill was open last.
+    private func applyShellFilterHandoff(_ requested: String) {
         UserDefaults.standard.removeObject(forKey: Self.filterDefaultsKey)
         UserDefaults.standard.synchronize()
         detailVenue = nil
-        typeFocus = NativeDiscoverTypeFocus(handoff: handoffFilter)
-        selectedFilter = filter
+        typeFocus = NativeDiscoverTypeFocus(handoff: requested)
+        selectedFilter = Self.normalizedFilter(requested)
+        handoffCount += 1
         consumeHandoffFilter()
     }
 
@@ -13805,6 +13822,16 @@ private struct NativeDiscoverSwipeGesture: UIGestureRecognizerRepresentable {
             guard let scrollView = other.view as? UIScrollView else { return false }
             return other === scrollView.panGestureRecognizer
         }
+    }
+}
+
+extension View {
+    /// Gives a kept-alive screen each value the shell hands it, on arrival and later.
+    /// `onChange` runs the closure from before the change, where the screen's own
+    /// copy is still the old one, so only the value passed in is used.
+    func receivesHandoff(_ value: String?, perform: @escaping (String) -> Void) -> some View {
+        onAppear { if let value { perform(value) } }
+            .onChange(of: value) { if let value = $0 { perform(value) } }
     }
 }
 
@@ -24697,6 +24724,7 @@ private struct NativeHomeFreshAirSheet: View {
             } }
         }
         .navigationViewStyle(.stack)
+        .nativeStarfieldSheet()
     }
 
     private func card(_ place: NativeRecommendedPlace, _ venue: NativeVenueSummary) -> some View {
@@ -26776,6 +26804,7 @@ enum NativeHomeFeature: Equatable {
 enum NativeHomePace: String, CaseIterable, Identifiable {
     case freshAir, afterHours
     var id: String { rawValue }
+    static let afterHoursFilter = "nightlife"
 
     static let outdoorCategories: Set<String> = ["park", "city_park", "state_park", "national_park", "dog_park", "garden", "botanical_garden", "hiking_area", "beach", "plaza"]
 

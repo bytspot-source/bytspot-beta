@@ -38,5 +38,5 @@ test('plays wait until they are sent, and the queue has a limit', () => {
 });
 
 test('the QR link marks the scan as coming from a TV', () => {
-  assert.equal(promoLink('cm5'), 'https://bytspot.app/promo/cm5?s=tv');
+  assert.equal(promoLink('cm5'), 'https://go.bytspot.app/promo/cm5?s=tv');
 });

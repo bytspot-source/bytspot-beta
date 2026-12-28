@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { trpc } from '../utils/trpc';
-import { promoKindLabel, promoWhen } from './promoText.ts';
+import { directionsUrl, promoKindLabel, promoWhen } from './promoText.ts';
 
 type Promo = {
   id: string; kind: string; title: string; details: string | null; startsAt: string; endsAt: string; timeZone: string;
@@ -53,8 +53,6 @@ export function PromoPage({ id, fromTv }: { id: string | null; fromTv: boolean }
   }
 
   const isApple = /iPhone|iPad|iPod/.test(navigator.userAgent);
-  const place = encodeURIComponent(`${promo.venue.name}, ${promo.venue.address}`);
-  const map = isApple ? `https://maps.apple.com/?q=${place}&ll=${promo.venue.lat},${promo.venue.lng}` : `https://www.google.com/maps/search/?api=1&query=${place}`;
   const noteAction = () => { trpc.promos.note.mutate({ events: [{ promoId: promo.id, event: 'action', surface }] }).catch(() => undefined); };
   return (
     <main style={page}>
@@ -66,7 +64,7 @@ export function PromoPage({ id, fromTv }: { id: string | null; fromTv: boolean }
         {promo.details && <p style={muted}>{promo.details}</p>}
         <p style={muted}>{promo.venue.address}</p>
         {promo.action && <a style={primary} href={promo.action.url} rel="noopener noreferrer" onClick={noteAction}>{promo.action.label}</a>}
-        <a style={promo.action ? secondary : primary} href={map} rel="noopener noreferrer">Directions</a>
+        <a style={promo.action ? secondary : primary} href={directionsUrl(promo.venue, isApple)} rel="noopener noreferrer">Directions</a>
         {isApple && <a style={secondary} href={`bytspot://promo/${encodeURIComponent(promo.id)}`}>Open in Bytspot</a>}
         <a style={{ ...muted, textAlign: 'center' }} href={APP_STORE_URL}>Get Bytspot on the App Store</a>
       </div>

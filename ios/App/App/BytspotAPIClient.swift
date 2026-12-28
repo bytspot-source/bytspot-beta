@@ -5917,8 +5917,11 @@ struct NativeEventSummary: Identifiable, Equatable {
     let address: String?
     let latitude: Double?
     let longitude: Double?
+    /// "2026-12-31" at the venue. Nil when the listing has no date yet.
+    let day: String?
+    let ticketURL: URL?
 
-    init(id: String, title: String, venue: String, time: String, price: String, emoji: String, imageUrl: URL?, category: String = "event", address: String? = nil, latitude: Double? = nil, longitude: Double? = nil) {
+    init(id: String, title: String, venue: String, time: String, price: String, emoji: String, imageUrl: URL?, category: String = "event", address: String? = nil, latitude: Double? = nil, longitude: Double? = nil, day: String? = nil, ticketURL: URL? = nil) {
         self.id = id
         self.title = title
         self.venue = venue
@@ -5930,6 +5933,8 @@ struct NativeEventSummary: Identifiable, Equatable {
         self.address = address
         self.latitude = latitude
         self.longitude = longitude
+        self.day = day
+        self.ticketURL = ticketURL
     }
 
     var hasKnownCoordinates: Bool {
@@ -6761,14 +6766,16 @@ final class NativeTabContentStore: ObservableObject {
             id: string(item, ["id"]) ?? "event-\(index)",
             title: string(item, ["title", "name"]) ?? "Tonight's Event",
             venue: venue,
-            time: string(item, ["time", "startsAt"]) ?? "Tonight",
-            price: string(item, ["price", "priceLabel"]) ?? "Free",
+            time: NativeEventTiming.label(day: string(item, ["date"]), clock: string(item, ["time"])) ?? string(item, ["time", "startsAt"]) ?? "",
+            price: string(item, ["price", "priceLabel"]) ?? NativeEventTiming.unknownPrice,
             emoji: string(item, ["emoji"]) ?? "🎭",
             imageUrl: url(item, ["imageUrl", "image_url", "photoUrl", "image", "heroImage"]),
             category: string(item, ["category", "type", "classification", "genre"]) ?? "event",
             address: address,
             latitude: coordinates?.latitude,
-            longitude: coordinates?.longitude
+            longitude: coordinates?.longitude,
+            day: NativeEventTiming.validDay(string(item, ["date"])),
+            ticketURL: NativeEventTiming.ticketURL(string(item, ["url"]))
         )
     }
 

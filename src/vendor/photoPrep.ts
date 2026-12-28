@@ -144,3 +144,12 @@ export async function preparePhoto(file: File): Promise<PreparedPhoto> {
     drawable.close();
   }
 }
+
+export function readAsDataUri(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result ?? ''));
+    reader.onerror = () => reject(reader.error ?? new Error('Could not read that file'));
+    reader.readAsDataURL(file);
+  });
+}

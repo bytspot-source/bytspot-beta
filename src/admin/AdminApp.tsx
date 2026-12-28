@@ -1975,6 +1975,7 @@ export default function AdminApp() {
   const [tab, setTab] = useState<'places' | 'vendors' | 'hostBands' | 'food' | 'promos' | 'tv' | 'plates' | 'reports' | 'fees' | 'growth'>('places');
   const [awaiting, setAwaiting] = useState(0);
   const [openReports, setOpenReports] = useState(0);
+  const [activitiesWaiting, setActivitiesWaiting] = useState(0);
 
   useEffect(() => {
     if (!signedIn) return;
@@ -1985,6 +1986,9 @@ export default function AdminApp() {
         setAccess('ok');
         trpc.admin.safety.reports.query({ status: 'open' })
           .then((reports: { items: unknown[] }) => setOpenReports(reports.items.length))
+          .catch(() => undefined);
+        trpc.admin.promos.waiting.query()
+          .then((found: { waiting: number }) => setActivitiesWaiting(found.waiting))
           .catch(() => undefined);
       })
       .catch((err: unknown) => {
@@ -2019,7 +2023,9 @@ export default function AdminApp() {
                 </Button>
                 <Button kind={tab === 'hostBands' ? 'primary' : 'quiet'} onClick={() => setTab('hostBands')}>Host bands</Button>
                 <Button kind={tab === 'food' ? 'primary' : 'quiet'} onClick={() => setTab('food')}>Food sellers</Button>
-                <Button kind={tab === 'promos' ? 'primary' : 'quiet'} onClick={() => setTab('promos')}>Promos</Button>
+                <Button kind={tab === 'promos' ? 'primary' : 'quiet'} onClick={() => setTab('promos')}>
+                  Promos{activitiesWaiting > 0 ? ` (${activitiesWaiting} waiting)` : ''}
+                </Button>
                 <Button kind={tab === 'tv' ? 'primary' : 'quiet'} onClick={() => setTab('tv')}>Bytspot TV</Button>
                 <Button kind={tab === 'plates' ? 'primary' : 'quiet'} onClick={() => setTab('plates')}>Traveler plates</Button>
                 <Button kind={tab === 'reports' ? 'primary' : 'quiet'} onClick={() => setTab('reports')}>
@@ -2031,7 +2037,7 @@ export default function AdminApp() {
               {tab === 'places' ? <PlacesTab /> : tab === 'vendors' ? <VendorsTab onCount={setAwaiting} />
                 : tab === 'hostBands' ? <HostBandsTab />
                 : tab === 'food' ? <FoodTab sendPhoto={sendFoodPhoto} errorText={errorText} />
-                : tab === 'promos' ? <PromosTab sendPhoto={sendPromoPhoto} errorText={errorText} />
+                : tab === 'promos' ? <PromosTab sendPhoto={sendPromoPhoto} errorText={errorText} onCount={setActivitiesWaiting} />
                 : tab === 'tv' ? <TvTab errorText={errorText} />
                 : tab === 'plates' ? <PlatesTab errorText={errorText} />
                 : tab === 'reports' ? <ReportsTab onCount={setOpenReports} /> : tab === 'growth' ? <GrowthTab /> : <FeesTab />}

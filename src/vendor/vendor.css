@@ -587,7 +587,8 @@ fieldset.vendor-field {
   object-fit: cover;
 }
 
-.vendor-field select {
+.vendor-field select,
+.vendor-field textarea {
   width: 100%;
   box-sizing: border-box;
   padding: 12px 14px;
@@ -597,6 +598,48 @@ fieldset.vendor-field {
   color: var(--vendor-text);
   font: inherit;
   font-size: 16px;
+}
+
+.vendor-check {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+}
+
+.vendor-check input {
+  width: 22px;
+  height: 22px;
+}
+
+.vendor-activity-photo {
+  display: block;
+  width: 100%;
+  max-width: 420px;
+  aspect-ratio: 16 / 10;
+  margin: 10px 0;
+  border-radius: 12px;
+  object-fit: cover;
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.vendor-activity-pick {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+/* The file input covers its label, so a keyboard can reach it. */
+.vendor-activity-pick input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.vendor-activity-pick:focus-within {
+  outline: 2px solid var(--vendor-text);
+  outline-offset: 1px;
 }
 
 .vendor-patch-qr {

@@ -19,7 +19,7 @@ import type { MediaTransport } from './mediaTransport.ts';
 import type { AuthorizedFetch } from './setupTransport.ts';
 import { canSeeBookable, canSeeLocation, type VendorSession } from './seller.ts';
 import { MenuDishEditor, MenuSourcePreview } from './MenuDishEditor.tsx';
-import { isPhotoFile, PHOTO_PICK_MIME, preparePhoto } from './photoPrep.ts';
+import { isPhotoFile, PHOTO_PICK_MIME, preparePhoto, readAsDataUri } from './photoPrep.ts';
 import { canManageMenuDishes } from './menuDishes.ts';
 
 export interface MediaPickerProps {
@@ -29,15 +29,6 @@ export interface MediaPickerProps {
   parentId: string;
   /** Used to fetch unpublished bytes; an <img src> would 404 a draft cover. */
   authorizedFetch?: AuthorizedFetch;
-}
-
-function readAsDataUri(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result ?? ''));
-    reader.onerror = () => reject(reader.error ?? new Error('Could not read that file'));
-    reader.readAsDataURL(file);
-  });
 }
 
 function isVideoItem(item: VendorMediaItem): boolean {

@@ -1,6 +1,6 @@
-export type PromoKind = 'dj' | 'live_music' | 'food' | 'game_night' | 'theme_night';
+export type PromoKind = 'dj' | 'live_music' | 'food' | 'game_night' | 'theme_night' | 'event';
 export const PROMO_KIND_LABELS: Record<PromoKind, string> = {
-  dj: 'DJ', live_music: 'Live music', food: 'Food special', game_night: 'Game night', theme_night: 'Theme night',
+  dj: 'DJ', live_music: 'Live music', food: 'Food special', game_night: 'Game night', theme_night: 'Theme night', event: 'Event',
 };
 export const promoKindLabel = (kind: string): string => PROMO_KIND_LABELS[kind as PromoKind] ?? 'Tonight';
 
@@ -25,6 +25,14 @@ export function promoWhen(promo: { startsAt: string; endsAt: string; timeZone: s
   const day = start <= now ? 'On now' : dayKey(start, timeZone) === dayKey(now, timeZone) ? 'Today'
     : new Intl.DateTimeFormat('en-US', { timeZone, weekday: 'short', month: 'short', day: 'numeric' }).format(start);
   return `${day} · ${promoTime(startsAt, timeZone)}–${promoTime(endsAt, timeZone)}`;
+}
+
+/** "Every Friday until May 21", at the venue. A weekly one stops when its last time is over. */
+export function promoWeekly(promo: { startsAt: string; endsAt: string; timeZone: string }, repeatsUntil: string): string {
+  const { startsAt, endsAt, timeZone } = promo;
+  const last = new Date(new Date(repeatsUntil).getTime() - (new Date(endsAt).getTime() - new Date(startsAt).getTime()));
+  const say = (at: Date, options: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat('en-US', { timeZone, ...options }).format(at);
+  return `Every ${say(new Date(startsAt), { weekday: 'long' })} until ${say(last, { month: 'short', day: 'numeric' })}`;
 }
 
 /** Apple Maps on an Apple phone, Google Maps anywhere else. */

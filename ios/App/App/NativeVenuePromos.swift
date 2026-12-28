@@ -62,6 +62,7 @@ enum NativePromos {
         case "food": return "Food special"
         case "game_night": return "Game night"
         case "theme_night": return "Theme night"
+        case "event": return "Event"
         default: return "Tonight"
         }
     }

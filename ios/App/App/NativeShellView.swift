@@ -7797,6 +7797,7 @@ private struct NativeHomeDashboardView: View {
     @State private var homePartyInvitation: NativeNearbyParty?
     @ObservedObject private var promoStore = NativePromoStore.shared
     @State private var homePromo: NativeVenuePromo?
+    @State private var homeEvent: NativeEventSummary?
     @State private var showFreshAirSheet = false
     @State private var freshAirChoice: NativeVenueSummary?
     @State private var homePickPhoto: UIImage?
@@ -9083,7 +9084,7 @@ private struct NativeHomeDashboardView: View {
     }
 
     private var tonightEvents: [NativeEventSummary] {
-        NativeHomeTimedCards.showsTonightEvents(now: headerNow) ? Array(regionalSnapshot.events.prefix(6)) : []
+        NativeHomeTimedCards.showsTonightEvents(now: headerNow) ? NativeEventTiming.upcoming(regionalSnapshot.events, now: headerNow, limit: 6) : []
     }
 
     private var tonightPromos: [NativeVenuePromo] {
@@ -9097,7 +9098,7 @@ private struct NativeHomeDashboardView: View {
         if !NativeHomeTimedCards.hiddenToday(hiddenTimedCards, now: headerNow).contains(.music), !(music.isEmpty && events.isEmpty && promos.isEmpty) {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(alignment: .firstTextBaseline) {
-                    Text(events.isEmpty && promos.isEmpty && musicWindow == .weekend ? "This weekend" : "Tonight").nativeTitle(21)
+                    Text(NativeEventTiming.homeTitle(events: events, hasPromos: !promos.isEmpty, hasMusicTonight: !music.isEmpty && musicWindow != .weekend, now: headerNow)).nativeTitle(21)
                     Spacer()
                     if musicListings.count > music.count {
                         Button("See all") { showAllMusic = true }
@@ -9119,15 +9120,17 @@ private struct NativeHomeDashboardView: View {
                             NativeMusicListingCard(listing: listing, open: { homePartyInvitation = $0 }).frame(width: 268)
                         }
                         ForEach(events) { event in
-                            Button { openEvent(event) } label: { tonightEventCard(event) }
+                            Button { nativeImpactLight(); homeEvent = event } label: { tonightEventCard(event) }
                                 .buttonStyle(.plain)
-                                .accessibilityLabel("\(event.title), \(event.venue), \(event.time)")
+                                .accessibilityLabel("\(event.title), \(event.venue), \(NativeEventTiming.when(event, now: headerNow))")
+                                .accessibilityHint("Opens details and tickets.")
                                 .accessibilityIdentifier("native-home-tonight-event-\(event.id)")
                         }
                     }
                 }
             }
             .accessibilityIdentifier("native-home-tonight")
+            .sheet(item: $homeEvent) { NativeEventSheet(event: $0) }
             .presentsPromo($homePromo, surface: .home, openVenue: { aiPickDetailVenue = $0 }, openAuth: { openNativeAuth(.login, nil) })
             .sheet(isPresented: $showAllMusic) {
                 NativeMusicListSheet(title: musicWindow.title, listings: musicListings, filter: $allMusicFilter) { party in
@@ -9136,18 +9139,6 @@ private struct NativeHomeDashboardView: View {
                 }
             }
         }
-    }
-
-    /// An event with a known place opens on its pin; one without opens Discover's events.
-    private func openEvent(_ event: NativeEventSummary) {
-        guard event.hasKnownCoordinates, let latitude = event.latitude, let longitude = event.longitude else {
-            perform(.discoverFilter("entertainment"))
-            return
-        }
-        openOnMap(NativeVenueSummary(id: "event-\(event.id)", name: event.venue.isEmpty ? event.title : event.venue, category: "entertainment",
-                                     address: event.address ?? "", distance: event.time, rating: nil, latitude: latitude, longitude: longitude,
-                                     crowd: nil, parking: NativeParkingSummary(totalAvailable: 0, priceLabel: "", isKnown: false),
-                                     verifiedPatchId: nil, imageUrl: event.imageUrl))
     }
 
     private func tonightEventCard(_ event: NativeEventSummary) -> some View {
@@ -9172,7 +9163,9 @@ private struct NativeHomeDashboardView: View {
             .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(NativePolish.softBorder, lineWidth: 1))
             Text(event.title)
                 .font(.system(size: 14, weight: .black)).foregroundColor(NativeTheme.textPrimary).lineLimit(1)
-            Text([event.venue, event.time].filter { !$0.isEmpty }.joined(separator: " · "))
+            Text(NativeEventTiming.when(event, now: headerNow))
+                .font(.system(size: 11, weight: .bold)).foregroundColor(NativeTheme.cyan).lineLimit(1)
+            Text(event.venue)
                 .font(.system(size: 11, weight: .bold)).foregroundColor(NativeTheme.textSecondary).lineLimit(1)
         }
         .frame(width: 172, alignment: .leading)
@@ -12799,6 +12792,7 @@ private struct NativeDiscoverView: View {
     @State private var coffeeRequest: NativeDiscoverCoffeeRequest?
     @State private var offeringDetail: NativePlanBookableOffering?
     @State private var nearbyInvitationDetail: NativeNearbyParty?
+    @State private var eventDetail: NativeEventSummary?
     @State private var signInAfterPlanDismissal = false
     @State private var detailVenue: NativeVenueSummary?
     @State private var detailOffering: NativePlanBookableOffering?
@@ -13145,6 +13139,7 @@ private struct NativeDiscoverView: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("native-discover-card-deck")
+        .sheet(item: $eventDetail) { NativeEventSheet(event: $0) }
     }
 
     /// The other ranked cards within walking distance, closest first, as
@@ -13309,6 +13304,7 @@ private struct NativeDiscoverView: View {
     private func openDiscoverDetails(_ card: DiscoverCardSpec) {
         if card.nearbyParty != nil { openNearbyInvitation(card); return }
         if card.id == NativeTabContentStore.rideHandoffCardID { showRideHandoff = true; return }
+        if let event = NativeEventTiming.event(forCardID: card.id, in: regionalSnapshot.events) { eventDetail = event; return }
         if let offering = card.offering {
             guard catalog.rows(for: catalogUserID).contains(offering) else {
                 discoverStatusMessage = "This option changed. Refresh Discover and try again."

@@ -2475,7 +2475,7 @@ final class NativeM5DetailTests: XCTestCase {
             XCTAssertFalse(home.contains(removed), "\(removed) left Home in 1.1.25")
         }
         let tonight = try region(in: home, from: "    @ViewBuilder private var tonightSection: some View {", to: "    private func tonightEventCard(")
-        XCTAssertTrue(tonight.contains("Button { openEvent(event) }"), "an event opens itself, not a Discover pill")
+        XCTAssertTrue(tonight.contains("homeEvent = event }") && tonight.contains(".sheet(item: $homeEvent) { NativeEventSheet(event: $0) }"), "an event opens its own page, not a bare Map")
         XCTAssertTrue(home.contains("filter { $0.id != lead }"), "the lead place is not repeated in Near you now")
         XCTAssertTrue(home.contains("title: \"Stay\"") && home.contains("title: \"Ride\""))
     }

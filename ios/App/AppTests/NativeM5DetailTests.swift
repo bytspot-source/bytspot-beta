@@ -2533,7 +2533,7 @@ final class NativeM5DetailTests: XCTestCase {
         let discover = try region(in: shell, from: "private struct NativeDiscoverView: View {", to: "private struct NativeDiscoverFilterChip: View {")
         XCTAssertTrue(discover.contains(".receivesHandoff(handoffFilter, perform: applyShellFilterHandoff)"))
         XCTAssertFalse(discover.contains(".onChange(of: handoffFilter"), "it would read the filter from before the tap")
-        XCTAssertTrue(discover.contains("showSelectedPill(in: rail, filter: $0)"))
+        XCTAssertTrue(discover.contains(".onChange(of: RailTarget(filter: selectedFilter, handoff: handoffCount)) { showSelectedPill(in: rail, filter: $0.filter) }"), "a repeat tap brings its pill back into view")
         let freshAir = try region(in: shell, from: "private struct NativeHomeFreshAirSheet: View {", to: "private struct NativeRow: View {")
         XCTAssertTrue(freshAir.contains(".nativeStarfieldSheet()"))
         XCTAssertEqual(NativeDeepSpaceGround.stars.count, 72)

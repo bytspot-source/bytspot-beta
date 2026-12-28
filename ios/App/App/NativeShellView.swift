@@ -13063,13 +13063,16 @@ private struct NativeDiscoverView: View {
                 .padding(6)
             }
             .onAppear { showSelectedPill(in: rail, filter: selectedFilter) }
-            .onChange(of: selectedFilter) { showSelectedPill(in: rail, filter: $0) }
+            .onChange(of: RailTarget(filter: selectedFilter, handoff: handoffCount)) { showSelectedPill(in: rail, filter: $0.filter) }
         }
         .background(NativeVendorSurface())
         .clipShape(Capsule())
         .overlay(Capsule().stroke(Color.white.opacity(0.16), lineWidth: 1))
         .accessibilityIdentifier("native-discover-category-rail")
     }
+
+    /// A new handoff counts even for the pill already open: its chip may have been scrolled away.
+    private struct RailTarget: Equatable { let filter: String?; let handoff: Int }
 
     /// Later pills sit off screen, so the one Home opened is brought into view.
     private func showSelectedPill(in rail: ScrollViewProxy, filter: String?) {

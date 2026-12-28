@@ -1,6 +1,6 @@
 import { dayKey, promoKindLabel, promoTime } from '../promo/promoText.ts';
 
-export type StayGroup = 'eat' | 'drinks' | 'events' | 'day';
+export type StayGroup = 'eat' | 'drinks' | 'events' | 'day' | 'night';
 export type StayFilter = 'all' | StayGroup;
 type Action = { label: string; url: string };
 type Near = { address: string | null; lat: number; lng: number; miles: number; minutes: number; mode: 'walk' | 'drive'; groups: StayGroup[]; photoUrl: string | null; action: Action | null };
@@ -12,7 +12,7 @@ export type StayPlace = Near & { id: string; name: string; category: string };
 export type Stay = { area: string; timeZone: string; activities: StayActivity[]; places: StayPlace[] };
 
 export const STAY_FILTERS: [StayFilter, string][] = [
-  ['all', 'All'], ['eat', 'Eat & Brunch'], ['drinks', 'Drinks & Lounges'], ['events', 'Parties & Events'], ['day', 'Day Spots'],
+  ['all', 'All'], ['eat', 'Eat & Brunch'], ['drinks', 'Drinks & Lounges'], ['events', 'Parties & Events'], ['day', 'Day Spots'], ['night', 'Night Spots'],
 ];
 /** How many activities to swipe through. The rest are under See all. */
 export const SWIPE_LIMIT = 10;
@@ -33,7 +33,10 @@ export function daypart(now: Date, timeZone: string): Daypart {
 }
 
 const PART_WORDS: Record<Daypart, string> = { morning: 'This morning', afternoon: 'This afternoon', evening: 'Tonight' };
-export const stayHeading = (area: string, part: Daypart): string => `${PART_WORDS[part]} in ${area}`;
+/** The time of day, unless the guest asked for the other half of it. */
+export const stayHeading = (area: string, part: Daypart, filter: StayFilter = 'all'): string => (
+  `${filter === 'day' ? 'Day spots' : filter === 'night' ? 'Night spots' : PART_WORDS[part]} in ${area}`
+);
 
 /** "On now · until 2 AM", "Tonight · 7 PM" or "Tue, Dec 29 · 7 PM", at the venue. */
 export function stayWhen(activity: Pick<StayActivity, 'startsAt' | 'endsAt' | 'timeKnown' | 'timeZone'>, now: Date): string {
@@ -84,4 +87,14 @@ const SUITS: Record<Daypart, string[]> = {
 export function placesFor(places: StayPlace[], filter: StayFilter, part: Daypart): StayPlace[] {
   const later = (place: StayPlace) => (SUITS[part].includes(place.category) ? 0 : 1);
   return places.filter((place) => inFilter(place, filter)).sort((a, b) => later(a) - later(b) || a.miles - b.miles);
+}
+
+/** The lists of places to show. By day, All ends with somewhere for tonight, so a guest who scans over breakfast sees both. */
+export function placeLists(places: StayPlace[], filter: StayFilter, part: Daypart): { title: string; places: StayPlace[] }[] {
+  const found = placesFor(places, filter, part);
+  if (filter !== 'all' || part === 'evening') return [{ title: 'Places nearby', places: found }];
+  return [
+    { title: 'Places nearby', places: found.filter((place) => !place.groups.includes('night')) },
+    { title: 'For tonight', places: found.filter((place) => place.groups.includes('night')) },
+  ];
 }

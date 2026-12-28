@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { directionsUrl } from '../promo/promoText.ts';
 import { API_BASE_URL, trpc } from '../utils/trpc';
 import {
-  activitiesFor, activityLabel, daypart, placeLabel, placesFor, PLACES_SHOWN, STAY_FILTERS, stayHeading, stayWhen, swipeable, travelText,
+  activitiesFor, activityLabel, daypart, placeLabel, placeLists, PLACES_SHOWN, STAY_FILTERS, stayHeading, stayWhen, swipeable, travelText,
   type Stay, type StayActivity, type StayFilter, type StayPlace,
 } from './stayText.ts';
 import './stay.css';
@@ -63,7 +63,7 @@ export function StayPage({ code }: { code: string | null }) {
   }, [load]);
 
   const part = stay && daypart(now, stay.timeZone);
-  const heading = stay && part && stayHeading(stay.area, part);
+  const heading = stay && part && stayHeading(stay.area, part, filter);
   useEffect(() => { if (heading) document.title = `${heading} · Bytspot`; }, [heading]);
 
   // A failed refresh keeps what is already on the page.
@@ -83,7 +83,7 @@ export function StayPage({ code }: { code: string | null }) {
   }
 
   const activities = activitiesFor(stay.activities, filter, now);
-  const places = placesFor(stay.places, filter, part);
+  const lists = placeLists(stay.places, filter, part).filter(({ places }) => places.length > 0);
   const tapped = (promoId?: string) => {
     count('plates.note', { code, event: 'tap' });
     if (promoId) count('promos.note', { events: [{ promoId, event: 'action', surface: 'link' }] });
@@ -102,8 +102,8 @@ export function StayPage({ code }: { code: string | null }) {
       </div>
       {/* A new key puts each filter back at its first photo, with the short lists. */}
       <Activities key={`on-${filter}`} activities={activities} now={now} onTap={tapped} />
-      <Places key={`near-${filter}`} places={places} onTap={tapped} />
-      {!activities.length && !places.length && <p className="stay-muted">Nothing here right now. Try another filter.</p>}
+      {lists.map(({ title, places }, i) => <Places key={`${title}-${filter}`} title={title} note={i === 0} places={places} onTap={tapped} />)}
+      {!activities.length && !lists.length && <p className="stay-muted">Nothing here right now. Try another filter.</p>}
       {!/Android/i.test(navigator.userAgent) && (
         <footer className="stay-app">
           <span>Save spots and plan your trip</span>
@@ -152,13 +152,13 @@ function Activities({ activities, now, onTap }: { activities: StayActivity[]; no
   );
 }
 
-function Places({ places, onTap }: { places: StayPlace[]; onTap: () => void }) {
+function Places({ title, note, places, onTap }: { title: string; note: boolean; places: StayPlace[]; onTap: () => void }) {
   const [all, setAll] = useState(false);
-  if (!places.length) return null;
+  const id = useId();
   return (
-    <section aria-labelledby="stay-near">
-      <h2 id="stay-near">Places nearby</h2>
-      <p className="stay-muted">Travel times are estimates. Check hours before you go.</p>
+    <section aria-labelledby={id}>
+      <h2 id={id}>{title}</h2>
+      {note && <p className="stay-muted">Travel times are estimates. Check hours before you go.</p>}
       <ul className="stay-list">
         {(all ? places : places.slice(0, PLACES_SHOWN)).map((place) => (
           <li key={place.id} className="stay-card">

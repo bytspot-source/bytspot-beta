@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { directionsUrl } from '../../promo/promoText.ts';
 import {
-  activitiesFor, activityLabel, daypart, placesFor, stayCodeFromPath, stayHeading, stayWhen, swipeable, SWIPE_LIMIT, travelText,
+  activitiesFor, activityLabel, daypart, placeLists, placesFor, STAY_FILTERS, stayCodeFromPath, stayHeading, stayWhen, swipeable, SWIPE_LIMIT, travelText,
   type StayActivity, type StayPlace,
 } from '../../stay/stayText.ts';
 import { stayLink } from '../goLinks.ts';
@@ -30,6 +30,10 @@ test('the heading follows the clock at the stay', () => {
     ['evening', 'morning', 'morning', 'afternoon', 'afternoon', 'evening']);
   assert.equal(stayHeading('Midtown', 'evening'), 'Tonight in Midtown');
   assert.equal(stayHeading('Midtown', 'morning'), 'This morning in Midtown');
+  assert.equal(stayHeading('Midtown', 'morning', 'eat'), 'This morning in Midtown');
+  // Asking for the other half of the day never sits under the wrong time.
+  assert.equal(stayHeading('Midtown', 'morning', 'night'), 'Night spots in Midtown');
+  assert.equal(stayHeading('Midtown', 'evening', 'day'), 'Day spots in Midtown');
 });
 
 test('a time says what is known, and never claims a start that was not listed', () => {
@@ -68,6 +72,17 @@ test('places that suit the time of day lead, then the nearest', () => {
   assert.deepEqual(ids('all', 'evening'), ['steak', 'bar', 'coffee', 'park']);
   assert.deepEqual(ids('eat', 'morning'), ['coffee', 'steak']);
   assert.deepEqual(ids('day', 'evening'), ['park']);
+});
+
+test('night spots have a filter, and by day they follow the places for now', () => {
+  assert.ok(STAY_FILTERS.some(([id, label]) => id === 'night' && label === 'Night Spots'));
+  const list = [place('club', 'club', 1.2, ['drinks', 'events', 'night']), place('steak', 'restaurant', 0.1, ['eat']), place('bar', 'bar', 0.2, ['drinks', 'night']), place('coffee', 'coffee', 0.3, ['eat'])];
+  const lists = (filter: Parameters<typeof placeLists>[1], part: Parameters<typeof placeLists>[2]) => placeLists(list, filter, part).map(({ title, places }) => [title, places.map((p) => p.id)]);
+  assert.deepEqual(lists('all', 'morning'), [['Places nearby', ['coffee', 'steak']], ['For tonight', ['bar', 'club']]]);
+  assert.deepEqual(lists('all', 'afternoon'), [['Places nearby', ['steak', 'coffee']], ['For tonight', ['bar', 'club']]]);
+  assert.deepEqual(lists('all', 'evening'), [['Places nearby', ['steak', 'bar', 'club', 'coffee']]], 'at night they are already among the first');
+  assert.deepEqual(lists('night', 'morning'), [['Places nearby', ['bar', 'club']]]);
+  assert.deepEqual(activitiesFor([activity({ id: 'dj', groups: ['events', 'night'] }), activity({ id: 'brunch', groups: ['eat', 'day'] })], 'night', now).map((a) => a.id), ['dj']);
 });
 
 test('directions open the phone\'s own maps', () => {

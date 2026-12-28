@@ -1,3 +1,5 @@
+import { GO_ORIGIN } from '../utils/goLinks.ts';
+
 export type TvPromo = {
   id: string; kind: string; title: string; details: string | null; startsAt: string; endsAt: string; timeZone: string;
   photoUrl: string | null; actionLabel: string | null;
@@ -42,4 +44,4 @@ export function withoutSent(queue: TvPlay[], sent: TvPlay[]): TvPlay[] {
   return queue.filter((play) => !done.has(play.playId));
 }
 
-export const promoLink = (id: string): string => `https://bytspot.app/promo/${encodeURIComponent(id)}?s=tv`;
+export const promoLink = (id: string): string => `${GO_ORIGIN}/promo/${encodeURIComponent(id)}?s=tv`;

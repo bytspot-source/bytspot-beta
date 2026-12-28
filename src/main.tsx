@@ -195,6 +195,27 @@ async function bootPromo() {
   createRoot(document.getElementById('root')!).render(createElement(PromoPage, { id: promoIdFromPath(window.location.pathname), fromTv }));
 }
 
+/** The code on a traveler plate at a guest's stay: a plain web page, no app or sign-in. */
+function isStayPath(): boolean {
+  return window.location.pathname.startsWith('/stay/');
+}
+
+async function bootStay() {
+  const [{ createRoot }, { createElement }, { StayPage }, { stayCodeFromPath }] = await Promise.all([
+    import('react-dom/client'),
+    import('react'),
+    import('./stay/StayPage.tsx'),
+    import('./stay/stayText.ts'),
+  ]);
+  document.title = 'Near your stay · Bytspot';
+  document.querySelector('meta[name="apple-itunes-app"]')?.remove();
+  const robots = document.createElement('meta');
+  robots.name = 'robots';
+  robots.content = 'noindex';
+  document.head.appendChild(robots);
+  createRoot(document.getElementById('root')!).render(createElement(StayPage, { code: stayCodeFromPath(window.location.pathname) }));
+}
+
 /** Bytspot TV, opened on a venue's TV. */
 function isScreenPath(): boolean {
   return /^\/screen\/?$/.test(window.location.pathname);
@@ -218,6 +239,8 @@ if (!APP_STORE_CONSUMER_ONLY_COMPILE_TIME && isAdminPath()) {
   void bootPitch();
 } else if (!APP_STORE_CONSUMER_ONLY_COMPILE_TIME && isPromoPath()) {
   void bootPromo();
+} else if (!APP_STORE_CONSUMER_ONLY_COMPILE_TIME && isStayPath()) {
+  void bootStay();
 } else if (!APP_STORE_CONSUMER_ONLY_COMPILE_TIME && isScreenPath()) {
   void bootScreen();
 } else if (!renderNativeHandoffOnly()) {

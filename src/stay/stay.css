@@ -1,0 +1,49 @@
+.stay { box-sizing: border-box; min-height: 100vh; max-width: 40rem; margin: 0 auto; padding: 1.25rem 1.25rem calc(2rem + env(safe-area-inset-bottom)); display: flex; flex-direction: column; gap: 1.5rem;
+  background: #050816; color: #F5F7FB; font: 1rem/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+html, body { margin: 0; background: #050816; }
+.stay *, .stay *::before { box-sizing: border-box; }
+.stay p, .stay h1, .stay h2, .stay h3, .stay ul { margin: 0; padding: 0; }
+.stay ul { list-style: none; }
+.stay section { display: flex; flex-direction: column; gap: 0.75rem; min-width: 0; }
+.stay h1 { font-size: 2rem; line-height: 1.1; font-weight: 800; letter-spacing: -0.02em; overflow-wrap: anywhere; }
+.stay h2 { font-size: 1.375rem; line-height: 1.2; font-weight: 800; letter-spacing: -0.015em; }
+.stay h3 { font-size: 1.125rem; line-height: 1.25; font-weight: 700; letter-spacing: -0.01em; overflow-wrap: anywhere; }
+.stay .stay-muted { color: #AEB8D0; font-size: 0.9375rem; }
+.stay .stay-brand { display: flex; align-items: center; gap: 0.5rem; margin-bottom: 1rem; font-weight: 700; }
+.stay-brand img { border-radius: 0.5rem; }
+.stay-row { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
+
+.stay button, .stay a { font: inherit; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+.stay :focus-visible { outline: 3px solid #00BFFF; outline-offset: 2px; }
+.stay-filters { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.stay .stay-chip { min-height: 2.75rem; padding: 0 0.75rem; border-radius: 999px; border: 1px solid rgba(255, 255, 255, 0.2); background: rgba(255, 255, 255, 0.06); color: #F5F7FB; font-size: 0.875rem; font-weight: 600; cursor: pointer; }
+.stay .stay-chip[aria-pressed="true"] { background: #00BFFF; border-color: #00BFFF; color: #04111F; }
+.stay .stay-link { min-height: 2.75rem; padding: 0; border: 0; background: none; color: #4DD2FF; font-weight: 700; cursor: pointer; white-space: nowrap; }
+.stay .stay-button { display: flex; align-items: center; justify-content: center; min-height: 2.75rem; padding: 0.5rem 1rem; border-radius: 0.875rem; border: 1px solid rgba(255, 255, 255, 0.24); background: transparent; color: #F5F7FB; font-size: 0.9375rem; font-weight: 700; text-align: center; text-decoration: none; cursor: pointer; }
+.stay .stay-button.primary { background: #00BFFF; border-color: #00BFFF; color: #04111F; }
+.stay-chip, .stay-link, .stay-button { transition: transform 100ms ease-out; }
+.stay-chip:active, .stay-link:active, .stay-button:active { transform: scale(0.97); }
+
+/* The next card shows at the edge, so it is clear there is more to swipe. */
+.stay-swipe { display: flex; gap: 0.75rem; margin: 0 -1.25rem !important; padding: 0 1.25rem 0.25rem !important; overflow-x: auto; scroll-snap-type: x mandatory; scroll-padding: 0 1.25rem; scrollbar-width: none; }
+.stay-swipe::-webkit-scrollbar { display: none; }
+.stay-swipe .stay-card { flex: 0 0 min(86%, 24rem); flex-direction: column; scroll-snap-align: start; }
+.stay-list { display: flex; flex-direction: column; gap: 0.75rem; }
+.stay-card { display: flex; overflow: hidden; border-radius: 1.25rem; border: 1px solid rgba(255, 255, 255, 0.1); background: #101530; }
+.stay-words { flex: 1; min-width: 0; padding: 1rem; display: flex; flex-direction: column; gap: 0.25rem; }
+.stay .stay-kind { color: #4DD2FF; font-size: 0.875rem; font-weight: 700; }
+.stay-buttons { display: flex; flex-wrap: wrap; gap: 0.5rem; padding-top: 0.625rem; }
+.stay-swipe h3 { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.stay-swipe .stay-buttons { margin-top: auto; }
+.stay-swipe .stay-button { flex: 1; }
+.stay-photo { position: relative; flex: none; background: linear-gradient(135deg, #4B2A86, #0B5E86); }
+.stay-swipe .stay-photo { aspect-ratio: 16 / 10; }
+.stay-list .stay-photo { width: 34%; max-width: 11rem; }
+.stay-photo img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; }
+/* Low on the photo, clear of faces. */
+.stay-photo span { position: absolute; left: 0.75rem; bottom: 0.75rem; max-width: calc(100% - 1.5rem); padding: 0.25rem 0.625rem; border-radius: 999px; background: rgba(5, 8, 22, 0.86); font-size: 0.8125rem; font-weight: 700; }
+.stay-list .stay-photo span { left: 0.5rem; bottom: 0.5rem; max-width: calc(100% - 1rem); border-radius: 0.625rem; }
+
+.stay-app { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.25rem 1rem; padding-top: 1rem; border-top: 1px solid rgba(255, 255, 255, 0.12); color: #AEB8D0; font-size: 0.9375rem; }
+.stay-app a { display: flex; align-items: center; min-height: 2.75rem; color: #4DD2FF; font-weight: 700; text-decoration: none; }
+@media (prefers-reduced-motion: reduce) { .stay-chip, .stay-link, .stay-button { transition: none; } .stay-chip:active, .stay-link:active, .stay-button:active { transform: none; } }

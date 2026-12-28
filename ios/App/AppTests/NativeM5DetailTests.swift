@@ -1,6 +1,7 @@
 import XCTest
 import Combine
 import CoreLocation
+import SwiftUI
 import UIKit
 @testable import App
 
@@ -2487,6 +2488,55 @@ final class NativeM5DetailTests: XCTestCase {
         XCTAssertTrue(apply.contains("revealGeographicCamera(on: focused.coordinate)"))
         XCTAssertFalse(apply.contains("focusGeographicCamera(on: focused.coordinate)"))
         XCTAssertTrue(shell.contains("case .reveal(let coordinate):"))
+    }
+
+    /// Discover stays loaded behind Home, so a second and third tap must reach it as well as the first.
+    @MainActor
+    func testAKeptAliveScreenReceivesEveryHandoff() throws {
+        final class Shell: ObservableObject { @Published var handoff: String? = "coffee" }
+        struct Host: View {
+            @ObservedObject var shell: Shell
+            let received: (String) -> Void
+            var body: some View { Color.clear.receivesHandoff(shell.handoff) { received($0); shell.handoff = nil } }
+        }
+        let shell = Shell()
+        var received: [String] = []
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = UIHostingController(rootView: Host(shell: shell) { received.append($0) })
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+
+        func waitFor(_ expected: [String]) {
+            let deadline = Date().addingTimeInterval(10)
+            while received != expected || shell.handoff != nil, Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
+            XCTAssertEqual(received, expected)
+        }
+        waitFor(["coffee"])
+        shell.handoff = "nightlife"
+        waitFor(["coffee", "nightlife"])
+        shell.handoff = "nightlife"
+        waitFor(["coffee", "nightlife", "nightlife"])
+    }
+
+    func testHomeButtonsNameTheirDiscoverPill() throws {
+        let rail = NativeDiscoverBookablePresentation.rail(category:)
+        XCTAssertEqual(rail(NativeHomePace.afterHoursFilter), "nightlife")
+        XCTAssertEqual(rail("bar"), "nightlife")
+        XCTAssertEqual(rail("club"), "nightlife")
+        for (filter, pill) in ["coffee": "eat_drink", "dining": "eat_drink", "boutique_apartment": "stay", "entertainment": "events"] {
+            XCTAssertEqual(rail(filter), pill, filter)
+        }
+        let shell = try shellSource()
+        let home = try region(in: shell, from: "private struct NativeHomeDashboardView: View {", to: "private struct NativeHomeSearchSheet: View {")
+        XCTAssertTrue(home.contains("case .afterHours: perform(.discoverFilter(NativeHomePace.afterHoursFilter))"))
+        let discover = try region(in: shell, from: "private struct NativeDiscoverView: View {", to: "private struct NativeDiscoverFilterChip: View {")
+        XCTAssertTrue(discover.contains(".receivesHandoff(handoffFilter, perform: applyShellFilterHandoff)"))
+        XCTAssertFalse(discover.contains(".onChange(of: handoffFilter"), "it would read the filter from before the tap")
+        XCTAssertTrue(discover.contains("showSelectedPill(in: rail, filter: $0)"))
+        let freshAir = try region(in: shell, from: "private struct NativeHomeFreshAirSheet: View {", to: "private struct NativeRow: View {")
+        XCTAssertTrue(freshAir.contains(".nativeStarfieldSheet()"))
+        XCTAssertEqual(NativeDeepSpaceGround.stars.count, 72)
     }
 
     func testHomeTapsNeverLandOnABareTab() throws {

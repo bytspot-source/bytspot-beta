@@ -39,20 +39,9 @@ Thank you for reviewing Bytspot.
     opens Aviasales in the browser. Back in the app, **Start a Plan for this
     trip** fills in a Plan. It is also in a Plan with **Flight** among its needs,
     and on Home at some times of day
-  - **Tonight promos** — on **Home**, the **Tonight** row leads with what's on at
-    Atlanta bars and restaurants. Open a card for details, **Directions** and
-    **Add to Plan**. On the **Map**, the same places carry a badge and a
-    **Tonight** filter. No sign-in is needed. A promo shows only on its own day,
-    and within 30 miles of the device, so away from Atlanta, leave location off
-    to see them on Home
   - **Concierge events** — in **Concierge**, type "events near me this weekend"
     or "something fun for kids". Event cards link to Ticketmaster in the browser,
-    or open a Bytspot party or promo in the app
-  - **Taste of home** — open **Discover → Eat & Drink** to see local sellers of
-    food from different cultures. Open a seller, then **Call to order** opens the
-    phone app; on a device that can't call, the number is shown instead. No
-    sign-in is needed. Home also shows a **Taste of home** row, in the Atlanta
-    area only
+    or open a Bytspot party in the app
   - **Concierge budget** — in **Concierge**, type "Plan dinner and drinks for 2
     with $150 total". A budget card shows estimated costs where
     prices are known. The budget is added to a Plan only if the member turns on **Include budget in Plan**
@@ -132,21 +121,18 @@ Thank you for reviewing Bytspot.
   are on Aviasales and the airline or agency it links to, in the browser. The
   screen labels it a paid link. Flights are real-world
   travel (Guideline 3.1.3(e)), so In-App Purchase is not used.
-- **Tonight promos** are posted by the Bytspot team for listed places. A promo's
-  button opens a Bytspot party, or the place's RSVP, ticket or table booking
-  page. Tickets are for
-  real-world, in-person events (Guideline 3.1.3(e)), so In-App Purchase is not
-  used. Promos carry no drink prices or drink discounts.
 - **Concierge events** come from Ticketmaster, Bytspot hosts and the Bytspot team.
   Tickets are for real-world, in-person events and are bought on Ticketmaster in
   the browser, not in the app (Guideline 3.1.3(e)).
 - **Invite points** are earned when an invited friend joins and confirms their
   email. Points have no cash value, are not sold, and can't be spent in
   the app.
-- **Taste of home** lists independent food sellers that Bytspot approves. Guests
-  call the seller, then pay and pick up in person. Bytspot takes no order or
-  payment. Food is a physical good (Guideline 3.1.3(e)), so In-App Purchase is
-  not used. Sellers cooking in a home kitchen carry a notice saying so.
+- **Not visible at submission:** two sections stay hidden until the Bytspot team
+  posts something, and nothing is posted yet. **Tonight promos** (Home and Map)
+  show what's on at bars and restaurants, with links to RSVP, tickets or a table.
+  **Taste of home** (Home, Discover and search) lists local food sellers to call;
+  guests pay the seller in person. Both are for real-world events and goods
+  (Guideline 3.1.3(e)), and Bytspot takes no payment in either.
 - **Ride and Car pickup** only open Uber or Lyft (with the drop-off filled in),
   or Turo, Zipcar, Enterprise, Hertz or Avis, in their own app or website.
   Bytspot books, quotes and charges nothing for them. The Plan lists the ride

@@ -151,6 +151,8 @@ struct NativeDiscoverActivitiesRow: View {
 
 /// With location off, Discover shows Midtown and says so.
 struct NativeDiscoverMidtownNotice: View {
+    /// Signing in or out drops a load under way, so a new id starts another.
+    let reloadID: UUID
     let load: () async -> Void
     @EnvironmentObject private var locationStore: NativeLocationStore
 
@@ -159,7 +161,7 @@ struct NativeDiscoverMidtownNotice: View {
             Text("Showing Midtown Atlanta").font(.subheadline.weight(.semibold)).foregroundColor(.white)
             Spacer(minLength: 8)
             Button("Use my location") {
-                if locationStore.authorizationState == .denied, let url = URL(string: UIApplication.openSettingsURLString) {
+                if [.denied, .restricted, .unavailable].contains(locationStore.authorizationState), let url = URL(string: UIApplication.openSettingsURLString) {
                     UIApplication.shared.open(url)
                 } else {
                     locationStore.requestWhenInUseIfNeeded()
@@ -169,7 +171,7 @@ struct NativeDiscoverMidtownNotice: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("native-discover-midtown")
-        .task { await load() }
+        .task(id: reloadID) { await load() }
     }
 }
 
@@ -178,6 +180,16 @@ enum NativeDiscoverTapCounter {
     enum Kind: String { case open, card }
 
     static func input(_ kind: Kind, rail: String?) -> [String: Any] { ["rail": rail ?? "explore", "kind": kind.rawValue] }
+
+    static func openedPill(isTabActive: Bool, selected: String?) -> String? { isTabActive ? selected ?? "explore" : nil }
+
+    /// Counted once the pill settles: arriving from Home switches the tab, then the pill.
+    static func noteOpened(_ pill: String?) async {
+        guard let pill else { return }
+        try? await Task.sleep(nanoseconds: 400_000_000)
+        guard !Task.isCancelled else { return }
+        note(.open, rail: pill)
+    }
 
     static func note(_ kind: Kind, rail: String?) {
         let input = input(kind, rail: rail)

@@ -91,6 +91,12 @@ final class NativeDiscoverFeedsTests: XCTestCase {
         XCTAssertTrue(NativeDiscoverActivities.shown(all, filter: nil, now: now.addingTimeInterval(86_400), near: .midtown).isEmpty)
     }
 
+    func testAPillIsOpenOnlyWhileDiscoverIs() {
+        XCTAssertNil(NativeDiscoverTapCounter.openedPill(isTabActive: false, selected: "stay"))
+        XCTAssertEqual(NativeDiscoverTapCounter.openedPill(isTabActive: true, selected: nil), "explore")
+        XCTAssertEqual(NativeDiscoverTapCounter.openedPill(isTabActive: true, selected: "stay"), "stay")
+    }
+
     func testATapNamesOnlyThePill() {
         XCTAssertEqual(NativeDiscoverTapCounter.input(.card, rail: "stay") as? [String: String], ["rail": "stay", "kind": "card"])
         XCTAssertEqual(NativeDiscoverTapCounter.input(.open, rail: nil) as? [String: String], ["rail": "explore", "kind": "open"])

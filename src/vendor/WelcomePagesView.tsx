@@ -15,6 +15,8 @@ import {
   type WifiDetails,
 } from './welcomePages.ts';
 
+const OFFLINE = ['That did not go through. Check your connection and try again'];
+
 const BOXES: { field: 'welcome' | 'checkIn' | 'houseRules' | 'checkOut'; label: string; hint: string }[] = [
   { field: 'welcome', label: 'Welcome note', hint: 'We are glad you are here. Make yourself at home.' },
   { field: 'checkIn', label: 'Check-in', hint: 'Check-in is after 3 PM. Park in spot 12.' },
@@ -145,7 +147,7 @@ function PageForm({
         <button type="submit" className="vendor-chip vendor-chip-on" disabled={busy}>
           {busy ? 'Saving…' : 'Save page'}
         </button>
-        <button type="button" className="vendor-chip" onClick={onCancel}>
+        <button type="button" className="vendor-chip" disabled={busy} onClick={onCancel}>
           Cancel
         </button>
       </div>
@@ -235,6 +237,8 @@ export function WelcomePagesView({ transport, locations }: { transport: ConsoleT
   const [problems, setProblems] = useState<string[]>([]);
   const [open, setOpen] = useState<{ id: string; show: 'form' | 'card' } | undefined>(undefined);
   const [note, setNote] = useState('');
+  /** One save at a time, so its answer never closes a form opened after it. */
+  const [saving, setSaving] = useState(false);
 
   useEffect(() => {
     let live = true;
@@ -242,6 +246,8 @@ export function WelcomePagesView({ transport, locations }: { transport: ConsoleT
       if (!live) return;
       if (result.value) setLoaded(result.value);
       else setProblems(result.blockers ?? ['That did not load. Try again']);
+    }).catch(() => {
+      if (live) setProblems(OFFLINE);
     });
     return () => {
       live = false;
@@ -249,7 +255,9 @@ export function WelcomePagesView({ transport, locations }: { transport: ConsoleT
   }, [transport]);
 
   const save = async (draft: WelcomeDraft): Promise<string[]> => {
-    const result = await transport.saveWelcomePage(draft);
+    setSaving(true);
+    const result = await transport.saveWelcomePage(draft).catch(() => ({ value: undefined, blockers: OFFLINE }));
+    setSaving(false);
     const page = result.value;
     if (!page) return result.blockers ?? ['That did not save. Try again'];
     setLoaded((current) => ({
@@ -300,11 +308,11 @@ export function WelcomePagesView({ transport, locations }: { transport: ConsoleT
                 ) : null}
                 {showing === 'form' ? null : (
                   <div className="vendor-demand-actions">
-                    <button type="button" className={page ? 'vendor-chip' : 'vendor-chip vendor-chip-on'} onClick={() => toggle('form')}>
+                    <button type="button" className={page ? 'vendor-chip' : 'vendor-chip vendor-chip-on'} disabled={saving} onClick={() => toggle('form')}>
                       {page ? 'Edit page' : 'Make a page'}
                     </button>
                     {page ? (
-                      <button type="button" className="vendor-chip" aria-expanded={showing === 'card'} onClick={() => toggle('card')}>
+                      <button type="button" className="vendor-chip" disabled={saving} aria-expanded={showing === 'card'} onClick={() => toggle('card')}>
                         {showing === 'card' ? 'Hide card' : 'Wi-Fi and page codes'}
                       </button>
                     ) : null}

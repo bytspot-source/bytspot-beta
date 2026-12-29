@@ -214,6 +214,7 @@ struct NativeTasteOfHomeHomeSection: View {
 /// Discover's list under Eat & Drink and Services, with a culture filter.
 struct NativeTasteOfHomeDiscoverSection: View {
     let sellers: [NativeFoodSeller]
+    let opened: () -> Void
     @State private var cultureID: String?
     @State private var selected: NativeFoodSeller?
 
@@ -236,7 +237,7 @@ struct NativeTasteOfHomeDiscoverSection: View {
                 }
             }
             ForEach(shown) { seller in
-                NativeFoodSellerRow(seller: seller) { selected = seller }
+                NativeFoodSellerRow(seller: seller) { opened(); selected = seller }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)

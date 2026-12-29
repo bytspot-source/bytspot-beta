@@ -12931,7 +12931,6 @@ private struct NativeDiscoverView: View {
             let turn = NativeLeadRotation.turn(NativeHomeMoment(now: Date()))
             if turn != leadTurn { leadTurn = turn; deckCache.cards = nil; discoverCardIndex = 0 }
             locationStore.startIfAuthorized(); applyFilterHandoffIfRequested()
-            NativeDiscoverTapCounter.note(.open, rail: selectedFilter)
             Task { await refreshDiscoverFeedOnOpen() }
         }
         .task { await refreshDiscoverFeedOnOpen() }
@@ -12960,10 +12959,8 @@ private struct NativeDiscoverView: View {
             guard !locationStore.isUsingFallback else { return }
             Task { await tabContentStore.refresh(sessionStore: sessionStore, location: locationStore.coordinate) }
         }
-        .onChange(of: selectedFilter) { rail in
-            discoverCardIndex = 0
-            NativeDiscoverTapCounter.note(.open, rail: rail)
-        }
+        .onChange(of: selectedFilter) { _ in discoverCardIndex = 0 }
+        .task(id: openedPill) { await NativeDiscoverTapCounter.noteOpened(openedPill) }
         .onChange(of: typeFocus) { _ in deckCache.cards = nil; discoverCardIndex = 0 }
         .onChange(of: isTabActive ? rankedCards.map(\.browseID) : []) { ids in
             guard isTabActive else { return }
@@ -13067,7 +13064,7 @@ private struct NativeDiscoverView: View {
                 ProgressView("Loading catalog options…").tint(.white).foregroundColor(.white)
             }
             if showsMidtown {
-                NativeDiscoverMidtownNotice { await midtownStore.refresh(sessionStore: sessionStore, location: .verifiedMidtown) }
+                NativeDiscoverMidtownNotice(reloadID: catalogReloadID) { await midtownStore.refresh(sessionStore: sessionStore, location: .verifiedMidtown) }
             }
             categoryRail
         }
@@ -13113,9 +13110,11 @@ private struct NativeDiscoverView: View {
         .accessibilityIdentifier("native-discover-category-rail")
     }
 
+    private var openedPill: String? { NativeDiscoverTapCounter.openedPill(isTabActive: isTabActive, selected: selectedFilter) }
+
     private var visibleLabels: [String] {
         var counts = NativeDiscoverPills.decode(storedPillCounts)
-        let promos = NativeDiscoverActivities.shown(promoStore.promos, filter: nil, now: Date(), near: locationStore.coordinate)
+        let promos = NativeDiscoverActivities.shown(promoStore.promos, filter: nil, now: Date(), near: browseLocation)
         for rail in promos.flatMap({ NativeDiscoverActivities.rails(for: $0) }) { counts[rail, default: 0] += 1 }
         for rail in NativeTasteOfHome.rails { counts[rail, default: 0] += foodStore.sellers.count }
         if flightSearch.isOffered { counts[NativeFindFlightCard.rail, default: 0] += 1 }
@@ -13145,7 +13144,7 @@ private struct NativeDiscoverView: View {
     private var discoverDeck: some View {
         let cards = rankedCards
         let showsFood = NativeTasteOfHome.showsInDiscover(rail: selectedFilter, focus: typeFocus, sellers: foodStore.sellers)
-        let activities = typeFocus == .coffee ? [] : NativeDiscoverActivities.shown(promoStore.promos, filter: selectedFilter, now: Date(), near: locationStore.coordinate)
+        let activities = typeFocus == .coffee ? [] : NativeDiscoverActivities.shown(promoStore.promos, filter: selectedFilter, now: Date(), near: browseLocation)
         return VStack(spacing: 24) {
             if !activities.isEmpty {
                 NativeDiscoverActivitiesRow(promos: activities, location: locationStore.coordinate) { promo in
@@ -13156,11 +13155,12 @@ private struct NativeDiscoverView: View {
             }
             if selectedFilter == NativeFindFlightCard.rail, flightSearch.isOffered {
                 NativeFindFlightCard {
+                    NativeDiscoverTapCounter.note(.card, rail: selectedFilter)
                     if sessionStore.canAttachBearerToken { showFindFlight = true } else { openNativeAuth() }
                 }
             }
             NativeWindowAskRail(coordinate: locationStore.coordinate, openAuth: openNativeAuth)
-            if showsFood { NativeTasteOfHomeDiscoverSection(sellers: foodStore.sellers) }
+            if showsFood { NativeTasteOfHomeDiscoverSection(sellers: foodStore.sellers) { NativeDiscoverTapCounter.note(.card, rail: selectedFilter) } }
             if let typeFocus {
                 Button(action: { self.typeFocus = nil }) {
                     Label("\(typeFocus.title) only · Show all Eat & Drink", systemImage: "xmark.circle.fill")

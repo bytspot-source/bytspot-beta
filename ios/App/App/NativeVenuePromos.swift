@@ -43,7 +43,7 @@ struct NativeVenuePromo: Decodable, Equatable, Identifiable {
 }
 
 enum NativePromos {
-    enum Surface: String { case home, map }
+    enum Surface: String { case home, map, discover }
     enum Event: String { case view, open, action }
 
     static let homeLimit = 6
@@ -199,12 +199,13 @@ private struct NativePromoPhoto: View {
     }
 }
 
-/// A card in Home's Tonight row. It counts as seen once its middle is on screen.
+/// A card in Home's Tonight row and Discover's. It counts as seen once its middle is on screen.
 struct NativePromoHomeCard: View {
     let promo: NativeVenuePromo
     let now: Date
     let distance: String?
     let open: () -> Void
+    var surface: NativePromos.Surface = .home
     @Environment(\.nativeTabIsActive) private var isTabActive
 
     var body: some View {
@@ -239,10 +240,10 @@ struct NativePromoHomeCard: View {
         .accessibilityAddTraits(.isButton)
         .accessibilityAction { open() }
         .accessibilityLabel("\(promo.title), \(promo.venue.name), \(NativePromos.when(promo, now: now))")
-        .accessibilityIdentifier("native-home-promo-\(promo.id)")
+        .accessibilityIdentifier("native-\(surface.rawValue)-promo-\(promo.id)")
     }
 
-    private func noteView() { NativePromoStore.shared.note(.view, promoID: promo.id, surface: .home) }
+    private func noteView() { NativePromoStore.shared.note(.view, promoID: promo.id, surface: surface) }
 }
 
 /// The Map's Tonight filter. Hidden when nothing is on.

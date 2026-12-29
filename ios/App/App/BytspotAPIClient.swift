@@ -6279,7 +6279,9 @@ final class NativeTabContentStore: ObservableObject {
         // hardcoded card. Google is now actually asked the coffee question.
         async let coffeeRequest = try? api.placesNearbySearch(type: nil, types: NativeDiscoverPlaceTypes.coffee, lat: location.latitude, lng: location.longitude, maxResults: 8)
         async let localNightlifeRequest = try? api.localNightlifeSearch(location: location)
+        async let searchesRequest = Self.googleSearches(api: api, location: location)
         let (general, clubs, bars, coffee, localNightlife) = await (generalRequest, clubsRequest, barsRequest, coffeeRequest, localNightlifeRequest)
+        let searched = await searchesRequest
         let generalPlaces: [NativePlaceSearchResult] = general ?? []
         let clubPlaces: [NativePlaceSearchResult] = clubs ?? []
         let barPlaces: [NativePlaceSearchResult] = bars ?? []
@@ -6288,7 +6290,9 @@ final class NativeTabContentStore: ObservableObject {
         // Coffee leads: the de-dupe below keeps the first sighting of a place,
         // and a cafe that also carries a nightlife type would otherwise be
         // filed under the query that happened to run first.
-        let placeSources: [[NativePlaceSearchResult]] = [coffeePlaces, generalPlaces, clubPlaces, barPlaces, nightlifePlaces]
+        let placeSources: [[NativePlaceSearchResult]] = [coffeePlaces, generalPlaces, clubPlaces, barPlaces, nightlifePlaces] + searched.map { $0.places }
+        var filedAs: [String: String] = [:]
+        for group in searched { for place in group.places where filedAs[place.id] == nil { filedAs[place.id] = group.type } }
         var places: [NativePlaceSearchResult] = []
         for source in placeSources {
             for place in source where !places.contains(where: { $0.id == place.id }) {
@@ -6300,9 +6304,24 @@ final class NativeTabContentStore: ObservableObject {
         for pair in localPlaces.enumerated() {
             let place = pair.element
             let eta = pair.offset < 3 ? api.localTravelEstimate(origin: location, destinationLat: place.latitude, destinationLng: place.longitude) : nil
-            if let card = Self.discoverCard(fromPlace: pair, location: location, eta: eta) { cards.append(card) }
+            if let card = Self.discoverCard(fromPlace: pair, filedAs: filedAs[place.id], location: location, eta: eta) { cards.append(card) }
         }
         return cards
+    }
+
+    /// Each search by itself, so one that fails leaves the others.
+    private static func googleSearches(api: NativeLiveDiscoveryAPI, location: NativeLocationCoordinate) async -> [(type: String, places: [NativePlaceSearchResult])] {
+        await withTaskGroup(of: (Int, [NativePlaceSearchResult]).self) { group in
+            for (index, search) in NativeDiscoverGoogle.searches.enumerated() {
+                group.addTask {
+                    let found = try? await api.placesTextSearch(query: search.query, lat: location.latitude, lng: location.longitude, maxResults: NativeDiscoverGoogle.searchLimit)
+                    return (index, (found ?? []).filter(NativeDiscoverGoogle.isWorthACard))
+                }
+            }
+            var found: [Int: [NativePlaceSearchResult]] = [:]
+            for await (index, places) in group { found[index] = places }
+            return NativeDiscoverGoogle.searches.enumerated().map { ($0.element.type, found[$0.offset] ?? []) }
+        }
     }
 
     static func discoverCards(from venues: [NativeVenueSummary], services: [NativeDiscoverSummary] = []) -> [NativeDiscoverSummary] {
@@ -6328,15 +6347,18 @@ final class NativeTabContentStore: ObservableObject {
         // shorter deck instead of an empty shelf claiming supply that does not
         // exist.
         appendUnique(parties, to: &merged)
-        // A Bytspot partner keeps its own card. Google's card for the same place
-        // shares its name, so merged first it would replace the partner's and
-        // the partner badge would never show.
+        // A place on Bytspot keeps its own card, with its booking link and
+        // check-in. Google's card for the same place is left out by its Google
+        // id, or by its name when the listing has none.
         let venueCards = venueDiscoverCards(from: venues)
         let partnerCardIDs = Set(venues.filter { $0.control == .bytspot }.map { "venue-\($0.id)" })
+        let listedGoogleIDs = Set(venues.compactMap(\.googlePlaceID))
         appendUnique(venueCards.filter { partnerCardIDs.contains($0.id) }, to: &merged)
-        appendUnique(placeCards, to: &merged)
-        appendUnique(apiCards, to: &merged)
         appendUnique(venueCards, to: &merged)
+        appendUnique(placeCards.filter { card in
+            NativeDiscoverGoogle.placeID(cardID: card.id, badgeText: card.badgeText).map { !listedGoogleIDs.contains($0) } ?? true
+        }, to: &merged)
+        appendUnique(apiCards, to: &merged)
         appendUnique(categoryCompanionCards(from: venues), to: &merged)
         appendUnique(eventDiscoverCards(from: events), to: &merged)
         appendUnique(nightlifeEventDiscoverCards(from: events), to: &merged)
@@ -6525,7 +6547,7 @@ final class NativeTabContentStore: ObservableObject {
     /// would drop places late in the alphabet from their pill.
     private static func venueDiscoverCards(from venues: [NativeVenueSummary]) -> [NativeDiscoverSummary] {
         venues.map { venue in
-            let type = venue.discoverType
+            let type = NativeDiscoverFiling.type(category: venue.sourceCategory ?? venue.category)
             let spots = venue.parking.totalAvailable
             let meta = spots > 0 ? "\(venue.parking.priceLabel) • \(spots) spots" : venue.parking.priceLabel
             let vibe = min(max((venue.crowd?.level ?? 2) * 2, 1), 10)
@@ -6539,12 +6561,12 @@ final class NativeTabContentStore: ObservableObject {
                 // nobody measured in a numeric slot, waiting for the day a
                 // rating row is drawn.
                 rating: venue.rating.map { String(format: "%.1f", $0) } ?? "",
-                icon: icon(for: type),
+                icon: NativeDiscoverFiling.icon(type: type),
                 verified: venue.verifiedPatchId != nil,
                 entryType: "free",
                 cta: venue.verifiedPatchId == nil ? "Open details" : "Tap verified",
                 imageUrl: venue.imageUrl,
-                categoryLabel: label(for: type),
+                categoryLabel: NativeDiscoverFiling.label(type: type, reading: label(for:)),
                 badgeText: "LIVE API",
                 metadataLine: meta,
                 features: venueFeatureChips(venue),
@@ -6688,9 +6710,16 @@ final class NativeTabContentStore: ObservableObject {
         return events
     }
 
-    private static func discoverCard(fromPlace pair: EnumeratedSequence<[NativePlaceSearchResult]>.Element, location: NativeLocationCoordinate, eta: NativeNavigationEstimate?) -> NativeDiscoverSummary? {
+    /// One Google place as a card, for tests.
+    static func googleCard(_ place: NativePlaceSearchResult, filedAs: String? = nil, location: NativeLocationCoordinate) -> NativeDiscoverSummary? {
+        discoverCard(fromPlace: (offset: 0, element: place), filedAs: filedAs, location: location, eta: nil)
+    }
+
+    private static func discoverCard(fromPlace pair: EnumeratedSequence<[NativePlaceSearchResult]>.Element, filedAs: String? = nil, location: NativeLocationCoordinate, eta: NativeNavigationEstimate?) -> NativeDiscoverSummary? {
         let (index, place) = pair
-        let type = discoverType(forPlaceCategory: place.category)
+        // Google sends no category of its own, only its kinds of place.
+        let type = filedAs ?? NativeDiscoverGoogle.type(for: place.facts) ?? discoverType(forPlaceCategory: place.category)
+        let categoryLabel = NativeDiscoverFiling.label(type: type, reading: label(for:))
         guard let miles = location.distanceMiles(toLatitude: place.latitude, longitude: place.longitude),
               miles.isFinite, miles <= localVenueRadiusMiles,
               let distance = location.distanceLabel(toLatitude: place.latitude, longitude: place.longitude) else { return nil }
@@ -6702,15 +6731,15 @@ final class NativeTabContentStore: ObservableObject {
             subtitle: place.address,
             distance: distance,
             rating: place.rating.map { String(format: "%.1f", $0) } ?? "Nearby",
-            icon: icon(for: type),
+            icon: NativeDiscoverFiling.icon(type: type),
             verified: false,
             entryType: "free",
             cta: type == "parking" ? "Route" : "Open details",
             imageUrl: place.photoUrl,
-            categoryLabel: label(for: type),
+            categoryLabel: categoryLabel,
             badgeText: place.provider == "apple_maps" ? "APPLE MAPS" : "GOOGLE PLACES",
             metadataLine: "Live place · \(place.provider.replacingOccurrences(of: "_", with: " ").capitalized)\(etaLine)",
-            features: Array([label(for: type), distance, index < 3 ? "Nearby" : "Explore"].prefix(3)),
+            features: Array([categoryLabel, distance, index < 3 ? "Nearby" : "Explore"].prefix(3)),
             vibeScore: max(4, min(8, Int((place.rating ?? 4.3).rounded() + 2))),
             availability: "Live place",
             membershipRequired: false,

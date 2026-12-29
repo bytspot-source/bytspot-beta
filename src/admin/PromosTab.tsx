@@ -154,7 +154,7 @@ export function PromosTab({ sendPhoto, errorText, onCount }: Tools) {
             )}
             {promo.state === 'rejected' && promo.reviewNote && <p className="admin-small">Reason: {promo.reviewNote}</p>}
             {promo.venueHidden && <p className="admin-warn">This place is hidden, so guests don't see its promos.</p>}
-            <p className="admin-small">Seen on Home {promo.numbers.views} · Opened {promo.numbers.opens} · Button taps {promo.numbers.actions} · Checked in while it ran {promo.numbers.checkIns}</p>
+            <p className="admin-small">Seen in the app {promo.numbers.views} · Opened {promo.numbers.opens} · Button taps {promo.numbers.actions} · Checked in while it ran {promo.numbers.checkIns}</p>
             <p className="admin-small">On TV: played {promo.numbers.plays} · Scanned {promo.numbers.scans}</p>
             {promo.state !== 'ended' && promo.state !== 'rejected' && (
               <div className="admin-inline">

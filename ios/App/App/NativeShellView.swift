@@ -12814,9 +12814,21 @@ private struct NativeDiscoverView: View {
     @EnvironmentObject private var authCoordinator: NativeAuthCoordinator
     @EnvironmentObject private var tabContentStore: NativeTabContentStore
     @EnvironmentObject private var locationStore: NativeLocationStore
+    /// Midtown's places, read only while there is no location to go by.
+    @StateObject private var midtownStore = NativeTabContentStore()
+    @ObservedObject private var promoStore = NativePromoStore.shared
+    @State private var discoverPromo: NativeVenuePromo?
+    @AppStorage(NativeDiscoverPills.storageKey) private var storedPillCounts = ""
+
+    /// Waiting for a first fix is not the same as having none to wait for.
+    private var showsMidtown: Bool {
+        locationStore.isUsingFallback && (locationStore.authorizationState != .allowed || locationStore.lastErrorMessage != nil)
+    }
+    private var browseLocation: NativeLocationCoordinate { showsMidtown ? .verifiedMidtown : locationStore.coordinate }
+    private var browseStore: NativeTabContentStore { showsMidtown ? midtownStore : tabContentStore }
 
     private var regionalSnapshot: NativeTabContentSnapshot {
-        tabContentStore.snapshot(for: locationStore.coordinate)
+        browseStore.snapshot(for: browseLocation)
     }
 
     struct DiscoverCardSpec: Identifiable, Equatable {
@@ -12884,7 +12896,7 @@ private struct NativeDiscoverView: View {
         }
         .refreshable {
             catalogReloadID = UUID()
-            await tabContentStore.refresh(sessionStore: sessionStore, location: locationStore.coordinate, force: true)
+            await browseStore.refresh(sessionStore: sessionStore, location: browseLocation, force: true)
         }
         .onAppear { locationStore.startIfAuthorized(); applyFilterHandoffIfRequested() }
         .receivesHandoff(handoffFilter, perform: applyShellFilterHandoff)
@@ -12893,12 +12905,16 @@ private struct NativeDiscoverView: View {
             let turn = NativeLeadRotation.turn(NativeHomeMoment(now: Date()))
             if turn != leadTurn { leadTurn = turn; deckCache.cards = nil; discoverCardIndex = 0 }
             locationStore.startIfAuthorized(); applyFilterHandoffIfRequested()
+            NativeDiscoverTapCounter.note(.open, rail: selectedFilter)
             Task { await refreshDiscoverFeedOnOpen() }
         }
         .task { await refreshDiscoverFeedOnOpen() }
         .task(id: scenePhase == .active && isTabActive) { await refreshLocationWhileOpen() }
         .task(id: catalogTaskID) { await loadBookables() }
-        .task(id: rankTaskID) { await loadRanking() }
+        .task(id: rankTaskID) {
+            updatePillCounts()
+            await loadRanking()
+        }
         .task(id: transactions.accountRevision) { await refreshTransactions() }
         .onReceive(NotificationCenter.default.publisher(for: .nativePlanDidChange)) { _ in
             Task { await refreshTransactions() }
@@ -12918,7 +12934,10 @@ private struct NativeDiscoverView: View {
             guard !locationStore.isUsingFallback else { return }
             Task { await tabContentStore.refresh(sessionStore: sessionStore, location: locationStore.coordinate) }
         }
-        .onChange(of: selectedFilter) { _ in discoverCardIndex = 0 }
+        .onChange(of: selectedFilter) { rail in
+            discoverCardIndex = 0
+            NativeDiscoverTapCounter.note(.open, rail: rail)
+        }
         .onChange(of: typeFocus) { _ in deckCache.cards = nil; discoverCardIndex = 0 }
         .onChange(of: isTabActive ? rankedCards.map(\.browseID) : []) { ids in
             guard isTabActive else { return }
@@ -13021,6 +13040,9 @@ private struct NativeDiscoverView: View {
             } else if catalog.isLoading {
                 ProgressView("Loading catalog options…").tint(.white).foregroundColor(.white)
             }
+            if showsMidtown {
+                NativeDiscoverMidtownNotice { await midtownStore.refresh(sessionStore: sessionStore, location: .verifiedMidtown) }
+            }
             categoryRail
         }
         .padding(.top, 4)
@@ -13044,7 +13066,7 @@ private struct NativeDiscoverView: View {
         ScrollViewReader { rail in
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
-                    ForEach(Self.categoryLabels, id: \.self) { label in
+                    ForEach(visibleLabels, id: \.self) { label in
                         NativeDiscoverFilterChip(
                             title: label,
                             active: active(label)
@@ -13065,6 +13087,26 @@ private struct NativeDiscoverView: View {
         .accessibilityIdentifier("native-discover-category-rail")
     }
 
+    private var visibleLabels: [String] {
+        var counts = NativeDiscoverPills.decode(storedPillCounts)
+        let promos = NativeDiscoverActivities.shown(promoStore.promos, filter: nil, now: Date(), near: locationStore.coordinate)
+        for rail in promos.flatMap({ NativeDiscoverActivities.rails(for: $0) }) { counts[rail, default: 0] += 1 }
+        for rail in NativeTasteOfHome.rails { counts[rail, default: 0] += foodStore.sellers.count }
+        if flightSearch.isOffered { counts[NativeFindFlightCard.rail, default: 0] += 1 }
+        let shown = NativeDiscoverPills.visible(counts: counts, selected: selectedFilter)
+        return Self.categoryLabels.filter { shown.contains(Self.filterValue(for: $0) ?? "explore") }
+    }
+
+    /// The cards under each pill. An empty deck is still loading, so the last counts stay.
+    private func updatePillCounts() {
+        guard isTabActive, !browseCards(matching: nil).isEmpty else { return }
+        var counts: [String: Int] = [:]
+        for rail in NativeDiscoverBookablePresentation.railTokens.dropFirst() {
+            counts[rail] = browseCards(matching: rail).count
+        }
+        storedPillCounts = NativeDiscoverPills.encode(counts)
+    }
+
     /// A new handoff counts even for the pill already open: its chip may have been scrolled away.
     private struct RailTarget: Equatable { let filter: String?; let handoff: Int }
 
@@ -13077,7 +13119,15 @@ private struct NativeDiscoverView: View {
     private var discoverDeck: some View {
         let cards = rankedCards
         let showsFood = NativeTasteOfHome.showsInDiscover(rail: selectedFilter, focus: typeFocus, sellers: foodStore.sellers)
+        let activities = typeFocus == .coffee ? [] : NativeDiscoverActivities.shown(promoStore.promos, filter: selectedFilter, now: Date(), near: locationStore.coordinate)
         return VStack(spacing: 24) {
+            if !activities.isEmpty {
+                NativeDiscoverActivitiesRow(promos: activities, location: locationStore.coordinate) { promo in
+                    NativeDiscoverTapCounter.note(.card, rail: selectedFilter)
+                    discoverPromo = promo
+                }
+                .presentsPromo($discoverPromo, surface: .discover, openVenue: { detailOffering = nil; detailVenue = $0 }, openAuth: openNativeAuth)
+            }
             if selectedFilter == NativeFindFlightCard.rail, flightSearch.isOffered {
                 NativeFindFlightCard {
                     if sessionStore.canAttachBearerToken { showFindFlight = true } else { openNativeAuth() }
@@ -13103,7 +13153,7 @@ private struct NativeDiscoverView: View {
                     }
                     .frame(maxWidth: .infinity, minHeight: 44)
                     .accessibilityIdentifier("native-discover-empty")
-                } else if !showsFood {
+                } else if !showsFood, activities.isEmpty {
                     VStack(spacing: 10) {
                         Text(NativeDiscoverTypeFocus.emptyMessage(rail: selectedFilter, focus: typeFocus))
                             .font(.headline).foregroundColor(.white).multilineTextAlignment(.center)
@@ -13278,6 +13328,7 @@ private struct NativeDiscoverView: View {
                         openAuth: openNativeAuth,
                         openDetails: { openDiscoverDetails(card) },
                         primaryAction: {
+                            NativeDiscoverTapCounter.note(.card, rail: selectedFilter)
                             if card.nearbyParty != nil { openNearbyInvitation(card); return }
                             if let offering = card.offering,
                                let transaction = transactions.transaction(for: offering, userID: catalogUserID) {
@@ -13297,11 +13348,15 @@ private struct NativeDiscoverView: View {
                             case .external, .unavailable: break // No external feed data, booking, or ordering target today.
                             }
                         },
-                        addToPlan: { beginPlanSelection(card, requestCoffee: false) },
+                        addToPlan: {
+                            NativeDiscoverTapCounter.note(.card, rail: selectedFilter)
+                            beginPlanSelection(card, requestCoffee: false)
+                        },
                         userID: catalogUserID)
     }
 
     private func openDiscoverDetails(_ card: DiscoverCardSpec) {
+        NativeDiscoverTapCounter.note(.card, rail: selectedFilter)
         if card.nearbyParty != nil { openNearbyInvitation(card); return }
         if card.id == NativeTabContentStore.rideHandoffCardID { showRideHandoff = true; return }
         if let event = NativeEventTiming.event(forCardID: card.id, in: regionalSnapshot.events) { eventDetail = event; return }
@@ -13373,8 +13428,9 @@ private struct NativeDiscoverView: View {
 
     private func refreshDiscoverFeedOnOpen() async {
         Task { await NativeFoodStore.shared.refresh() }
+        Task { await NativePromoStore.shared.refresh() }
         applyFilterHandoffIfRequested()
-        await tabContentStore.refresh(sessionStore: sessionStore, location: locationStore.coordinate)
+        await browseStore.refresh(sessionStore: sessionStore, location: browseLocation)
         applyFilterHandoffIfRequested()
     }
 
@@ -13438,7 +13494,7 @@ private struct NativeDiscoverView: View {
 
     private var rankTaskID: String {
         guard isTabActive else { return "inactive" }
-        let location = locationStore.coordinate
+        let location = browseLocation
         let place = location.isFallback ? "none" : String(format: "%.3f,%.3f", location.latitude, location.longitude)
         let answers = [rankVibe, rankWalk, rankCrew, rankPreferences.avoid.joined(separator: ","), String(rankPreferences.priceCeiling ?? 0)]
         return ([place] + answers + rankCandidates.map(\.id).sorted()).joined(separator: "|")
@@ -13447,7 +13503,7 @@ private struct NativeDiscoverView: View {
     @MainActor private func loadRanking() async {
         guard isTabActive else { return }
         let candidates = rankCandidates
-        let location = locationStore.coordinate
+        let location = browseLocation
         guard !candidates.isEmpty, !location.isFallback else { discoverRanking = nil; return }
         let api = NativeDiscoverRankAPI(client: BytspotAPIClient())
         let ranking = try? await api.rank(
@@ -13512,7 +13568,10 @@ private struct NativeDiscoverView: View {
 
     private func venueForDetail(_ card: DiscoverCardSpec) -> NativeVenueSummary {
         let candidates = NativeLocationAwareUIContent.venues(in: regionalSnapshot)
-        return Self.venueForDetail(card, venues: candidates)
+        var venue = Self.venueForDetail(card, venues: candidates)
+        if venue.googlePlaceID == nil { venue.googlePlaceID = NativeDiscoverGoogle.placeID(cardID: card.id, badgeText: card.badgeText) }
+        // Measured from Midtown, not from the guest.
+        return showsMidtown ? venue.withDistance("") : venue
     }
 
     private var catalogUserID: String? {
@@ -13543,6 +13602,7 @@ private struct NativeDiscoverView: View {
 
     private func clearAccountState() {
         if catalog.userID != catalogUserID { _ = catalog.begin(userID: catalogUserID) }
+        midtownStore.synchronizeAccount(userID: catalogUserID, forceReset: true)
         planIntent = NativeDiscoverPlanIntent()
         planSelection = nil
         coffeeRequest = nil

@@ -24,6 +24,7 @@ import { BusinessView, SettingsView } from './BusinessView';
 import { AnalyticsView, EarningsView, PayoutsView } from './MoneyViews';
 import { BookingsView, HomeView, ScannerView } from './BookingsView';
 import { ActivitiesView } from './ActivitiesView';
+import { WelcomePagesView } from './WelcomePagesView';
 import { PatchesView } from './PatchesView';
 import { BandsView } from './BandsView';
 import { TicketsView } from './TicketsView';
@@ -762,7 +763,7 @@ function VendorConsole({
 
 const SETUP_TAB: VendorNavItem = { id: 'setup', label: 'Setup', icon: 'checklist' };
 
-const BUILT_VIEWS = ['home', 'bookings', 'earnings', 'scanner', 'activities', 'patches', 'bands', 'tickets', 'parties', 'partnerships', 'bookables', 'availability', 'demand', 'locations', 'staff', 'webhooks', 'business', 'analytics', 'payouts', 'settings'];
+const BUILT_VIEWS = ['home', 'bookings', 'earnings', 'scanner', 'activities', 'welcome', 'patches', 'bands', 'tickets', 'parties', 'partnerships', 'bookables', 'availability', 'demand', 'locations', 'staff', 'webhooks', 'business', 'analytics', 'payouts', 'settings'];
 
 function ConsoleShell({
   session,
@@ -800,9 +801,10 @@ function ConsoleShell({
     () => ({
       role: session.seat.role,
       businessMode: session.seller.businessMode,
+      businessKind: bookables.business.kind,
       capabilities: session.capabilities,
     }),
-    [session]
+    [session, bookables.business.kind]
   );
   // In setup the checklist is a tab of its own, beside what can be built before going live.
   const primary = useMemo(
@@ -835,7 +837,7 @@ function ConsoleShell({
           Sign out
         </button>
         {/* Activities are open before a business can sell, so "cannot publish" would be untrue there. */}
-        {withheld.length > 0 && current !== 'activities' ? (
+        {withheld.length > 0 && current !== 'activities' && current !== 'welcome' ? (
           <p className="vendor-muted">
             Business is {session.seller.state.toLowerCase()}, so this seat cannot {withheld.join(', ').toLowerCase()}.
           </p>
@@ -887,6 +889,7 @@ function ConsoleShell({
             {current === 'earnings' ? <EarningsView transport={consoleApi} /> : null}
             {current === 'scanner' ? <ScannerView session={session} transport={consoleApi} /> : null}
             {current === 'activities' ? <ActivitiesView transport={consoleApi} /> : null}
+            {current === 'welcome' ? <WelcomePagesView transport={consoleApi} locations={bookables.locations} /> : null}
             {current === 'patches' || current === 'partnerships' ? (
               <PatchesView
                 key={current}

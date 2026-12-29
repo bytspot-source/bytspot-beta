@@ -382,6 +382,16 @@
         "requiresRoleCapability": "PUBLISH"
       },
       {
+        "id": "welcome",
+        "label": "Welcome page",
+        "icon": "house.and.flag.fill",
+        "requiresCapability": "SCHEDULE",
+        "requiresRoleCapability": "PUBLISH",
+        "businessKinds": [
+          "hotel"
+        ]
+      },
+      {
         "id": "scanner",
         "label": "Pass scanner",
         "icon": "qrcode.viewfinder",

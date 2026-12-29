@@ -216,7 +216,10 @@ test('navigation follows the session, so suspending the business removes the tab
   assert.ok(draftIds.includes('bookables'));
   assert.equal(draftIds.includes('staff'), false);
   // Activities too: Bytspot approves each one and no money moves, so they don't wait for payouts.
-  assert.deepEqual(ids(vendorSetupNav(draft)), ['bookables', 'activities', 'parties', 'availability']);
+  assert.deepEqual(ids(vendorSetupNav(draft)), ['bookables', 'activities', 'welcome', 'parties', 'availability']);
+  // The welcome page is for places guests stay at. A business that has not said its kind still finds it.
+  assert.ok(ids(vendorSetupNav({ ...draft, businessKind: 'hotel' })).includes('welcome'));
+  assert.equal(ids(vendorSetupNav({ ...draft, businessKind: 'restaurant' })).includes('welcome'), false);
   // A service provider schedules its own work but does not create what is sold.
   const provider: VendorViewer = { role: 'serviceProvider', businessMode: 'standard', capabilities: new Set(['SCHEDULE']) };
   assert.equal(ids(vendorSetupNav(provider)).includes('bookables'), false);

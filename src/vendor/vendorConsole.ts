@@ -52,6 +52,8 @@ export interface VendorNavItem {
   /** For tabs that mint credentials rather than merely read money. */
   requiresOwner?: boolean;
   standardOnly?: boolean;
+  /** Only these kinds of business see it. One that has not said its kind sees it too. */
+  businessKinds?: string[];
 }
 
 export type VendorAuthStepId = 'email' | 'code' | 'seat' | 'console';
@@ -145,6 +147,7 @@ export const VENDOR_CONSOLE = console_ as unknown as VendorConsoleContract;
 export interface VendorViewer {
   role: BookableStaffRoleId;
   businessMode: VendorBusinessMode;
+  businessKind?: string;
   /**
    * The seat's effective capabilities once the business's own state has narrowed
    * them. Supplied by a session; without one the role's own list is used, which
@@ -167,6 +170,7 @@ function viewerCan(viewer: VendorViewer, capability: BookableCapabilityId): bool
 
 function isVisible(item: VendorNavItem, viewer: VendorViewer): boolean {
   if (item.standardOnly && viewer.businessMode === 'cottage') return false;
+  if (item.businessKinds && viewer.businessKind && !item.businessKinds.includes(viewer.businessKind)) return false;
   if (item.requiresFinancials && !canSeeFinancials(viewer.role)) return false;
   if (item.requiresPayouts && !canManagePayouts(viewer.role)) return false;
   if (item.requiresOwner && viewer.role !== 'owner') return false;

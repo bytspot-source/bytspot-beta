@@ -88,8 +88,8 @@ enum NativeContextualDestination: Identifiable, Equatable {
     }
 }
 
-/// What a tapped band, card or tag shows. Built only from the tapped link:
-/// there is no guest-facing band lookup, so no venue, price, hold or checkout.
+/// What a tapped band, card or tag shows. Built only from the tapped link, so
+/// no venue, price, hold or checkout. A tap at a stay opens `NativeTagWelcome`.
 struct NativeBandTapScreen: Equatable {
     static let eyebrow = "BYTSPOT BAND"
     static let bodyText = "This band is checked at the door. Show it to staff when you arrive."
@@ -417,6 +417,7 @@ final class NativeNavigationCoordinator: ObservableObject {
         if path == "profile" || path.hasPrefix("profile/") { requestedTab = .home; requestedDestination = .profile; return true }
         if path == "access" { requestedTab = .home; requestedDestination = .accessWallet; return true }
         if path == "payouts/host" { requestedProfilePanel = .getPaid; return true }
+        if path == "payouts/business" { requestedProfilePanel = .business; return true }
         // `plans` is where offer pushes pointed before My Requests existed; it lists the same asks.
         if path == "requests" || path == "plans" { requestedTab = .home; requestsRequested = true; return true }
         if let feedbackRoute = NativeFeedbackRoute(url: url) {

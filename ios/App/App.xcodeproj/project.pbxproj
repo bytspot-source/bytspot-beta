@@ -18,6 +18,7 @@
 		D52412242026122400000001 /* NativeTasteOfHomeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D52412252026122400000001 /* NativeTasteOfHomeTests.swift */; };
 		D52512242026122500000001 /* NativeVenuePromosTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D52512252026122500000001 /* NativeVenuePromosTests.swift */; };
 		D52612242026122600000001 /* NativeConciergeEventsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D52612252026122600000001 /* NativeConciergeEventsTests.swift */; };
+		D12291362026122900000001 /* NativeHostCardTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D12291372026122900000001 /* NativeHostCardTests.swift */; };
 		D52000112026091000000003 /* NativeM5DetailTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D52000122026091000000003 /* NativeM5DetailTests.swift */; };
 		D6B000012026091000000001 /* NativeDiscoverBookableTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D6B000022026091000000001 /* NativeDiscoverBookableTests.swift */; };
 		D6B000012026091000000002 /* NativeDiscoverAddToPlanTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D6B000022026091000000002 /* NativeDiscoverAddToPlanTests.swift */; };
@@ -77,6 +78,7 @@
 		D92612242026122600000001 /* NativeConciergeEvents.swift in Sources */ = {isa = PBXBuildFile; fileRef = D92612252026122600000001 /* NativeConciergeEvents.swift */; };
 		D92410212026101200000001 /* NativeSecureBand.swift in Sources */ = {isa = PBXBuildFile; fileRef = D92410222026101200000001 /* NativeSecureBand.swift */; };
 		D92410232026101200000001 /* NativeSecureBandView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D92410242026101200000001 /* NativeSecureBandView.swift */; };
+		D12291342026122900000001 /* NativeHostCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = D12291352026122900000001 /* NativeHostCard.swift */; };
 		D92400212026092400000001 /* NativePartyLineup.swift in Sources */ = {isa = PBXBuildFile; fileRef = D92400222026092400000001 /* NativePartyLineup.swift */; };
 		D92400312026092400000001 /* NativePartySessionAuthoring.swift in Sources */ = {isa = PBXBuildFile; fileRef = D92400322026092400000001 /* NativePartySessionAuthoring.swift */; };
 		D92400412026092400000001 /* NativePartyCommerceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D92400422026092400000001 /* NativePartyCommerceTests.swift */; };
@@ -167,6 +169,7 @@
 		D52412252026122400000001 /* NativeTasteOfHomeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeTasteOfHomeTests.swift; sourceTree = "<group>"; };
 		D52512252026122500000001 /* NativeVenuePromosTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeVenuePromosTests.swift; sourceTree = "<group>"; };
 		D52612252026122600000001 /* NativeConciergeEventsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeConciergeEventsTests.swift; sourceTree = "<group>"; };
+		D12291372026122900000001 /* NativeHostCardTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeHostCardTests.swift; sourceTree = "<group>"; };
 		D52000122026091000000003 /* NativeM5DetailTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeM5DetailTests.swift; sourceTree = "<group>"; };
 		D6B000022026091000000001 /* NativeDiscoverBookableTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeDiscoverBookableTests.swift; sourceTree = "<group>"; };
 		D6B000022026091000000002 /* NativeDiscoverAddToPlanTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeDiscoverAddToPlanTests.swift; sourceTree = "<group>"; };
@@ -235,6 +238,7 @@
 		D92410142026101000000001 /* NativeSafetyTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeSafetyTests.swift; sourceTree = "<group>"; };
 		D92410222026101200000001 /* NativeSecureBand.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeSecureBand.swift; sourceTree = "<group>"; };
 		D92410242026101200000001 /* NativeSecureBandView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeSecureBandView.swift; sourceTree = "<group>"; };
+		D12291352026122900000001 /* NativeHostCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeHostCard.swift; sourceTree = "<group>"; };
 		D92410262026101200000001 /* NativeSecureBandTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeSecureBandTests.swift; sourceTree = "<group>"; };
 		D92400522026092400000001 /* NativePartyLineupTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativePartyLineupTests.swift; sourceTree = "<group>"; };
 		D92400622026092400000001 /* NativePartySessionAuthoringTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativePartySessionAuthoringTests.swift; sourceTree = "<group>"; };
@@ -310,6 +314,7 @@
 				D52412252026122400000001 /* NativeTasteOfHomeTests.swift */,
 				D52512252026122500000001 /* NativeVenuePromosTests.swift */,
 				D52612252026122600000001 /* NativeConciergeEventsTests.swift */,
+				D12291372026122900000001 /* NativeHostCardTests.swift */,
 				D52000122026091000000003 /* NativeM5DetailTests.swift */,
 				D6B000022026091000000002 /* NativeDiscoverAddToPlanTests.swift */,
 				A13F0F002D0000000000F000 /* NativePartyArrivalTests.swift */,
@@ -380,6 +385,7 @@
 				D92612252026122600000001 /* NativeConciergeEvents.swift */,
 				D92410222026101200000001 /* NativeSecureBand.swift */,
 				D92410242026101200000001 /* NativeSecureBandView.swift */,
+				D12291352026122900000001 /* NativeHostCard.swift */,
 				D92400222026092400000001 /* NativePartyLineup.swift */,
 				D92400322026092400000001 /* NativePartySessionAuthoring.swift */,
 				D52000122026091000000001 /* NativeM2RouteSheet.swift */,
@@ -688,6 +694,7 @@
 				D92612242026122600000001 /* NativeConciergeEvents.swift in Sources */,
 				D92410212026101200000001 /* NativeSecureBand.swift in Sources */,
 				D92410232026101200000001 /* NativeSecureBandView.swift in Sources */,
+				D12291342026122900000001 /* NativeHostCard.swift in Sources */,
 				D92400212026092400000001 /* NativePartyLineup.swift in Sources */,
 				D92400312026092400000001 /* NativePartySessionAuthoring.swift in Sources */,
 				D52000112026091000000001 /* NativeM2RouteSheet.swift in Sources */,
@@ -716,6 +723,7 @@
 				D52412242026122400000001 /* NativeTasteOfHomeTests.swift in Sources */,
 				D52512242026122500000001 /* NativeVenuePromosTests.swift in Sources */,
 				D52612242026122600000001 /* NativeConciergeEventsTests.swift in Sources */,
+				D12291362026122900000001 /* NativeHostCardTests.swift in Sources */,
 				D52000112026091000000003 /* NativeM5DetailTests.swift in Sources */,
 				D6B000012026091000000002 /* NativeDiscoverAddToPlanTests.swift in Sources */,
 				A13F0F012D0000000000F001 /* NativePartyArrivalTests.swift in Sources */,
@@ -907,7 +915,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.1.33;
+				MARKETING_VERSION = 1.1.34;
 				OTHER_LDFLAGS = (
 					"$(inherited)",
 					"-weak_framework",
@@ -936,7 +944,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.1.33;
+				MARKETING_VERSION = 1.1.34;
 				OTHER_LDFLAGS = (
 					"$(inherited)",
 					"-weak_framework",
@@ -965,7 +973,7 @@
 					"@executable_path/Frameworks",
 					"@loader_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.1.33;
+				MARKETING_VERSION = 1.1.34;
 				PRODUCT_BUNDLE_IDENTIFIER = com.bytspot.app.AppTests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = iphoneos;
@@ -990,7 +998,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.1.33;
+				MARKETING_VERSION = 1.1.34;
 				PRODUCT_BUNDLE_IDENTIFIER = com.bytspot.app.Clip;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
@@ -1012,7 +1020,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.1.33;
+				MARKETING_VERSION = 1.1.34;
 				PRODUCT_BUNDLE_IDENTIFIER = com.bytspot.app.Clip;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "";
@@ -1036,7 +1044,7 @@
 					"@executable_path/Frameworks",
 					"@loader_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.1.33;
+				MARKETING_VERSION = 1.1.34;
 				PRODUCT_BUNDLE_IDENTIFIER = com.bytspot.app.AppTests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = iphoneos;
@@ -1061,7 +1069,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 1.1.33;
+				MARKETING_VERSION = 1.1.34;
 				PRODUCT_BUNDLE_IDENTIFIER = com.bytspot.app.widget;
 				PRODUCT_BUNDLE_PACKAGE_TYPE = "XPC!";
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -1087,7 +1095,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 1.1.33;
+				MARKETING_VERSION = 1.1.34;
 				PRODUCT_BUNDLE_IDENTIFIER = com.bytspot.app.widget;
 				PRODUCT_BUNDLE_PACKAGE_TYPE = "XPC!";
 				PRODUCT_NAME = "$(TARGET_NAME)";

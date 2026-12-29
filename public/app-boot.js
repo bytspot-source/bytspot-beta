@@ -1,4 +1,11 @@
 (function () {
+  // A tapped band or tag carries a fresh code. The API opens the stay's welcome
+  // page for it, or says to show the band at the door.
+  var tapped = /^\/(BYT\d{3}-\d{4})(?:-[BPG])?\/?$/i.exec(window.location.pathname);
+  if (tapped && /[?&]picc_data=/.test(window.location.search) && /[?&]cmac=/.test(window.location.search)) {
+    window.location.replace('https://api.bytspot.app/welcome/tag/' + tapped[1].toUpperCase() + window.location.search);
+    return;
+  }
   var redirect = sessionStorage.getItem('spa_redirect');
   if (redirect) {
     sessionStorage.removeItem('spa_redirect');

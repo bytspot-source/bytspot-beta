@@ -68,6 +68,9 @@ enum BytspotAviationFallbackTests {
         guard case .band(let plain) = model.flow else { preconditionFailure("Band tap: an uncoded band link must show the band screen.") }
         precondition(plain.tier == nil && !model.isLoadingContext, "Band tap: the band screen must not show a loading message.")
         precondition(model.invocationTaskForTesting == nil, "Band tap: staff check bands at the door; no guest band lookup may run.")
+        precondition(!ClipTagWelcome.isTap(URL(string: "https://bytspot.app/BYT424-0017")!) && ClipTagWelcome.isTap(URL(string: "https://bytspot.app/BYT424-0017?picc_data=AA&cmac=BB")!), "Band tap: only a tapped chip's fresh code asks for a welcome page.")
+        precondition(ClipTagWelcome.parse(status: 200, data: Data(#"{"title":"Peach House","url":"https://evil.example/x"}"#.utf8)) == nil, "Band tap: only a Bytspot page may open.")
+        precondition(ClipTagWelcome.parse(status: 200, data: Data(#"{"title":"Peach House","url":"https://api.bytspot.app/welcome/A"}"#.utf8))?.title == "Peach House")
         let plainHandoff = model.mainAppHandoffURL.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false) }
         precondition(plainHandoff?.path == "/access/BYT424-0017" && plainHandoff?.queryItems?.contains(where: { $0.name == "tier" }) == false, "Band tap: an uncoded band must not hand off as a Black link.")
 

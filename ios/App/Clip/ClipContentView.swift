@@ -292,28 +292,41 @@ private struct ClipBandTapView: View {
     @EnvironmentObject var invocation: ClipInvocationModel
     let screen: ClipBandTapScreen
     @Binding var showOverlay: Bool
+    @Environment(\.openURL) private var openURL
+    @State private var welcome: ClipTagWelcome?
 
     var body: some View {
         ScrollView(showsIndicators: false) {
             VStack(alignment: .leading, spacing: 18) {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text(ClipBandTapScreen.eyebrow)
+                    Text(welcome == nil ? ClipBandTapScreen.eyebrow : "YOUR STAY")
                         .font(.system(size: 11, weight: .black))
                         .foregroundColor(screen.tier.map(ClipTheme.accent(for:)) ?? ClipTheme.cyan)
                         .tracking(1.4)
-                    Text(screen.title)
+                    Text(welcome.map { "Welcome to \($0.title)" } ?? screen.title)
                         .font(.system(size: 30, weight: .heavy))
                         .foregroundColor(.white)
                         .lineLimit(2)
                         .minimumScaleFactor(0.78)
-                    Text(screen.subtitle)
+                    Text(welcome == nil ? screen.subtitle : "Check-in, house rules and places nearby.")
                         .font(.system(size: 14, weight: .semibold))
                         .foregroundColor(.white.opacity(0.74))
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 .accessibilityIdentifier("clip-band-tap-header")
                 VStack(alignment: .leading, spacing: 14) {
-                    if screen.tierLine != nil {
+                    if let welcome {
+                        Button(action: { impactLight(); openURL(welcome.url) }) {
+                            Text("Open your guide")
+                                .font(.system(size: 16, weight: .black))
+                                .foregroundColor(.black)
+                                .frame(maxWidth: .infinity, minHeight: 50)
+                                .background(ClipTheme.cyan)
+                                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("clip-band-tap-welcome")
+                    } else if screen.tierLine != nil {
                         Text(ClipBandTapScreen.bodyText)
                             .font(.system(size: 14.5, weight: .semibold))
                             .foregroundColor(.white)
@@ -342,6 +355,10 @@ private struct ClipBandTapView: View {
             .padding(.horizontal, 18)
             .padding(.top, 22)
             .padding(.bottom, 28)
+        }
+        .task(id: invocation.invocationURL) {
+            welcome = nil
+            if let link = invocation.invocationURL { welcome = await ClipPatchVerifier().tagWelcome(link: link) }
         }
     }
 }

@@ -1477,8 +1477,7 @@ private struct NativeContextualDestinationView: View {
                     NativeMobilityHandoffConfirmationCard(ride: ride, openAccess: openAccess)
                 } else if case .patch(let route) = destination {
                     NativeScreenScroll {
-                        NativeHeroCard(title: destination.title, eyebrow: destination.eyebrow, subtitle: destination.subtitle)
-                        NativeBandTapPanel(screen: NativeBandTapScreen(route: route), secureBand: { openNativeProfilePanel(.business) }, openAccess: openAccess)
+                        NativeBandTapSurface(destination: destination, route: route, secureBand: { openNativeProfilePanel(.business) }, openAccess: openAccess)
                         NativeRow(title: "Back to app tabs", subtitle: "Home · Discover · Map · Concierge · Profile", icon: "rectangle.grid.2x2.fill") {
                             dismiss()
                         }
@@ -2701,7 +2700,7 @@ private struct NativeProfilePanelSheet: View {
         case .privacyPolicy: return "Policy highlights are available in-app."
         case .termsOfService: return "Terms highlights are available in-app."
         case .disclaimer: return "Important service disclaimers stay easy to review."
-        case .business: return "Sign in with your business email to secure Bytspot bands, cards and tags before they go out."
+        case .business: return "Sign in with your business email for your welcome page, Wi-Fi codes, and Bytspot bands, cards and tags."
         case .getPaid: return "Where Bytspot sends your share of paid party tickets."
         }
     }
@@ -6632,7 +6631,7 @@ private enum NativeProfileMenuSectionKind: Equatable {
                 NativeProfileMenuItem(label: "Personal Information", subtitle: "Name, email, phone, and city", icon: "person.text.rectangle.fill", panel: .personalInformation),
                 NativeProfileMenuItem(label: "My Vehicles", subtitle: "Cars used for parking and valet", icon: "car.fill", panel: .vehicles),
                 NativeProfileMenuItem(label: "Get paid", subtitle: "Payouts for paid party tickets", icon: "banknote.fill", panel: .getPaid),
-                NativeProfileMenuItem(label: "Bytspot for business", subtitle: "Secure bands, cards and tags", icon: "building.2.fill", panel: .business)
+                NativeProfileMenuItem(label: "Bytspot for business", subtitle: "Welcome page, Wi-Fi, bands and tags", icon: "building.2.fill", panel: .business)
             ]
         case .preferences:
             return [
@@ -7090,6 +7089,33 @@ private struct NativeAccessWalletPreview: View {
         if sessionStore.isAuthenticated { return "Access, passes, and reservations are ready to use." }
         if sessionStore.isGuest { return "Guest mode keeps wallet actions on this iPhone." }
         return "Sign in or continue as guest to review saved access."
+    }
+}
+
+/// A tapped item: the stay's welcome page when it opens one, or the band screen.
+private struct NativeBandTapSurface: View {
+    let destination: NativeContextualDestination
+    let route: BytspotPatchRoute
+    let secureBand: () -> Void
+    let openAccess: () -> Void
+    @Environment(\.openURL) private var openURL
+    @State private var welcome: NativeTagWelcome?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            if let welcome {
+                NativeHeroCard(title: "Welcome to \(welcome.title)", eyebrow: "YOUR STAY", subtitle: "Check-in, house rules and places nearby.")
+                Button { openURL(welcome.url) } label: {
+                    NativeCTA(title: "Open your guide", color: NativeTheme.cyan, foreground: NativeProfileStyle.onVibrant)
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("native-band-tap-welcome")
+            } else {
+                NativeHeroCard(title: destination.title, eyebrow: destination.eyebrow, subtitle: destination.subtitle)
+                NativeBandTapPanel(screen: NativeBandTapScreen(route: route), secureBand: secureBand, openAccess: openAccess)
+            }
+        }
+        .task(id: route.url) { welcome = await NativeTagWelcome.load(route.url) }
     }
 }
 
@@ -26184,7 +26210,7 @@ enum NativeAccountParitySelfTests {
         precondition(NativeArrivalLedgerContract.emptyTitle == "No upcoming arrivals" && NativeArrivalLedgerContract.accessibilityID == "native-arrival-ledger-panel", "NativeAccountParitySelfTests: Arrivals must use the native ledger panel, not generic placeholder rows.")
         precondition(NativeArrivalLedgerContract.summary.contains("parking reservations") && NativeArrivalLedgerContract.emptySubtitle.contains("after checkout or approval"), "NativeAccountParitySelfTests: Arrivals copy must describe real itinerary records and approval states.")
         precondition(NativeProfileMenuSectionKind.account.items.allSatisfy { $0.badge == nil }, "NativeAccountParitySelfTests: account rows should not show noisy NATIVE badges.")
-        precondition(NativeProfileMenuSectionKind.account.items.map(\.subtitle) == ["Name, email, phone, and city", "Cars used for parking and valet", "Payouts for paid party tickets", "Secure bands, cards and tags"], "NativeAccountParitySelfTests: professional account subtitles drifted.")
+        precondition(NativeProfileMenuSectionKind.account.items.map(\.subtitle) == ["Name, email, phone, and city", "Cars used for parking and valet", "Payouts for paid party tickets", "Welcome page, Wi-Fi, bands and tags"], "NativeAccountParitySelfTests: professional account subtitles drifted.")
         precondition(NativeBoutiqueStayBookingContract.storageKey == "bytspot_native_boutique_stays", "NativeAccountParitySelfTests: Boutique Stay wallet storage key drifted.")
         precondition(NativeBoutiqueStayBookingContract.paymentMethods == ["Apple Pay", "Credit / Debit Card"], "NativeAccountParitySelfTests: Boutique Stay payment methods must stay explicit.")
         precondition(NativeBoutiqueStayBookingContract.awaitingHostApproval == "Awaiting Host Approval", "NativeAccountParitySelfTests: Boutique Stay wallet pending status must stay professional and specific.")

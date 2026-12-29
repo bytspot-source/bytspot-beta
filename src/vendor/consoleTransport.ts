@@ -1,6 +1,7 @@
 import type { BookableSlotState, BookableStaffRoleId, BookableSeatState } from '../utils/bookableTemplates.ts';
 import type { PayoutAccount } from './profile.ts';
 import type { AuthorizedFetch, SetupResult, VendorWindow } from './setupTransport.ts';
+import { reviveWelcomePage, reviveWelcomePages, welcomeBody, type WelcomeDraft, type WelcomePage, type WelcomePages } from './welcomePages.ts';
 
 /**
  * Home, Bookings, Pass scanner, QR / NFC patches, Bands, Tickets, Partnerships, Staff,
@@ -383,6 +384,8 @@ export interface ActivityDraft {
 }
 
 export interface ConsoleTransport {
+  welcomePages: () => Promise<SetupResult<WelcomePages>>;
+  saveWelcomePage: (draft: WelcomeDraft) => Promise<SetupResult<WelcomePage>>;
   activities: () => Promise<SetupResult<Activities>>;
   createActivity: (draft: ActivityDraft) => Promise<SetupResult<Activity>>;
   editActivity: (id: string, draft: ActivityDraft) => Promise<SetupResult<Activity>>;
@@ -998,6 +1001,8 @@ export function httpConsoleTransport(authorized: AuthorizedFetch): ConsoleTransp
   });
 
   return {
+    welcomePages: () => send('/vendor/welcome-pages', get, reviveWelcomePages),
+    saveWelcomePage: (draft) => send('/vendor/welcome-pages', post(welcomeBody(draft)), (json) => reviveWelcomePage((json.page ?? {}) as Json)),
     activities: () => send('/vendor/activities', get, reviveActivities),
     createActivity: (draft) => send('/vendor/activities', activityBody(draft), activity),
     editActivity: (id, draft) => send(`/vendor/activities/${encodeURIComponent(id)}`, activityBody(draft), activity),
@@ -1147,6 +1152,8 @@ export function demoConsoleTransport(): ConsoleTransport {
     createActivity: async () => ({ status: 409, blockers: ['Activities are not available in the demo build'] }),
     editActivity: async () => ({ status: 404, blockers: ['That activity is not here'] }),
     removeActivity: async () => ({ status: 404, blockers: ['That activity is not here'] }),
+    welcomePages: async () => ({ status: 200, value: { pages: [], approved: true } }),
+    saveWelcomePage: async (draft) => ({ status: 200, value: { ...welcomeBody(draft), url: 'https://api.bytspot.app/welcome/DEMO2345', views: 0 } }),
     patches: async () => ({ status: 200, value: [] }),
     createPatch: async () => ({ status: 409, blockers: ['Patches are not available in the demo build'] }),
     archivePatch: async () => ({ status: 404, blockers: ['That patch is not here'] }),

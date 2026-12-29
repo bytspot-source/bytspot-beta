@@ -667,3 +667,67 @@ fieldset.vendor-field {
 .vendor-upload-error .vendor-reason-fixable {
   color: #f87171;
 }
+
+.vendor-welcome-favorite {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.vendor-welcome-favorite input {
+  flex: 1 1 180px;
+  width: auto;
+}
+
+.vendor-welcome-card {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  margin-top: 12px;
+}
+
+.vendor-welcome-code {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  width: 212px;
+  padding: 16px;
+  border-radius: 12px;
+  background: #fff;
+  color: #111;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
+.vendor-welcome-code span {
+  font-size: 13px;
+}
+
+.vendor-welcome-print {
+  display: none;
+}
+
+@media print {
+  body:has(> .vendor-welcome-print) > :not(.vendor-welcome-print) {
+    display: none;
+  }
+
+  body:has(> .vendor-welcome-print) {
+    background: #fff;
+  }
+
+  .vendor-welcome-print {
+    display: block;
+    padding: 24px;
+    color: #111;
+    text-align: center;
+  }
+
+  .vendor-welcome-print .vendor-welcome-card {
+    justify-content: center;
+    margin: 24px 0;
+  }
+}

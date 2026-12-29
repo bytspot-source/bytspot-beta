@@ -771,6 +771,26 @@ struct ClipBandTapScreen: Equatable {
     }
 }
 
+/// The welcome page a tapped band or tag opens at a place to stay.
+struct ClipTagWelcome: Equatable {
+    let title: String
+    let url: URL
+
+    /// Only a tapped chip's link carries a fresh code. A number alone opens nothing, so it isn't asked about.
+    static func isTap(_ url: URL) -> Bool {
+        let names = Set((URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []).map(\.name))
+        return names.isSuperset(of: ["picc_data", "cmac"])
+    }
+
+    static func parse(status: Int, data: Data) -> ClipTagWelcome? {
+        guard status == 200, let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              let title = object["title"] as? String, !title.isEmpty,
+              let raw = object["url"] as? String, let url = URL(string: raw), url.scheme == "https",
+              let host = url.host, host == "bytspot.app" || host.hasSuffix(".bytspot.app") else { return nil }
+        return ClipTagWelcome(title: title, url: url)
+    }
+}
+
 /// A business's QR code or NFC sticker, `bytspot.app/at/<code>`, as
 /// `inventory.openPatch` describes it: the place and the services it takes
 /// requests for. Asking needs an account, so the Clip hands the code to the app.
@@ -1096,8 +1116,8 @@ final class ClipInvocationModel: ObservableObject {
                 return
             }
         }
-        // A band serial shows the band screen. Staff check bands at the door;
-        // there is no guest band lookup to run.
+        // A band serial shows the band screen. Staff check bands at the door.
+        // The screen itself asks whether a tap opens a stay's welcome page.
         if let band = ClipBandTapScreen.resolve(url: url, patchId: patchId, token: token) {
             flow = .band(band)
             return

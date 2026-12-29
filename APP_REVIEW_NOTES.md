@@ -53,6 +53,14 @@ Thank you for reviewing Bytspot.
     NFC bands assigned to their account, then links one to a guest at the door
     and taps it to check them in. Needs an iPhone with NFC and physical bands, so
     it may not be reviewable without them; the QR pass remains the main door flow
+  - **Events on Home and Discover** — tap an event card for its date, venue and
+    price. **Get tickets** opens Ticketmaster in the browser
+  - **Bytspot for business** — in **Profile**, a host with a Bytspot business
+    signs in with a code sent to the business's email. They write a welcome page
+    for guests, make a Wi-Fi code and a page code to print, and set up NFC tags
+    Bytspot assigned to them. The Wi-Fi password is used only on the device to
+    draw the code; it is not sent or stored. Needs a business account Bytspot
+    has approved, so it may not be reviewable with the demo accounts
   - **Host Studio** — create and publish a Party, then share its link
   - **Party Control** — the host's view of their guest list, admissions, and
     share-link expiry
@@ -124,6 +132,9 @@ Thank you for reviewing Bytspot.
 - **Concierge events** come from Ticketmaster, Bytspot hosts and the Bytspot team.
   Tickets are for real-world, in-person events and are bought on Ticketmaster in
   the browser, not in the app (Guideline 3.1.3(e)).
+- **Host payouts:** **Set up payouts** in Bytspot for business opens Stripe in
+  the browser. It is for real-world services (Guideline 3.1.3(e)), and the
+  welcome page is free and works without it.
 - **Invite points** are earned when an invited friend joins and confirms their
   email. Points have no cash value, are not sold, and can't be spent in
   the app.

@@ -20,6 +20,10 @@ final class NativeVendorSignInStore: ObservableObject {
     @Published var busy = false
     @Published var message = ""
     @Published var secured: [SecuredBand] = []
+    /// Welcome pages being typed, by place. Kept if the sign-in ends part way.
+    var drafts: [String: NativeWelcomeDraft] = [:]
+    /// The token renewal under way, if any.
+    var renewal: Task<String?, Never>?
 
     var api = NativeVendorAPI()
 
@@ -68,6 +72,13 @@ final class NativeVendorSignInStore: ObservableObject {
     }
 
     func signOut() {
+        endSession()
+        drafts = [:]
+        Task { [api = self.api] in await api.endSignIn() }
+    }
+
+    /// The sign-in is over, not the host's choice, so typed pages stay.
+    func endSession() {
         phase = .email; code = ""; message = ""; secured = []
     }
 
@@ -325,7 +336,7 @@ struct NativeSecureBandsPanel: View {
 
     private func pickStep(_ session: VendorSession) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            note("Choose the business you're securing items for.")
+            note("Choose your business.")
             ForEach(session.openSellers) { seller in
                 Button { store.choose(seller) } label: {
                     HStack {
@@ -355,6 +366,9 @@ struct NativeSecureBandsPanel: View {
                     .font(.system(size: 13, weight: .black)).foregroundColor(NativeTheme.cyan).frame(minHeight: 44)
                     .accessibilityIdentifier("native-business-sign-out")
             }
+            NativeHostCard(store: store)
+                .id(business.seller.id)
+            Divider().background(Color.white.opacity(0.2))
             if NativeSecureBandReader.isAvailable {
                 note("Tap Secure an item, then hold one band, card or tag against the top of your iPhone until it says Secured.")
                 action("Secure an item", enabled: true, id: "native-business-secure") { startReader(business) }
@@ -385,7 +399,7 @@ struct NativeSecureBandsPanel: View {
         let reader = NativeSecureBandReader(api: business.api, onSecured: { band in
             store.record(band)
         }, onFailed: { message in
-            if message == SecureBandError.signedOut.staffMessage { store.signOut() }
+            if message == SecureBandError.signedOut.staffMessage { store.endSession() }
             store.message = message
         })
         self.reader = reader

@@ -276,6 +276,17 @@ struct ClipPatchVerifier {
     }
 
     /// What a scanned business code names. A mutation: the server counts every open.
+    /// The stay's welcome page for a tapped chip's link, or nil when it opens none.
+    func tagWelcome(link: URL) async -> ClipTagWelcome? {
+        guard ClipTagWelcome.isTap(link) else { return nil }
+        var request = URLRequest(url: Self.baseURL.appendingPathComponent("welcome/tag"))
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try? JSONSerialization.data(withJSONObject: ["link": link.absoluteString])
+        guard let (data, response) = try? await URLSession.shared.data(for: request), let http = response as? HTTPURLResponse else { return nil }
+        return ClipTagWelcome.parse(status: http.statusCode, data: data)
+    }
+
     func openPatch(code: String) async throws -> ClipVendorPatch {
         let payload = try await postTRPC("inventory.openPatch", input: ["code": code])
         guard let patch = ClipVendorPatch.fromPayload(payload, expectedCode: code) else { throw VerifyError.decode }

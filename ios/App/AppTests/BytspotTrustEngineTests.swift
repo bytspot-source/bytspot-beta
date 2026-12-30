@@ -3367,8 +3367,8 @@ final class BytspotTrustEngineTests: XCTestCase {
     func testOnboardingCopyRequiresVerifiedAtlantaLocationForAtlantaAndMidtownLabels() {
         let seattle = NativeLocationCoordinate(latitude: 47.6062, longitude: -122.3321, isFallback: false)
         for location in [NativeLocationCoordinate.midtown, seattle] {
-            let copy = ([NativeAuthLaunchContract.landingSubtitle(for: location)]
-                + NativeAuthLaunchContract.landingFeatures(for: location)
+            let copy = ([NativeIntroStep.line]
+                + NativeIntroStep.allCases.flatMap { $0.bubbles.map(\.title) }
                 + [NativeLaunchQuizContext.day.line(for: location), NativeLaunchQuizContext.evening.line(for: location), NativeLaunchQuizContext.lateNight.line(for: location)])
                 .joined(separator: " ")
             XCTAssertFalse(copy.localizedCaseInsensitiveContains("Atlanta"))
@@ -3376,11 +3376,7 @@ final class BytspotTrustEngineTests: XCTestCase {
             XCTAssertTrue(copy.localizedCaseInsensitiveContains("near you") || copy.localizedCaseInsensitiveContains("nearby"))
         }
 
-        let atlantaCopy = ([NativeAuthLaunchContract.landingSubtitle(for: .verifiedMidtown)]
-            + NativeAuthLaunchContract.landingFeatures(for: .verifiedMidtown)
-            + [NativeLaunchQuizContext.evening.line(for: .verifiedMidtown)])
-            .joined(separator: " ")
-        XCTAssertTrue(atlantaCopy.localizedCaseInsensitiveContains("Atlanta"))
+        let atlantaCopy = NativeLaunchQuizContext.evening.line(for: .verifiedMidtown)
         XCTAssertTrue(atlantaCopy.localizedCaseInsensitiveContains("Midtown"))
     }
 
@@ -7610,16 +7606,58 @@ final class NativeAuthLaunchInputTests: XCTestCase {
         XCTFail("Timed out waiting for the provider session token to reach Keychain storage.")
     }
 
+    func testIntroOpeningStartsDarkHoldsTheLogoAndSettles() {
+        let start = NativeIntroOpening.at(0)
+        XCTAssertEqual(start.night, 1)
+        XCTAssertEqual(start.markOpacity, 0)
+        XCTAssertEqual(start.headline, 0)
+        let hero = NativeIntroOpening.at(NativeIntroOpening.heroMoment)
+        XCTAssertEqual([hero.night, hero.markOpacity, hero.wordOpacity, hero.actions], [1, 1, 1, 1])
+        XCTAssertEqual([hero.markTravel, hero.wordTravel, hero.headline], [0, 0, 0], "The logo holds large before it moves")
+        XCTAssertEqual(NativeIntroOpening.at(NativeIntroOpening.duration), .settled)
+        XCTAssertEqual(NativeIntroOpening.settled.markTravel, 1)
+        for tick in 0...27 {
+            let frame = NativeIntroOpening.at(Double(tick) / 10)
+            if frame.headline > 0 { XCTAssertGreaterThan(min(frame.markTravel, frame.wordTravel), 0.95, "The headline waits for the logo to pass") }
+        }
+    }
+
+    func testIntroOpeningPlaysOnceAndNeverUnderReduceMotion() throws {
+        let suite = "NativeIntroOpeningTests"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defaults.removePersistentDomain(forName: suite)
+        defer { defaults.removePersistentDomain(forName: suite) }
+        XCTAssertTrue(NativeIntroOpening.shouldPlay(reduceMotion: false, defaults: defaults))
+        XCTAssertFalse(NativeIntroOpening.shouldPlay(reduceMotion: true, defaults: defaults))
+        defaults.set(true, forKey: NativeIntroOpening.seenKey)
+        XCTAssertFalse(NativeIntroOpening.shouldPlay(reduceMotion: false, defaults: defaults))
+    }
+
+    func testIntroStepsCycleAndEveryBubbleFitsWithItsPhoto() {
+        XCTAssertEqual(NativeIntroStep.line, "Find a spot nearby, make a plan,\nor throw a party.")
+        XCTAssertEqual(NativeIntroStep.allCases.map(\.next), [.plan, .party, .nearby])
+        for size in [CGSize(width: 320, height: 190), CGSize(width: 375, height: 260), CGSize(width: 430, height: 420)] {
+            let diameter = NativeIntroStep.bubbleDiameter(in: size)
+            for step in NativeIntroStep.allCases {
+                // The photo with its caption, plus the 4pt it drifts.
+                let frames = step.bubbles.map { CGRect(x: $0.x * size.width - max(diameter, 80) / 2, y: $0.y * size.height - diameter / 2, width: max(diameter, 80), height: diameter + 22) }
+                for (index, frame) in frames.enumerated() {
+                    XCTAssertTrue(CGRect(origin: .zero, size: size).insetBy(dx: 4, dy: 0).contains(frame), "\(step) \(index) at \(size)")
+                    for other in frames[(index + 1)...] { XCTAssertFalse(frame.intersects(other), "\(step) \(index) at \(size)") }
+                }
+            }
+        }
+        for bubble in NativeIntroStep.allCases.flatMap(\.bubbles) { XCTAssertNotNil(UIImage(named: bubble.image), bubble.image) }
+    }
+
     func testLaunchPersonalizationStorageKeysAndTokensAreStable() {
         XCTAssertEqual(NativeMigrationConfig.selfTestsEnvironmentKey, "BYT_NATIVE_SELF_TESTS")
         XCTAssertEqual(NativeAuthRouteContract.googleConsumerSurface, "parker")
-        XCTAssertEqual(NativeAuthLaunchContract.splashTagline, "Your perfect spot awaits")
-        XCTAssertEqual(NativeAuthLaunchContract.splashCapabilities, ["Parking", "Venues", "AI-Powered"])
         XCTAssertEqual(NativeLaunchPersonalizationStorage.vibeKey, "bytspot_native_launch_vibe")
         XCTAssertEqual(NativeLaunchPersonalizationStorage.walkKey, "bytspot_native_launch_walk")
         XCTAssertEqual(NativeLaunchPersonalizationStorage.crewKey, "bytspot_native_launch_crew")
-        XCTAssertEqual(NativeAuthLaunchContract.appFlow, ["splash", "landing", "main"])
-        XCTAssertEqual(NativeLaunchStage.allCases, [.splash, .landing, .auth])
+        XCTAssertEqual(NativeAuthLaunchContract.appFlow, ["intro", "main"])
+        XCTAssertEqual(NativeLaunchStage.allCases, [.intro, .auth])
         XCTAssertEqual(BytspotNativeTab.allCases.map(\.rawValue), ["home", "plan", "host", "discover", "map", "concierge", "profile"])
         // Bottom bar carries five entries with Plan in the centre; Map is a
         // top-left destination and Profile the top-right avatar.

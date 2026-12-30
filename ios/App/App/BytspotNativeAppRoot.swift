@@ -345,17 +345,11 @@ struct BytspotNativeAppRoot: View {
 
 enum NativeAuthLaunchContract {
     static let reactSources = ["SplashScreen.tsx", "LandingPage.tsx", "AuthenticationFlow.tsx", "AppleSignInButton.tsx", "GoogleSignInButton.tsx", "PasswordRecoveryScreen.tsx", "App.tsx onboarding quiz"]
-    static let appFlow = ["splash", "landing", "main"]
-    static let splashDurationSeconds = 1.8
-    static let splashTagline = "Your perfect spot awaits"
-    static let splashCapabilities = ["Parking", "Venues", "AI-Powered"]
-    static let splashStartTitle = "Start your walkthrough"
-    static let splashStartSubtitle = "Tap to follow the journey from Splash to picks."
+    static let appFlow = ["intro", "main"]
     static let landingHeadline = "Know Before You Go."
-    static let landingSubtitle = "Discover the right place, understand the arrival, and move with confidence."
-    static let landingFeatures = ["Discover places matched to your moment", "See parking, crowd, and arrival context", "Keep access and reservations together"]
-    static let atlantaLandingSubtitle = "Atlanta discovery made easier — from the right spot to the smoothest arrival."
-    static let atlantaLandingFeatures = ["Discover trusted Atlanta places for your moment", "See parking, crowd, and arrival context", "Keep access and reservations together"]
+    static let agreementLine = "By continuing, you agree to our Terms & Privacy"
+    static let termsURL = URL(string: "https://bytspot.app/terms")!
+    static let privacyURL = URL(string: "https://bytspot.app/privacy")!
     static let vibeQuestion = "What kind of night are we shaping?"
     static let vibeOptions = ["Dinner", "A good drink", "Something happening", "Date night"]
     static let walkQuestion = "How far are you comfortable going?"
@@ -380,8 +374,7 @@ enum NativeAuthLaunchContract {
 
     static var requestedLaunchStage: NativeLaunchStage? {
         let env = ProcessInfo.processInfo.environment
-        if truthy(env["BYT_NATIVE_PREVIEW_SPLASH"]) { return .splash }
-        if truthy(env["BYT_NATIVE_PREVIEW_LANDING"]) { return .landing }
+        if truthy(env["BYT_NATIVE_PREVIEW_SPLASH"]) || truthy(env["BYT_NATIVE_PREVIEW_LANDING"]) { return .intro }
         if env["BYT_NATIVE_PREVIEW_AUTH"] != nil { return .auth }
         return nil
     }
@@ -407,14 +400,6 @@ enum NativeAuthLaunchContract {
         }
     }
 
-    static func landingSubtitle(for location: NativeLocationCoordinate) -> String {
-        NativeHomeRegionPresentation.isAtlanta(location) ? atlantaLandingSubtitle : landingSubtitle
-    }
-
-    static func landingFeatures(for location: NativeLocationCoordinate) -> [String] {
-        NativeHomeRegionPresentation.isAtlanta(location) ? atlantaLandingFeatures : landingFeatures
-    }
-
     static func isLegacyAtlantaPickName(_ name: String) -> Bool {
         legacyAtlantaPickNameTokens.contains(normalizedAtlantaPickName(name))
     }
@@ -435,7 +420,7 @@ enum NativeAuthLaunchContract {
     private static func truthy(_ raw: String?) -> Bool { ["1", "true", "yes"].contains(raw?.lowercased() ?? "") }
 }
 
-enum NativeLaunchStage: CaseIterable { case splash, landing, auth }
+enum NativeLaunchStage: CaseIterable { case intro, auth }
 enum NativeAuthMode: String, CaseIterable { case signup, login }
 
 enum NativeLaunchPersonalizationStorage {
@@ -683,19 +668,16 @@ private struct NativeLaunchFlowView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage(NativeLaunchPersonalizationStorage.vibeKey) private var selectedVibe = ""
     @AppStorage(NativeLaunchPersonalizationStorage.atmosphereKey) private var launchAtmosphere = ""
-    @EnvironmentObject private var locationStore: NativeLocationStore
-    @State private var stage = NativeAuthLaunchContract.requestedLaunchStage ?? .splash
+    @State private var stage = NativeAuthLaunchContract.requestedLaunchStage ?? .intro
     @State private var didScheduleAutorun = false
 
     var body: some View {
         Group {
             switch stage {
-            case .splash:
-                NativeSplashScreen(freeze: NativeAuthLaunchContract.freezesSplash) { advance(to: .landing) }
-            case .landing:
-                NativeLandingScreen(location: locationStore.coordinate, sessionStore: sessionStore, authCoordinator: authCoordinator, onComplete: onComplete, onGuest: completeAsGuest, onEmail: { advance(to: .auth) })
+            case .intro:
+                NativeIntroScreen(sessionStore: sessionStore, authCoordinator: authCoordinator, onComplete: onComplete, onGuest: completeAsGuest, onEmail: { advance(to: .auth) })
             case .auth:
-                NativeAuthenticationScreen(mode: NativeAuthLaunchContract.requestedAuthMode, sessionStore: sessionStore, authCoordinator: authCoordinator, onComplete: onComplete, onBack: { advance(to: .landing) })
+                NativeAuthenticationScreen(mode: NativeAuthLaunchContract.requestedAuthMode, sessionStore: sessionStore, authCoordinator: authCoordinator, onComplete: onComplete, onBack: { advance(to: .intro) })
             }
         }
         .background(NativeJourneyTheme.current(intent: selectedVibe).background.ignoresSafeArea())
@@ -721,7 +703,6 @@ private struct NativeLaunchFlowView: View {
     private func scheduleAutorunIfNeeded() {
         guard NativeAuthLaunchContract.autoRunsLaunchJourney, !didScheduleAutorun else { return }
         didScheduleAutorun = true
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { advance(to: .landing) }
         DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { completeAsGuest() }
     }
 }
@@ -733,13 +714,6 @@ private struct NativeLaunchSizing {
     var horizontalPadding: CGFloat { narrowWidth ? 18 : 24 }
     var landingMaxWidth: CGFloat { 393 }
     var cardPadding: CGFloat { compactHeight ? 22 : 28 }
-    var splashSpacing: CGFloat { compactHeight ? 26 : 34 }
-    var splashMark: CGFloat { compactHeight ? 140 : 156 }
-    var splashTitle: CGFloat { narrowWidth ? 50 : 54 }
-    var landingMark: CGFloat { compactHeight ? 88 : 100 }
-    var landingMarkGap: CGFloat { compactHeight ? 20 : 28 }
-    var landingCopyGap: CGFloat { compactHeight ? 20 : 26 }
-    var landingTitle: CGFloat { narrowWidth ? 28 : 32 }
     var sheetHorizontalInset: CGFloat { narrowWidth ? 14 : 18 }
     var sheetMaxHeightFraction: CGFloat { compactHeight ? 0.80 : 0.84 }
     var questionTitle: CGFloat { compactHeight ? 23 : 26 }
@@ -810,155 +784,152 @@ enum NativeJourneyThemeSelfTests {
 }
 #endif
 
-private struct NativeSplashScreen: View {
-    static let glowOpacity: Double = 0.26
-    let freeze: Bool
-    let onComplete: () -> Void
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var animate = false
+/// One beat of the welcome: the words that light up and the bubbles that carry them.
+enum NativeIntroStep: Int, CaseIterable {
+    case nearby, plan, party
 
-    var body: some View {
-        GeometryReader { proxy in
-            let sizing = NativeLaunchSizing(size: proxy.size)
-            let centerX = proxy.size.width * 0.5
-            let centerY = proxy.size.height * 0.5
-            ZStack {
-                // Fixed brand palette, not the journey theme: in daylight the
-                // theme's tertiary is emerald and its accents follow the stored
-                // intent, so the first screen of the app rendered a green glow
-                // and a different wordmark gradient depending on the hour.
-                NativeLaunchTheme.brandBackground.ignoresSafeArea()
-                splashOrb(color: NativeLaunchTheme.cyan, size: 420, x: centerX, y: centerY, intensity: NativeSplashScreen.glowOpacity)
-                splashOrb(color: NativeLaunchTheme.purple, size: 320, x: centerX, y: proxy.size.height * 0.68, intensity: NativeSplashScreen.glowOpacity * 0.70)
-                splashOrb(color: NativeLaunchTheme.magenta, size: 280, x: proxy.size.width * 0.82, y: centerY * 0.96, intensity: NativeSplashScreen.glowOpacity * 0.46)
-                VStack(spacing: sizing.splashSpacing) {
-                    NativeBytspotMark(size: sizing.splashMark, showGlow: true)
-                        .scaleEffect(animate && !reduceMotion ? 1.025 : 1)
-                    Text("BYTSPOT")
-                        .font(.system(size: sizing.splashTitle, weight: .bold))
-                        .foregroundStyle(NativeLaunchTheme.brandGradient)
-                    HStack(spacing: 8) { ForEach(NativeLaunchTheme.brandGlowPalette, id: \.description) { Circle().fill($0).frame(width: 8.5, height: 8.5).opacity(animate && !reduceMotion ? 0.95 : 0.45).scaleEffect(animate && !reduceMotion ? 1.12 : 1) } }
-                    Text(NativeAuthLaunchContract.splashTagline)
-                        .font(.system(size: 17, weight: .bold, design: .rounded))
-                        .foregroundColor(.white.opacity(0.76))
-                    HStack(spacing: 8) {
-                        ForEach(NativeAuthLaunchContract.splashCapabilities, id: \.self) { capability in
-                            Text(capability)
-                                .font(.system(size: 11, weight: .black))
-                                .foregroundColor(.white.opacity(0.72))
-                                .padding(.horizontal, 11)
-                                .frame(minHeight: 30)
-                                .background(Color.white.opacity(0.07))
-                                .overlay(Capsule().stroke(Color.white.opacity(0.14), lineWidth: 1))
-                                .clipShape(Capsule())
-                        }
-                    }
-                    if freeze {
-                        VStack(spacing: 8) {
-                            Button(action: { nativeAuthImpactLight(); onComplete() }) {
-                                NativeLaunchCTA(title: NativeAuthLaunchContract.splashStartTitle, color: NativeLaunchTheme.brandGradient, foreground: .white, height: sizing.compactHeight ? 50 : 54, cornerRadius: 17, showArrow: true)
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityIdentifier("native-launch-splash-start")
-                            Text(NativeAuthLaunchContract.splashStartSubtitle)
-                                .font(.system(size: 12, weight: .bold))
-                                .foregroundColor(.white.opacity(0.46))
-                                .multilineTextAlignment(.center)
-                        }
-                        .padding(.top, sizing.compactHeight ? 4 : 8)
-                    }
-                }
-                .padding(.horizontal, sizing.horizontalPadding)
-                .accessibilityElement(children: .combine)
-                .accessibilityLabel("BYTSPOT, \(NativeAuthLaunchContract.splashTagline), \(NativeAuthLaunchContract.splashCapabilities.joined(separator: ", "))")
-                .accessibilityIdentifier("native-launch-splash")
-            }
-        }
-        .onAppear {
-            if !reduceMotion { withAnimation(.easeInOut(duration: 1.2).repeatForever(autoreverses: true)) { animate = true } }
-            guard !freeze, !NativeAuthLaunchContract.autoRunsLaunchJourney else { return }
-            DispatchQueue.main.asyncAfter(deadline: .now() + NativeAuthLaunchContract.splashDurationSeconds) { onComplete() }
+    struct Bubble: Equatable {
+        let title: String
+        let image: String
+        /// Centre of the photo as a fraction of the bubble area.
+        let x: CGFloat
+        let y: CGFloat
+    }
+
+    var phrase: String {
+        switch self {
+        case .nearby: return "Find a spot nearby"
+        case .plan: return "make a plan"
+        case .party: return "throw a party"
         }
     }
 
-    private func splashOrb(color: Color, size: CGFloat, x: CGFloat, y: CGFloat, intensity: Double) -> some View {
-        Circle()
-            .fill(RadialGradient(stops: [
-                .init(color: color.opacity(intensity), location: 0.0),
-                .init(color: Color.clear, location: 0.70)
-            ], center: .center, startRadius: 0, endRadius: size * 0.5))
-            .frame(width: size, height: size)
-            .position(x: x, y: y)
-            .blur(radius: size * 0.10)
-            .scaleEffect(animate && !reduceMotion ? 1.08 : 1)
+    /// Kinds of night, never named places: this shows before location is known.
+    var bubbles: [Bubble] {
+        switch self {
+        case .nearby: return [
+            Bubble(title: "Restaurant", image: "HomeServices/lunch", x: 0.27, y: 0.18),
+            Bubble(title: "Wine bar", image: "HomeServices/host-food-drink", x: 0.72, y: 0.42),
+            Bubble(title: "Coffee", image: "HomeServices/morning-coffee", x: 0.30, y: 0.71),
+        ]
+        case .plan: return [
+            Bubble(title: "Dinner", image: "HomeServices/dinner", x: 0.27, y: 0.18),
+            Bubble(title: "Live show", image: "PlanRails/events", x: 0.73, y: 0.43),
+            Bubble(title: "Late drinks", image: "HomeServices/plan-night", x: 0.29, y: 0.71),
+        ]
+        case .party: return [
+            Bubble(title: "Birthday", image: "HomeServices/host-party", x: 0.72, y: 0.20),
+            Bubble(title: "Dance night", image: "HomeServices/host-nightlife", x: 0.27, y: 0.41),
+            Bubble(title: "Open mic", image: "HomeServices/host-music", x: 0.70, y: 0.70),
+        ]
+        }
+    }
+
+    var next: NativeIntroStep { NativeIntroStep(rawValue: rawValue + 1) ?? .nearby }
+
+    static let seconds = 2.4
+    static let line = "\(nearby.phrase), \(plan.phrase),\nor \(party.phrase)."
+
+    static func bubbleDiameter(in size: CGSize) -> CGFloat {
+        min(84, max(48, min(size.width * 0.20, size.height * 0.23)))
     }
 }
 
-private struct NativeLandingScreen: View {
-    let location: NativeLocationCoordinate
+/// The opening as a function of time: the mark glows into focus on a night sky,
+/// holds, then the mark and the name travel up to the header as the colour comes in.
+struct NativeIntroOpening: Equatable {
+    static let duration = 2.7
+    static let seenKey = "bytspot_native_intro_opening_seen"
+    /// The moment the DEBUG splash capture holds on.
+    static let heroMoment = 1.3
+
+    var markOpacity = 1.0
+    var markBlur = 0.0
+    var markScale = 1.0
+    var markTravel = 1.0
+    var wordOpacity = 1.0
+    var wordTravel = 1.0
+    var night = 0.0
+    var halo = 0.0
+    var rings = [1.0, 1.0]
+    var headline = 1.0
+    var line = 1.0
+    var actions = 1.0
+
+    static let settled = NativeIntroOpening()
+
+    static func at(_ time: Double) -> NativeIntroOpening {
+        guard time < duration else { return settled }
+        let focus = easeOut(progress(time, from: 0, to: 0.75))
+        return NativeIntroOpening(
+            markOpacity: focus,
+            markBlur: 16 * (1 - focus),
+            markScale: 0.5 + 0.5 * focus,
+            markTravel: easeInOut(progress(time, from: 1.4, to: 2.35)),
+            wordOpacity: easeOut(progress(time, from: 0.55, to: 1.1)),
+            wordTravel: easeInOut(progress(time, from: 1.5, to: 2.45)),
+            night: 1 - easeInOut(progress(time, from: 1.45, to: duration)),
+            halo: easeOut(progress(time, from: 0, to: 0.7)) * (1 - easeInOut(progress(time, from: 1.45, to: 2.3))),
+            rings: [0.42, 0.75].map { easeOut(progress(time, from: $0, to: $0 + 1.3)) },
+            headline: easeOut(progress(time, from: 2.3, to: duration)),
+            line: easeOut(progress(time, from: 2.4, to: duration)),
+            actions: progress(time, from: 0, to: 0.45)
+        )
+    }
+
+    static func shouldPlay(reduceMotion: Bool, defaults: UserDefaults = .standard) -> Bool {
+        !reduceMotion && !defaults.bool(forKey: seenKey)
+    }
+
+    static var playsOnThisLaunch: Bool {
+        if NativeAuthLaunchContract.freezesSplash { return true }
+        return NativeAuthLaunchContract.requestedLaunchStage == nil && shouldPlay(reduceMotion: UIAccessibility.isReduceMotionEnabled)
+    }
+
+    private static func progress(_ time: Double, from start: Double, to end: Double) -> Double {
+        min(1, max(0, (time - start) / (end - start)))
+    }
+
+    private static func easeOut(_ value: Double) -> Double { 1 - pow(1 - value, 3) }
+
+    private static func easeInOut(_ value: Double) -> Double {
+        value < 0.5 ? 4 * pow(value, 3) : 1 - pow(-2 * value + 2, 3) / 2
+    }
+}
+
+private enum NativeIntroBrandPart: Hashable { case mark, word }
+
+private struct NativeIntroBrandKey: PreferenceKey {
+    static let defaultValue: [NativeIntroBrandPart: Anchor<CGRect>] = [:]
+    static func reduce(value: inout [NativeIntroBrandPart: Anchor<CGRect>], nextValue: () -> [NativeIntroBrandPart: Anchor<CGRect>]) {
+        value.merge(nextValue()) { $1 }
+    }
+}
+
+private struct NativeIntroScreen: View {
     @ObservedObject var sessionStore: BytspotSessionStore
     @ObservedObject var authCoordinator: NativeAuthCoordinator
     let onComplete: () -> Void
     let onGuest: () -> Void
     let onEmail: () -> Void
+    private enum SheetChoice { case google, email }
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var opening = NativeIntroOpening.playsOnThisLaunch
+    /// Seconds into the opening. SwiftUI animates it, so only the views that take it redraw.
+    @State private var clock = 0.0
+    @State private var step: NativeIntroStep?
+    @State private var showOtherWays = false
+    @State private var sheetChoice: SheetChoice?
     @State private var error = ""
     @State private var didComplete = false
 
     var body: some View {
-        GeometryReader { proxy in
-            let sizing = NativeLaunchSizing(size: proxy.size)
-            let railWidth = min(proxy.size.width, sizing.landingMaxWidth)
-            let contentWidth = railWidth - (sizing.horizontalPadding * 2)
-            let theme = NativeJourneyTheme.current()
-            let centerX = proxy.size.width * 0.5
-            ZStack {
-                theme.background.ignoresSafeArea()
-                landingOrb(color: theme.primary, size: 500, x: centerX, y: proxy.size.height * 0.15 + 250, intensity: theme.glowOpacity)
-                landingOrb(color: theme.secondary, size: 400, x: centerX, y: proxy.size.height * 0.90 - 200, intensity: theme.glowOpacity * 0.82)
-                landingOrb(color: theme.tertiary, size: 300, x: proxy.size.width * 0.95 - 150, y: proxy.size.height * 0.50, intensity: theme.glowOpacity * 0.56)
-                // One flow, not five independent .position() calls. The copy block
-                // grows when the subtitle wraps, and at fixed fractions it grew
-                // straight into the pills: 34pt of overlap on a 375x667 screen,
-                // 10pt on a 393x852 one, with two runs of white text overprinted.
-                ScrollView(showsIndicators: false) {
-                    VStack(spacing: 0) {
-                        Spacer(minLength: sizing.compactHeight ? 12 : 24)
-                        // No halo: the app icon is the design of record and carries
-                        // none. The background orbs still light the screen.
-                        NativeBytspotMark(size: sizing.landingMark, showGlow: false)
-                        VStack(spacing: 8) {
-                            NativeLaunchHeadline(size: sizing.landingTitle)
-                            Text(NativeAuthLaunchContract.landingSubtitle(for: location)).font(.system(size: 15, weight: .regular)).foregroundColor(.white.opacity(0.60)).multilineTextAlignment(.center).lineSpacing(6)
-                        }
-                        .padding(.top, sizing.landingMarkGap)
-                        if !sizing.compactHeight {
-                            VStack(spacing: 10) { ForEach(Array(NativeAuthLaunchContract.landingFeatures(for: location).enumerated()), id: \.offset) { _, feature in NativeLaunchFeaturePill(title: feature, compact: true) } }
-                                .padding(.top, sizing.landingCopyGap)
-                        }
-                        VStack(spacing: 10) {
-                            NativeSocialAuthButton(title: "Continue with Apple", icon: "apple.logo", loading: authCoordinator.isAuthenticating(.apple)) { signIn(.apple) }
-                            NativeSocialAuthButton(title: "Continue with Google", icon: "person.crop.circle.badge.plus", loading: authCoordinator.isAuthenticating(.google)) { signIn(.google) }
-                            Button(action: { nativeAuthImpactLight(); onGuest() }) { NativeLaunchCTA(title: "Explore as a guest", color: theme.ctaGradient, foreground: .white, height: sizing.ctaHeight, cornerRadius: 16, showArrow: true) }
-                                .buttonStyle(.plain)
-                                .accessibilityHint("Opens Bytspot Home without an account. You can sign in anytime.")
-                                .accessibilityIdentifier("native-launch-guest")
-                            Button(action: { nativeAuthImpactLight(); onEmail() }) { Text("Use email instead").font(.system(size: 15, weight: .bold)).foregroundColor(.white.opacity(0.78)).frame(maxWidth: .infinity).frame(minHeight: 44) }
-                                .buttonStyle(.plain)
-                                .accessibilityHint("Opens sign up and log in with email and password.")
-                                .accessibilityIdentifier("native-launch-use-email")
-                            NativeLandingInviteCodeEntry()
-                            if !error.isEmpty { NativeLaunchAuthErrorText(message: error) }
-                        }
-                        .padding(.top, sizing.compactHeight ? sizing.landingCopyGap : sizing.landingCopyGap - 4)
-                        Spacer(minLength: 16)
-                        Text("By continuing, you agree to our Terms & Privacy").font(.system(size: 12, weight: .regular)).foregroundColor(.white.opacity(0.30)).padding(.bottom, 8)
-                    }
-                    .frame(width: contentWidth)
-                    .frame(minHeight: proxy.size.height)
-                    .frame(maxWidth: .infinity)
-                }
-            }
-            .accessibilityIdentifier("native-launch-landing")
+        GeometryReader { proxy in screen(size: proxy.size) }
+        .background(sky)
+        .accessibilityIdentifier("native-launch-intro")
+        .task { await run() }
+        .sheet(isPresented: $showOtherWays, onDismiss: finishSheetChoice) {
+            NativeIntroOtherWaysSheet(onGoogle: { choose(.google) }, onEmail: { choose(.email) })
         }
         .nativeProviderLinkCover(authCoordinator: authCoordinator, sessionStore: sessionStore)
         .onChange(of: authCoordinator.status) { status in
@@ -968,21 +939,385 @@ private struct NativeLandingScreen: View {
         .onChange(of: sessionStore.token ?? "") { _ in completeIfReady() }
     }
 
-    private func signIn(_ provider: NativeAuthProvider) { error = ""; nativeAuthImpactLight(); authCoordinator.handle(.signIn(provider), sessionStore: sessionStore) }
-    private func completeIfReady() { guard !didComplete, sessionStore.isAuthenticated else { return }; didComplete = true; onComplete() }
+    private func screen(size: CGSize) -> some View {
+        let width = min(size.width, 430)
+        let brand = min(width * 0.062, size.height * 0.031)
+        return VStack(spacing: 0) {
+            header(size: brand)
+                .opacity(opening ? 0 : 1)
+            NativeLaunchHeadline(size: min(width * 0.088, size.height * 0.048))
+                .padding(.top, size.height * 0.022)
+                .modifier(NativeIntroReveal(clock: clock, part: \.headline))
+            phrases
+                .font(.system(size: min(width * 0.045, size.height * 0.0235), weight: .medium))
+                .multilineTextAlignment(.center)
+                .lineSpacing(4)
+                .padding(.top, size.height * 0.012)
+                .animation(reduceMotion ? nil : .easeInOut(duration: 0.5), value: step)
+                .modifier(NativeIntroReveal(clock: clock, part: \.line))
+                .accessibilityLabel(NativeIntroStep.line.replacingOccurrences(of: "\n", with: " "))
+            NativeIntroBubbleField(step: step)
+                .padding(.vertical, size.height * 0.01)
+            actions(height: min(58, max(48, size.height * 0.068)))
+                .modifier(NativeIntroReveal(clock: clock, part: \.actions, rise: 0))
+        }
+        .padding(.top, size.height * 0.02)
+        .frame(width: width, height: size.height)
+        .overlayPreferenceValue(NativeIntroBrandKey.self) { anchors in
+            GeometryReader { proxy in
+                if opening, let mark = anchors[.mark], let word = anchors[.word] {
+                    NativeIntroFlyingBrand(clock: clock, mark: proxy[mark], word: proxy[word], size: proxy.size, wordSize: brand)
+                }
+            }
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+        }
+        .frame(maxWidth: .infinity)
+        .background { if opening { NativeIntroNight(clock: clock).ignoresSafeArea() } }
+        .contentShape(Rectangle())
+        .onTapGesture { settle() }
+    }
 
-    private func landingOrb(color: Color, size: CGFloat, x: CGFloat, y: CGFloat, intensity: Double) -> some View {
-        Circle()
-            .fill(RadialGradient(stops: [
-                .init(color: color.opacity(intensity), location: 0.0),
-                .init(color: Color.clear, location: 0.70)
-            ], center: .center, startRadius: 0, endRadius: size * 0.5))
-            .frame(width: size, height: size)
-            .position(x: x, y: y)
+    private func header(size: CGFloat) -> some View {
+        HStack(spacing: size * 0.3) {
+            BytspotMark(size: size * 1.7)
+                .anchorPreference(key: NativeIntroBrandKey.self, value: .bounds) { [.mark: $0] }
+            Text("Bytspot")
+                .font(.system(size: size, weight: .bold))
+                .foregroundColor(.white)
+                .anchorPreference(key: NativeIntroBrandKey.self, value: .bounds) { [.word: $0] }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Bytspot")
+    }
+
+    private var phrases: Text {
+        func lit(_ item: NativeIntroStep) -> Text {
+            Text(item.phrase).foregroundColor(reduceMotion || step == item ? .white : NativeIntroPalette.quiet)
+        }
+        func plain(_ text: String) -> Text { Text(text).foregroundColor(NativeIntroPalette.quiet) }
+        return lit(.nearby) + plain(", ") + lit(.plan) + plain(",\nor ") + lit(.party) + plain(".")
+    }
+
+    private func actions(height: CGFloat) -> some View {
+        let connecting = authCoordinator.isAuthenticating(.apple)
+        return VStack(spacing: 10) {
+            if !error.isEmpty { NativeLaunchAuthErrorText(message: error) }
+            Button(action: { nativeAuthImpactLight(); onGuest() }) {
+                NativeIntroPill(title: "Look around", trailingIcon: "arrow.right", height: height, foreground: .white, fill: NativeIntroPalette.look)
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint("Opens Bytspot Home without an account. You can sign in anytime.")
+            .accessibilityIdentifier("native-launch-guest")
+            Button(action: { signIn(.apple) }) {
+                NativeIntroPill(title: connecting ? "Connecting…" : "Continue with Apple", icon: "apple.logo", height: height, foreground: .black, fill: NativeIntroPalette.light)
+            }
+            .buttonStyle(.plain)
+            .disabled(connecting)
+            .accessibilityIdentifier("native-launch-apple")
+            VStack(spacing: 0) {
+                HStack(spacing: 8) {
+                    Button(action: { nativeAuthImpactLight(); settle(); showOtherWays = true }) { smallLabel(authCoordinator.isAuthenticating(.google) ? "Connecting…" : "Other ways to sign in") }
+                        .buttonStyle(.plain)
+                        .accessibilityHint("Google, email, or an invite code.")
+                        .accessibilityIdentifier("native-launch-other-ways")
+                    Text("·").accessibilityHidden(true)
+                    Link(destination: NativeAuthLaunchContract.termsURL) { smallLabel("Terms") }
+                    Text("·").accessibilityHidden(true)
+                    Link(destination: NativeAuthLaunchContract.privacyURL) { smallLabel("Privacy") }
+                }
+                Text(NativeAuthLaunchContract.agreementLine).font(.system(size: 11)).opacity(0.75)
+            }
+            .foregroundColor(NativeIntroPalette.quiet)
+        }
+        .padding(.horizontal, 26)
+        .padding(.bottom, 8)
+    }
+
+    private func smallLabel(_ title: String) -> some View {
+        Text(title).font(.system(size: 13, weight: .medium)).foregroundColor(NativeIntroPalette.quiet).frame(minHeight: 44).contentShape(Rectangle())
+    }
+
+    private var sky: some View {
+        ZStack {
+            NativeDeepSpaceGround().environment(\.colorScheme, .dark)
+            RadialGradient(colors: [NativeLaunchTheme.purple.opacity(0.34), .clear], center: UnitPoint(x: 0.54, y: 0.46), startRadius: 0, endRadius: 330)
+                .ignoresSafeArea()
+        }
+    }
+
+    /// Plays the opening once the screen is up, then moves the bubbles on.
+    @MainActor private func run() async {
+        if NativeAuthLaunchContract.freezesSplash {
+            clock = NativeIntroOpening.heroMoment
+            return
+        }
+        if opening {
+            UserDefaults.standard.set(true, forKey: NativeIntroOpening.seenKey)
+            withAnimation(.linear(duration: NativeIntroOpening.duration)) { clock = NativeIntroOpening.duration }
+            try? await Task.sleep(nanoseconds: UInt64(NativeIntroOpening.duration * 1_000_000_000))
+            guard !Task.isCancelled else { return }
+        }
+        settle()
+        while !Task.isCancelled {
+            try? await Task.sleep(nanoseconds: UInt64(NativeIntroStep.seconds * 1_000_000_000))
+            if !Task.isCancelled, !reduceMotion, !showOtherWays, let current = step { step = current.next }
+        }
+    }
+
+    /// Ends the opening, early if someone taps. Past `duration` so it also cuts an animation still running.
+    private func settle() {
+        guard step == nil, !NativeAuthLaunchContract.freezesSplash else { return }
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
+            clock = NativeIntroOpening.duration + 1
+            opening = false
+        }
+        step = .nearby
+    }
+
+    private func choose(_ choice: SheetChoice) { sheetChoice = choice; showOtherWays = false }
+
+    /// Google's own page and the email screen can only open once the sheet is gone.
+    private func finishSheetChoice() {
+        let choice = sheetChoice
+        sheetChoice = nil
+        switch choice {
+        case .google: signIn(.google)
+        case .email: onEmail()
+        case nil: break
+        }
+    }
+
+    private func signIn(_ provider: NativeAuthProvider) { error = ""; nativeAuthImpactLight(); settle(); authCoordinator.handle(.signIn(provider), sessionStore: sessionStore) }
+    private func completeIfReady() { guard !didComplete, sessionStore.isAuthenticated else { return }; didComplete = true; onComplete() }
+}
+
+private struct NativeIntroReveal: AnimatableModifier {
+    var clock: Double
+    let part: KeyPath<NativeIntroOpening, Double>
+    var rise: CGFloat = 16
+    var animatableData: Double { get { clock } set { clock = newValue } }
+
+    func body(content: Content) -> some View {
+        let shown = NativeIntroOpening.at(clock)[keyPath: part]
+        content.opacity(shown).offset(y: rise * CGFloat(1 - shown))
     }
 }
 
-/// "Have an invite code?" on the landing screen. The code is kept in
+/// Near-black over the usual sky, with the same stars on top so they stay put as it lifts.
+private struct NativeIntroNight: View, Animatable {
+    var clock: Double
+    var animatableData: Double { get { clock } set { clock = newValue } }
+
+    var body: some View {
+        let frame = NativeIntroOpening.at(clock)
+        ZStack {
+            RadialGradient(colors: [Color(hex: 0x0B0B24), Color(hex: 0x04040D)], center: UnitPoint(x: 0.5, y: 0.38), startRadius: 0, endRadius: 520)
+            Canvas { context, size in NativeDeepSpaceGround.draw(in: context, size: size, time: 0, twinkling: false) }
+                .opacity(frame.markOpacity)
+        }
+        .opacity(frame.night)
+    }
+}
+
+/// The large mark and name, travelling from the middle of the sky to the header.
+private struct NativeIntroFlyingBrand: View, Animatable {
+    var clock: Double
+    let mark: CGRect
+    let word: CGRect
+    let size: CGSize
+    let wordSize: CGFloat
+    var animatableData: Double { get { clock } set { clock = newValue } }
+
+    var body: some View {
+        let frame = NativeIntroOpening.at(clock)
+        let heroMark = min(size.width * 0.52, size.height * 0.28, 250)
+        let heroWord = min(wordSize * 2.1, 52)
+        let centre = CGPoint(x: size.width / 2, y: size.height * 0.35)
+        let below = CGPoint(x: size.width / 2, y: centre.y + heroMark * 0.5 + heroWord * 0.45)
+        ZStack {
+            Circle()
+                .fill(RadialGradient(colors: [NativeLaunchTheme.cyan.opacity(0.40), NativeLaunchTheme.purple.opacity(0.28), .clear], center: .center, startRadius: 0, endRadius: heroMark * 0.95))
+                .frame(width: heroMark * 1.9, height: heroMark * 1.9)
+                .opacity(frame.halo)
+                .position(centre)
+            ForEach(frame.rings.indices, id: \.self) { index in
+                Circle()
+                    .stroke(NativeLaunchTheme.cyan400.opacity(0.7), lineWidth: 1.5)
+                    .frame(width: heroMark * 0.8, height: heroMark * 0.8)
+                    .scaleEffect(0.7 + 1.6 * frame.rings[index])
+                    .opacity(frame.rings[index] == 0 ? 0 : 1 - frame.rings[index])
+                    .position(centre)
+            }
+            BytspotMark(size: heroMark)
+                .blur(radius: frame.markBlur)
+                .scaleEffect(CGFloat(frame.markScale) * mix(1, mark.width / heroMark, frame.markTravel))
+                .opacity(frame.markOpacity)
+                .position(mix(centre, CGPoint(x: mark.midX, y: mark.midY), frame.markTravel))
+            Text("Bytspot")
+                .font(.system(size: heroWord, weight: .bold))
+                .foregroundColor(.white)
+                .fixedSize()
+                .scaleEffect(mix(1, wordSize / heroWord, frame.wordTravel))
+                .opacity(frame.wordOpacity)
+                .offset(y: 14 * (1 - frame.wordOpacity))
+                .position(mix(below, CGPoint(x: word.midX, y: word.midY), frame.wordTravel))
+        }
+    }
+
+    private func mix(_ from: CGFloat, _ to: CGFloat, _ amount: Double) -> CGFloat { from + (to - from) * CGFloat(amount) }
+    private func mix(_ from: CGPoint, _ to: CGPoint, _ amount: Double) -> CGPoint { CGPoint(x: mix(from.x, to.x, amount), y: mix(from.y, to.y, amount)) }
+}
+
+private enum NativeIntroPalette {
+    static let quiet = Color(hex: 0xB9BFE6)
+    static let look = LinearGradient(colors: [Color(hex: 0x7C3AED), Color(hex: 0x4F5DF0), Color(hex: 0x0B7FA8)], startPoint: .leading, endPoint: .trailing)
+    static let light = LinearGradient(colors: [Color(hex: 0xEBF8FF), .white, Color(hex: 0xF4EEFF)], startPoint: .leading, endPoint: .trailing)
+}
+
+private struct NativeIntroPill: View {
+    let title: String
+    var icon: String?
+    var trailingIcon: String?
+    let height: CGFloat
+    let foreground: Color
+    let fill: LinearGradient
+
+    var body: some View {
+        HStack(spacing: 9) {
+            if let icon { Image(systemName: icon).accessibilityHidden(true) }
+            Text(title)
+            if let trailingIcon { Image(systemName: trailingIcon).accessibilityHidden(true) }
+        }
+        .font(.system(size: 17, weight: .semibold))
+        .foregroundColor(foreground)
+        .frame(maxWidth: .infinity)
+        .frame(height: height)
+        .background(fill)
+        .clipShape(Capsule())
+        .contentShape(Capsule())
+    }
+}
+
+private struct NativeIntroBubbleField: View {
+    let step: NativeIntroStep?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: reduceMotion || step == nil)) { timeline in
+            GeometryReader { proxy in
+                // An error message can squeeze this area; no bubbles beats overlapping ones.
+                if proxy.size.height >= 150 {
+                    let time = reduceMotion ? nil : timeline.date.timeIntervalSinceReferenceDate
+                    let stops = NativeIntroStep.plan.bubbles.indices.map { centre(.plan, $0, in: proxy.size, time: time) }
+                    ZStack {
+                        route(through: stops)
+                            .stroke(NativeIntroPalette.quiet, style: StrokeStyle(lineWidth: 1.8, lineCap: .round, dash: [2, 7]))
+                            .opacity(step == .plan ? 1 : 0)
+                            .animation(reduceMotion ? nil : .easeInOut(duration: 0.5), value: step)
+                        ForEach(NativeIntroStep.allCases, id: \.rawValue) { item in
+                            ForEach(item.bubbles.indices, id: \.self) { index in
+                                NativeIntroBubbleView(bubble: item.bubbles[index], diameter: NativeIntroStep.bubbleDiameter(in: proxy.size))
+                                    .scaleEffect(step == item ? 1 : 0.6)
+                                    .offset(y: step == item ? 0 : 30)
+                                    .opacity(step == item ? 1 : 0)
+                                    .animation(reduceMotion ? nil : .spring(response: 0.6, dampingFraction: 0.82).delay(step == item ? Double(index) * 0.13 : 0), value: step)
+                                    .position(centre(item, index, in: proxy.size, time: time))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        .frame(maxHeight: .infinity)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
+    private func centre(_ item: NativeIntroStep, _ index: Int, in size: CGSize, time: TimeInterval?) -> CGPoint {
+        let bubble = item.bubbles[index]
+        var point = CGPoint(x: bubble.x * size.width, y: bubble.y * size.height)
+        if let time {
+            let phase = time * 0.8 + Double(item.rawValue * 3 + index) * 2.1
+            point.x += CGFloat(4 * sin(phase))
+            point.y += CGFloat(4 * cos(phase * 0.9))
+        }
+        return point
+    }
+
+    private func route(through stops: [CGPoint]) -> Path {
+        Path { path in
+            path.move(to: stops[0])
+            for (from, to) in zip(stops, stops.dropFirst()) {
+                path.addCurve(to: to, control1: CGPoint(x: (from.x + to.x) / 2, y: from.y), control2: CGPoint(x: to.x, y: from.y))
+            }
+        }
+    }
+}
+
+private struct NativeIntroBubbleView: View {
+    let bubble: NativeIntroStep.Bubble
+    let diameter: CGFloat
+
+    var body: some View {
+        Image(bubble.image)
+            .resizable()
+            .scaledToFill()
+            .frame(width: diameter, height: diameter)
+            .clipShape(Circle())
+            .overlay(Ellipse().fill(LinearGradient(colors: [.white.opacity(0.42), .clear], startPoint: .top, endPoint: .bottom)).frame(width: diameter * 0.76, height: diameter * 0.44).offset(y: -diameter * 0.22))
+            .overlay(Circle().strokeBorder(AngularGradient(colors: [.white, NativeLaunchTheme.cyan400, NativeLaunchTheme.purple400, .white, NativeLaunchTheme.cyan400, .white], center: .center), lineWidth: max(1.5, diameter * 0.03)))
+            .shadow(color: .black.opacity(0.35), radius: 10, y: 6)
+            .overlay(alignment: .bottom) {
+                Text(bubble.title)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundColor(.white)
+                    .shadow(color: .black.opacity(0.6), radius: 4)
+                    .fixedSize()
+                    .offset(y: 22)
+            }
+    }
+}
+
+private struct NativeIntroOtherWaysSheet: View {
+    let onGoogle: () -> Void
+    let onEmail: () -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        if #available(iOS 16.0, *) {
+            content.presentationDetents([.medium, .large]).presentationDragIndicator(.visible)
+        } else {
+            content
+        }
+    }
+
+    private var content: some View {
+        ScrollView(showsIndicators: false) {
+            VStack(spacing: 12) {
+                Text("Other ways to sign in").font(.system(size: 24, weight: .bold)).foregroundColor(.white).padding(.bottom, 8).accessibilityAddTraits(.isHeader)
+                NativeSocialAuthButton(title: "Continue with Google", icon: "person.crop.circle.badge.plus", loading: false, action: onGoogle)
+                Button(action: onEmail) {
+                    Text("Continue with email").font(.system(size: 17, weight: .bold)).foregroundColor(.white).frame(maxWidth: .infinity).frame(minHeight: 48).nativeLaunchTransparentCard(radius: 10, fillOpacity: 0.10, borderOpacity: 0.28)
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint("Opens sign up and log in with email and password.")
+                .accessibilityIdentifier("native-launch-use-email")
+                NativeLandingInviteCodeEntry()
+                Button("Back") { dismiss() }.font(.system(size: 15, weight: .semibold)).foregroundColor(NativeIntroPalette.quiet).frame(minHeight: 44)
+            }
+            .frame(maxWidth: 393)
+            .frame(maxWidth: .infinity)
+            .padding(.horizontal, 24)
+            .padding(.top, 34)
+        }
+        .background(NativeLaunchTheme.brandBackground.ignoresSafeArea())
+    }
+}
+
+/// "Have an invite code?" under the intro's other ways to sign in. The code is kept in
 /// `NativePendingInviteCode` and sent with the next sign-up.
 private struct NativeLandingInviteCodeEntry: View {
     @State private var expanded = NativePendingInviteCode.current() != nil
@@ -1226,15 +1561,14 @@ private struct Hexagon: Shape {
 private struct NativeLaunchHeadline: View {
     let size: CGFloat
     private var font: Font { .system(size: size, weight: .bold) }
-    private var beforeGradient: LinearGradient {
+    private var goGradient: LinearGradient {
         LinearGradient(colors: [NativeLaunchTheme.purple400, NativeLaunchTheme.cyan400], startPoint: .leading, endPoint: .trailing)
     }
     var body: some View {
         HStack(spacing: 0) {
-            Text("Know ").font(font).foregroundColor(.white)
-            Text("Before").font(font).foregroundColor(.clear)
-                .overlay(beforeGradient.mask(Text("Before").font(font)))
-            Text(" You Go.").font(font).foregroundColor(.white)
+            Text("Know Before ").font(font).foregroundColor(.white)
+            Text("You Go.").font(font).foregroundColor(.clear)
+                .overlay(goGradient.mask(Text("You Go.").font(font)))
         }
         .frame(maxWidth: .infinity, alignment: .center)
         .lineLimit(1)
@@ -1242,15 +1576,6 @@ private struct NativeLaunchHeadline: View {
         .accessibilityElement(children: .combine)
         .accessibilityLabel("Know Before You Go.")
     }
-}
-
-
-private struct NativeLaunchFeaturePill: View {
-    let title: String
-    let compact: Bool
-    var body: some View { HStack(spacing: 12) { ZStack { Circle().fill(Color.white.opacity(0.08)); Image(systemName: icon).font(.system(size: 16, weight: .regular)).foregroundColor(color) }.frame(width: 32, height: 32).accessibilityHidden(true); Text(title).font(.system(size: 14, weight: .medium)).foregroundColor(.white.opacity(0.80)).lineLimit(1).minimumScaleFactor(0.8); Spacer(minLength: 0) }.padding(.horizontal, 16).padding(.vertical, 12).frame(minHeight: compact ? 56 : 60).nativeLaunchTransparentCard(radius: 14).accessibilityElement(children: .combine).accessibilityLabel(title) }
-    private var icon: String { title.contains("parking") ? "car" : title.contains("Ride") ? "clock" : "dot.radiowaves.left.and.right" }
-    private var color: Color { title.contains("parking") ? NativeLaunchTheme.cyan400 : title.contains("Ride") ? NativeLaunchTheme.purple400 : NativeLaunchTheme.magenta }
 }
 
 enum NativeLaunchQuizContext {
@@ -1363,7 +1688,7 @@ struct NativeAuthenticationScreen: View {
             let theme = NativeJourneyTheme.current(intent: launchIntent)
             ScrollView(showsIndicators: false) {
                 VStack(spacing: sizing.compactHeight ? 15 : 18) {
-                    HStack { Button(action: onBack) { Image(systemName: "chevron.left").font(.system(size: 16, weight: .black)).foregroundColor(.white).frame(width: 42, height: 42).background(NativeLaunchTheme.panel).clipShape(Circle()) }.buttonStyle(.plain).accessibilityLabel("Back").accessibilityHint("Returns to the landing screen."); Spacer() }
+                    HStack { Button(action: onBack) { Image(systemName: "chevron.left").font(.system(size: 16, weight: .black)).foregroundColor(.white).frame(width: 42, height: 42).background(NativeLaunchTheme.panel).clipShape(Circle()) }.buttonStyle(.plain).accessibilityLabel("Back").accessibilityHint("Returns to the welcome screen."); Spacer() }
                     VStack(spacing: 10) { Text("👋").font(.system(size: sizing.compactHeight ? 28 : 34)).frame(width: sizing.compactHeight ? 56 : 64, height: sizing.compactHeight ? 56 : 64).background(theme.ctaGradient).clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous)).accessibilityHidden(true); Text("Welcome to Bytspot").font(.system(size: dynamicTypeSize.isAccessibilitySize ? 28 : sizing.compactHeight ? 30 : 34, weight: .black)).foregroundColor(.white).multilineTextAlignment(.center); Text(currentMode == .signup ? "Create your account to save spots, preferences, and reservations." : "Sign in to continue with your picks.").font(.system(size: 15, weight: .semibold)).foregroundColor(NativeLaunchTheme.body).multilineTextAlignment(.center) }
                     .accessibilityElement(children: .combine)
                 authModeToggle

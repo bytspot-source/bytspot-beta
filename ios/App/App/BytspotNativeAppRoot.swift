@@ -881,6 +881,11 @@ struct NativeIntroOpening: Equatable {
         !reduceMotion && !defaults.bool(forKey: seenKey)
     }
 
+    static var playsOnThisLaunch: Bool {
+        if NativeAuthLaunchContract.freezesSplash { return true }
+        return NativeAuthLaunchContract.requestedLaunchStage == nil && shouldPlay(reduceMotion: UIAccessibility.isReduceMotionEnabled)
+    }
+
     private static func progress(_ time: Double, from start: Double, to end: Double) -> Double {
         min(1, max(0, (time - start) / (end - start)))
     }
@@ -909,8 +914,9 @@ private struct NativeIntroScreen: View {
     let onEmail: () -> Void
     private enum SheetChoice { case google, email }
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var opening = false
-    @State private var openedAt: Date?
+    @State private var opening = NativeIntroOpening.playsOnThisLaunch
+    /// Seconds into the opening. SwiftUI animates it, so only the views that take it redraw.
+    @State private var clock = 0.0
     @State private var step: NativeIntroStep?
     @State private var showOtherWays = false
     @State private var sheetChoice: SheetChoice?
@@ -918,15 +924,10 @@ private struct NativeIntroScreen: View {
     @State private var didComplete = false
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: nil, paused: !opening)) { timeline in
-            GeometryReader { proxy in
-                screen(size: proxy.size, opening: moment(at: timeline.date))
-            }
-        }
-        .background(NativeDeepSpaceGround().environment(\.colorScheme, .dark))
+        GeometryReader { proxy in screen(size: proxy.size) }
+        .background(sky)
         .accessibilityIdentifier("native-launch-intro")
-        .onAppear(perform: begin)
-        .task(id: opening) { await run() }
+        .task { await run() }
         .sheet(isPresented: $showOtherWays, onDismiss: finishSheetChoice) {
             NativeIntroOtherWaysSheet(onGoogle: { choose(.google) }, onEmail: { choose(.email) })
         }
@@ -938,7 +939,7 @@ private struct NativeIntroScreen: View {
         .onChange(of: sessionStore.token ?? "") { _ in completeIfReady() }
     }
 
-    private func screen(size: CGSize, opening frame: NativeIntroOpening) -> some View {
+    private func screen(size: CGSize) -> some View {
         let width = min(size.width, 430)
         let brand = min(width * 0.062, size.height * 0.031)
         return VStack(spacing: 0) {
@@ -946,35 +947,33 @@ private struct NativeIntroScreen: View {
                 .opacity(opening ? 0 : 1)
             NativeLaunchHeadline(size: min(width * 0.088, size.height * 0.048))
                 .padding(.top, size.height * 0.022)
-                .opacity(frame.headline)
-                .offset(y: 16 * (1 - frame.headline))
+                .modifier(NativeIntroReveal(clock: clock, part: \.headline))
             phrases
                 .font(.system(size: min(width * 0.045, size.height * 0.0235), weight: .medium))
                 .multilineTextAlignment(.center)
                 .lineSpacing(4)
                 .padding(.top, size.height * 0.012)
-                .opacity(frame.line)
-                .offset(y: 16 * (1 - frame.line))
                 .animation(reduceMotion ? nil : .easeInOut(duration: 0.5), value: step)
+                .modifier(NativeIntroReveal(clock: clock, part: \.line))
                 .accessibilityLabel(NativeIntroStep.line.replacingOccurrences(of: "\n", with: " "))
             NativeIntroBubbleField(step: step)
                 .padding(.vertical, size.height * 0.01)
             actions(height: min(58, max(48, size.height * 0.068)))
-                .opacity(frame.actions)
+                .modifier(NativeIntroReveal(clock: clock, part: \.actions, rise: 0))
         }
         .padding(.top, size.height * 0.02)
         .frame(width: width, height: size.height)
         .overlayPreferenceValue(NativeIntroBrandKey.self) { anchors in
             GeometryReader { proxy in
                 if opening, let mark = anchors[.mark], let word = anchors[.word] {
-                    flyingBrand(frame, mark: proxy[mark], word: proxy[word], size: proxy.size, wordSize: brand)
+                    NativeIntroFlyingBrand(clock: clock, mark: proxy[mark], word: proxy[word], size: proxy.size, wordSize: brand)
                 }
             }
             .allowsHitTesting(false)
             .accessibilityHidden(true)
         }
         .frame(maxWidth: .infinity)
-        .background(night(frame))
+        .background { if opening { NativeIntroNight(clock: clock).ignoresSafeArea() } }
         .contentShape(Rectangle())
         .onTapGesture { settle() }
     }
@@ -1039,93 +1038,42 @@ private struct NativeIntroScreen: View {
         Text(title).font(.system(size: 13, weight: .medium)).foregroundColor(NativeIntroPalette.quiet).frame(minHeight: 44).contentShape(Rectangle())
     }
 
-    private func flyingBrand(_ frame: NativeIntroOpening, mark: CGRect, word: CGRect, size: CGSize, wordSize: CGFloat) -> some View {
-        let heroMark = min(size.width * 0.52, size.height * 0.28, 250)
-        let heroWord = min(wordSize * 2.1, 52)
-        let centre = CGPoint(x: size.width / 2, y: size.height * 0.35)
-        let below = CGPoint(x: size.width / 2, y: centre.y + heroMark * 0.5 + heroWord * 0.45)
-        return ZStack {
-            Circle()
-                .fill(RadialGradient(colors: [NativeLaunchTheme.cyan.opacity(0.40), NativeLaunchTheme.purple.opacity(0.28), .clear], center: .center, startRadius: 0, endRadius: heroMark * 0.95))
-                .frame(width: heroMark * 1.9, height: heroMark * 1.9)
-                .opacity(frame.halo)
-                .position(centre)
-            ForEach(frame.rings.indices, id: \.self) { index in
-                Circle()
-                    .stroke(NativeLaunchTheme.cyan400.opacity(0.7), lineWidth: 1.5)
-                    .frame(width: heroMark * 0.8, height: heroMark * 0.8)
-                    .scaleEffect(0.7 + 1.6 * frame.rings[index])
-                    .opacity(frame.rings[index] == 0 ? 0 : 1 - frame.rings[index])
-                    .position(centre)
-            }
-            BytspotMark(size: heroMark)
-                .blur(radius: frame.markBlur)
-                .scaleEffect(frame.markScale * mix(1, mark.width / heroMark, frame.markTravel))
-                .opacity(frame.markOpacity)
-                .position(mix(centre, CGPoint(x: mark.midX, y: mark.midY), frame.markTravel))
-            Text("Bytspot")
-                .font(.system(size: heroWord, weight: .bold))
-                .foregroundColor(.white)
-                .fixedSize()
-                .scaleEffect(mix(1, wordSize / heroWord, frame.wordTravel))
-                .opacity(frame.wordOpacity)
-                .offset(y: 14 * (1 - frame.wordOpacity))
-                .position(mix(below, CGPoint(x: word.midX, y: word.midY), frame.wordTravel))
+    private var sky: some View {
+        ZStack {
+            NativeDeepSpaceGround().environment(\.colorScheme, .dark)
+            RadialGradient(colors: [NativeLaunchTheme.purple.opacity(0.34), .clear], center: UnitPoint(x: 0.54, y: 0.46), startRadius: 0, endRadius: 330)
+                .ignoresSafeArea()
         }
     }
 
-    /// Near-black over the usual sky, with the same stars on top so they stay put as it lifts.
-    @ViewBuilder private func night(_ frame: NativeIntroOpening) -> some View {
-        if frame.night > 0 {
-            ZStack {
-                RadialGradient(colors: [Color(hex: 0x0B0B24), Color(hex: 0x04040D)], center: UnitPoint(x: 0.5, y: 0.38), startRadius: 0, endRadius: 520)
-                Canvas { context, size in NativeDeepSpaceGround.draw(in: context, size: size, time: 0, twinkling: false) }
-                    .opacity(frame.markOpacity)
-            }
-            .opacity(frame.night)
-            .ignoresSafeArea()
-        }
-    }
-
-    private func mix(_ from: CGFloat, _ to: CGFloat, _ amount: Double) -> CGFloat { from + (to - from) * CGFloat(amount) }
-    private func mix(_ from: CGPoint, _ to: CGPoint, _ amount: Double) -> CGPoint { CGPoint(x: mix(from.x, to.x, amount), y: mix(from.y, to.y, amount)) }
-
-    private func moment(at date: Date) -> NativeIntroOpening {
-        guard opening else { return .settled }
-        if NativeAuthLaunchContract.freezesSplash { return .at(NativeIntroOpening.heroMoment) }
-        return .at(openedAt.map { max(0, date.timeIntervalSince($0)) } ?? 0)
-    }
-
-    private func begin() {
-        guard openedAt == nil else { return }
-        openedAt = Date()
-        if NativeAuthLaunchContract.freezesSplash {
-            opening = true
-        } else if NativeAuthLaunchContract.requestedLaunchStage == nil, NativeIntroOpening.shouldPlay(reduceMotion: reduceMotion) {
-            UserDefaults.standard.set(true, forKey: NativeIntroOpening.seenKey)
-            opening = true
-        } else {
-            step = .nearby
-        }
-    }
-
-    /// Ends the opening on time, then moves the bubbles on. Restarted when `opening` changes.
+    /// Plays the opening once the screen is up, then moves the bubbles on.
     @MainActor private func run() async {
-        if opening {
-            guard !NativeAuthLaunchContract.freezesSplash else { return }
-            try? await Task.sleep(nanoseconds: UInt64(NativeIntroOpening.duration * 1_000_000_000))
-            if !Task.isCancelled { settle() }
+        if NativeAuthLaunchContract.freezesSplash {
+            clock = NativeIntroOpening.heroMoment
             return
         }
+        if opening {
+            UserDefaults.standard.set(true, forKey: NativeIntroOpening.seenKey)
+            withAnimation(.linear(duration: NativeIntroOpening.duration)) { clock = NativeIntroOpening.duration }
+            try? await Task.sleep(nanoseconds: UInt64(NativeIntroOpening.duration * 1_000_000_000))
+            guard !Task.isCancelled else { return }
+        }
+        settle()
         while !Task.isCancelled {
             try? await Task.sleep(nanoseconds: UInt64(NativeIntroStep.seconds * 1_000_000_000))
             if !Task.isCancelled, !reduceMotion, !showOtherWays, let current = step { step = current.next }
         }
     }
 
+    /// Ends the opening, early if someone taps. Past `duration` so it also cuts an animation still running.
     private func settle() {
-        guard opening, !NativeAuthLaunchContract.freezesSplash else { return }
-        opening = false
+        guard step == nil, !NativeAuthLaunchContract.freezesSplash else { return }
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
+            clock = NativeIntroOpening.duration + 1
+            opening = false
+        }
         step = .nearby
     }
 
@@ -1144,6 +1092,83 @@ private struct NativeIntroScreen: View {
 
     private func signIn(_ provider: NativeAuthProvider) { error = ""; nativeAuthImpactLight(); settle(); authCoordinator.handle(.signIn(provider), sessionStore: sessionStore) }
     private func completeIfReady() { guard !didComplete, sessionStore.isAuthenticated else { return }; didComplete = true; onComplete() }
+}
+
+private struct NativeIntroReveal: AnimatableModifier {
+    var clock: Double
+    let part: KeyPath<NativeIntroOpening, Double>
+    var rise: CGFloat = 16
+    var animatableData: Double { get { clock } set { clock = newValue } }
+
+    func body(content: Content) -> some View {
+        let shown = NativeIntroOpening.at(clock)[keyPath: part]
+        content.opacity(shown).offset(y: rise * CGFloat(1 - shown))
+    }
+}
+
+/// Near-black over the usual sky, with the same stars on top so they stay put as it lifts.
+private struct NativeIntroNight: View, Animatable {
+    var clock: Double
+    var animatableData: Double { get { clock } set { clock = newValue } }
+
+    var body: some View {
+        let frame = NativeIntroOpening.at(clock)
+        ZStack {
+            RadialGradient(colors: [Color(hex: 0x0B0B24), Color(hex: 0x04040D)], center: UnitPoint(x: 0.5, y: 0.38), startRadius: 0, endRadius: 520)
+            Canvas { context, size in NativeDeepSpaceGround.draw(in: context, size: size, time: 0, twinkling: false) }
+                .opacity(frame.markOpacity)
+        }
+        .opacity(frame.night)
+    }
+}
+
+/// The large mark and name, travelling from the middle of the sky to the header.
+private struct NativeIntroFlyingBrand: View, Animatable {
+    var clock: Double
+    let mark: CGRect
+    let word: CGRect
+    let size: CGSize
+    let wordSize: CGFloat
+    var animatableData: Double { get { clock } set { clock = newValue } }
+
+    var body: some View {
+        let frame = NativeIntroOpening.at(clock)
+        let heroMark = min(size.width * 0.52, size.height * 0.28, 250)
+        let heroWord = min(wordSize * 2.1, 52)
+        let centre = CGPoint(x: size.width / 2, y: size.height * 0.35)
+        let below = CGPoint(x: size.width / 2, y: centre.y + heroMark * 0.5 + heroWord * 0.45)
+        ZStack {
+            Circle()
+                .fill(RadialGradient(colors: [NativeLaunchTheme.cyan.opacity(0.40), NativeLaunchTheme.purple.opacity(0.28), .clear], center: .center, startRadius: 0, endRadius: heroMark * 0.95))
+                .frame(width: heroMark * 1.9, height: heroMark * 1.9)
+                .opacity(frame.halo)
+                .position(centre)
+            ForEach(frame.rings.indices, id: \.self) { index in
+                Circle()
+                    .stroke(NativeLaunchTheme.cyan400.opacity(0.7), lineWidth: 1.5)
+                    .frame(width: heroMark * 0.8, height: heroMark * 0.8)
+                    .scaleEffect(0.7 + 1.6 * frame.rings[index])
+                    .opacity(frame.rings[index] == 0 ? 0 : 1 - frame.rings[index])
+                    .position(centre)
+            }
+            BytspotMark(size: heroMark)
+                .blur(radius: frame.markBlur)
+                .scaleEffect(CGFloat(frame.markScale) * mix(1, mark.width / heroMark, frame.markTravel))
+                .opacity(frame.markOpacity)
+                .position(mix(centre, CGPoint(x: mark.midX, y: mark.midY), frame.markTravel))
+            Text("Bytspot")
+                .font(.system(size: heroWord, weight: .bold))
+                .foregroundColor(.white)
+                .fixedSize()
+                .scaleEffect(mix(1, wordSize / heroWord, frame.wordTravel))
+                .opacity(frame.wordOpacity)
+                .offset(y: 14 * (1 - frame.wordOpacity))
+                .position(mix(below, CGPoint(x: word.midX, y: word.midY), frame.wordTravel))
+        }
+    }
+
+    private func mix(_ from: CGFloat, _ to: CGFloat, _ amount: Double) -> CGFloat { from + (to - from) * CGFloat(amount) }
+    private func mix(_ from: CGPoint, _ to: CGPoint, _ amount: Double) -> CGPoint { CGPoint(x: mix(from.x, to.x, amount), y: mix(from.y, to.y, amount)) }
 }
 
 private enum NativeIntroPalette {

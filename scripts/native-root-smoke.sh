@@ -183,17 +183,16 @@ tap_launch_journey() {
 run_launch_visual_captures() {
   capture native-splash SIMCTL_CHILD_BYT_NATIVE_PREVIEW_SPLASH=1
   ocr native-splash
-  expect_ocr native-splash "BYTSPOT"
-  expect_ocr native-splash "Your perfect spot awaits"
-  expect_ocr native-splash "A(I|l)-Powered"
+  expect_ocr native-splash "Bytspot"
+  expect_ocr native-splash "Look around"
 
   capture native-landing SIMCTL_CHILD_BYT_NATIVE_PREVIEW_LANDING=1
   ocr native-landing
   expect_ocr native-landing "Know Before You Go"
   expect_ocr native-landing "Continue with Apple"
-  expect_ocr native-landing "Continue with Google"
-  expect_ocr native-landing "Explore as a guest"
-  expect_ocr native-landing "Use email instead"
+  expect_ocr native-landing "throw a party"
+  expect_ocr native-landing "Look around"
+  expect_ocr native-landing "Other ways to sign in"
   expect_ocr native-landing "Terms & Privacy"
 
   tap_launch_journey

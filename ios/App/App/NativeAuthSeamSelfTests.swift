@@ -122,7 +122,7 @@ enum NativeAuthSeamSelfTests {
     }
 }
 
-/// DEBUG-only source-of-truth guard for the native Splash → Landing → Auth P1 flow.
+/// DEBUG-only source-of-truth guard for the native Intro → Auth P1 flow.
 /// Locks React copy/routes and the native-only backend boundary before smoke capture.
 @MainActor
 enum NativeAuthSplashSelfTests {
@@ -134,13 +134,11 @@ enum NativeAuthSplashSelfTests {
     }
 
     private static func assertReactLaunchCopyIsMirrored() {
-        precondition(NativeAuthLaunchContract.appFlow == ["splash", "landing", "main"], "NativeAuthSplashSelfTests: first launch must go splash → landing → Home.")
-        precondition(NativeLaunchStage.allCases == [.splash, .landing, .auth], "NativeAuthSplashSelfTests: location and personalization must not return as launch stages.")
+        precondition(NativeAuthLaunchContract.appFlow == ["intro", "main"], "NativeAuthSplashSelfTests: first launch must go intro → Home.")
+        precondition(NativeLaunchStage.allCases == [.intro, .auth], "NativeAuthSplashSelfTests: location and personalization must not return as launch stages.")
         precondition(NativeAuthLaunchContract.reactSources.contains("SplashScreen.tsx"), "NativeAuthSplashSelfTests: missing SplashScreen source guard.")
         precondition(NativeAuthLaunchContract.reactSources.contains("App.tsx onboarding quiz"), "NativeAuthSplashSelfTests: missing App.tsx onboarding quiz source guard.")
         precondition(NativeAuthLaunchContract.reactSources.contains("AuthenticationFlow.tsx"), "NativeAuthSplashSelfTests: missing auth source guard.")
-        precondition(NativeAuthLaunchContract.splashDurationSeconds == 1.8, "NativeAuthSplashSelfTests: splash timing must mirror approved native premium-minimal intro.")
-        precondition(NativeAuthLaunchContract.splashTagline == "Your perfect spot awaits" && NativeAuthLaunchContract.splashCapabilities == ["Parking", "Venues", "AI-Powered"], "NativeAuthSplashSelfTests: splash value copy drifted.")
         precondition(NativeAuthLaunchContract.landingHeadline == "Know Before You Go.", "NativeAuthSplashSelfTests: landing headline drifted.")
         precondition(NativeAuthLaunchContract.vibeQuestion == "What kind of night are we shaping?", "NativeAuthSplashSelfTests: vibe question drifted.")
         precondition(NativeAuthLaunchContract.vibeOptions == ["Dinner", "A good drink", "Something happening", "Date night"], "NativeAuthSplashSelfTests: vibe options drifted.")

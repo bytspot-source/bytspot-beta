@@ -7618,7 +7618,7 @@ final class NativeAuthLaunchInputTests: XCTestCase {
         XCTAssertEqual(NativeIntroOpening.settled.markTravel, 1)
         for tick in 0...27 {
             let frame = NativeIntroOpening.at(Double(tick) / 10)
-            if frame.headline > 0 { XCTAssertGreaterThan(frame.markTravel, 0.85, "The headline waits for the logo to pass") }
+            if frame.headline > 0 { XCTAssertGreaterThan(min(frame.markTravel, frame.wordTravel), 0.95, "The headline waits for the logo to pass") }
         }
     }
 

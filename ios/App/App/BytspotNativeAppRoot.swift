@@ -865,14 +865,14 @@ struct NativeIntroOpening: Equatable {
             markOpacity: focus,
             markBlur: 16 * (1 - focus),
             markScale: 0.5 + 0.5 * focus,
-            markTravel: easeInOut(progress(time, from: 1.45, to: 2.5)),
+            markTravel: easeInOut(progress(time, from: 1.4, to: 2.35)),
             wordOpacity: easeOut(progress(time, from: 0.55, to: 1.1)),
-            wordTravel: easeInOut(progress(time, from: 1.6, to: 2.65)),
+            wordTravel: easeInOut(progress(time, from: 1.5, to: 2.45)),
             night: 1 - easeInOut(progress(time, from: 1.45, to: duration)),
             halo: easeOut(progress(time, from: 0, to: 0.7)) * (1 - easeInOut(progress(time, from: 1.45, to: 2.3))),
             rings: [0.42, 0.75].map { easeOut(progress(time, from: $0, to: $0 + 1.3)) },
-            headline: easeOut(progress(time, from: 2.2, to: duration)),
-            line: easeOut(progress(time, from: 2.3, to: duration)),
+            headline: easeOut(progress(time, from: 2.3, to: duration)),
+            line: easeOut(progress(time, from: 2.4, to: duration)),
             actions: progress(time, from: 0, to: 0.45)
         )
     }
@@ -920,7 +920,7 @@ private struct NativeIntroScreen: View {
     var body: some View {
         TimelineView(.animation(minimumInterval: nil, paused: !opening)) { timeline in
             GeometryReader { proxy in
-                screen(size: proxy.size, opening: frame(at: timeline.date))
+                screen(size: proxy.size, opening: moment(at: timeline.date))
             }
         }
         .background(NativeDeepSpaceGround().environment(\.colorScheme, .dark))
@@ -1090,7 +1090,7 @@ private struct NativeIntroScreen: View {
     private func mix(_ from: CGFloat, _ to: CGFloat, _ amount: Double) -> CGFloat { from + (to - from) * CGFloat(amount) }
     private func mix(_ from: CGPoint, _ to: CGPoint, _ amount: Double) -> CGPoint { CGPoint(x: mix(from.x, to.x, amount), y: mix(from.y, to.y, amount)) }
 
-    private func frame(at date: Date) -> NativeIntroOpening {
+    private func moment(at date: Date) -> NativeIntroOpening {
         guard opening else { return .settled }
         if NativeAuthLaunchContract.freezesSplash { return .at(NativeIntroOpening.heroMoment) }
         return .at(openedAt.map { max(0, date.timeIntervalSince($0)) } ?? 0)
@@ -1110,7 +1110,7 @@ private struct NativeIntroScreen: View {
     }
 
     /// Ends the opening on time, then moves the bubbles on. Restarted when `opening` changes.
-    private func run() async {
+    @MainActor private func run() async {
         if opening {
             guard !NativeAuthLaunchContract.freezesSplash else { return }
             try? await Task.sleep(nanoseconds: UInt64(NativeIntroOpening.duration * 1_000_000_000))
@@ -1216,8 +1216,8 @@ private struct NativeIntroBubbleField: View {
         var point = CGPoint(x: bubble.x * size.width, y: bubble.y * size.height)
         if let time {
             let phase = time * 0.8 + Double(item.rawValue * 3 + index) * 2.1
-            point.x += 4 * sin(phase)
-            point.y += 4 * cos(phase * 0.9)
+            point.x += CGFloat(4 * sin(phase))
+            point.y += CGFloat(4 * cos(phase * 0.9))
         }
         return point
     }

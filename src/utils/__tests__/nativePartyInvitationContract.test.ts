@@ -117,3 +117,15 @@ test('The new screen is registered in the main app build, not copied into the Cl
   assert.equal(project.match(/path = NativePartyInvitationDetail.swift/g)?.length, 1);
   assert.equal(project.match(/D92400022026092400000001 \/\* NativePartyInvitationDetail.swift \*\//g)?.length, 3);
 });
+
+test('The recap leads to hosting and planning, presented from the pass so an album reload cannot close them', () => {
+  const pass = section(shell, 'struct NativePartyPassPreview: View', '@ViewBuilder private func partyCard');
+  assert.match(pass, /fullScreenCover\(isPresented: \$hostingNext, onDismiss: \{ Task \{ await loadRecap\(\) \} \}\)/);
+  assert.match(pass, /NativeHostStudioView\(circles: hostCircles/);
+  assert.match(pass, /sheet\(item: \$nextPlanDraft/);
+  assert.match(pass, /NativePlanDetailSheet\(planID: plan\.id/);
+  const recap = section(shell, '@ViewBuilder private func recapBlock', '@MainActor private func loadHostCircles');
+  assert.ok(recap.includes('recapNextSteps'));
+  for (const title of ['Host your own', 'Plan the next one']) assert.ok(recap.includes(`title: "${title}"`));
+  assert.doesNotMatch(recap, /\.sheet\(|\.fullScreenCover\(/);
+});

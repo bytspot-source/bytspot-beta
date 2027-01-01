@@ -402,6 +402,25 @@ struct NativeHostPayoutsTests {
         #expect(NativeHostPayoutsContract.actionTitle(active.status) == "Change bank account")
     }
 
+    @Test func aPartySaysWhereItsOwnTicketMoneyIs() throws {
+        let now = Date(timeIntervalSince1970: 1_767_225_600)
+        func status(_ json: String) throws -> NativePartyPayoutStatus {
+            try JSONDecoder().decode(NativePartyPayoutStatus.self, from: Data(json.utf8))
+        }
+        let setup = try status(#"{"state":"setup","amountCents":4250,"currency":"usd","dueAt":null,"sentAt":null}"#)
+        #expect(NativePartyPayoutStatus.line(setup, now: now) == "Stripe setup needed before $42.50 can be sent.")
+        let coming = try status(#"{"state":"coming","amountCents":4250,"currency":"usd","dueAt":"2026-12-31T20:00:00.000Z","sentAt":null}"#)
+        #expect(NativePartyPayoutStatus.line(coming, now: now).hasPrefix("$42.50 is coming to you on "))
+        let due = try status(#"{"state":"coming","amountCents":4250,"currency":"usd","dueAt":"2026-12-30T20:00:00.000Z","sentAt":null}"#)
+        #expect(NativePartyPayoutStatus.line(due, now: now) == "$42.50 is coming to you. It is due now.")
+        let held = try status(#"{"state":"held","amountCents":4250,"currency":"usd","dueAt":null,"sentAt":null}"#)
+        #expect(NativePartyPayoutStatus.line(held, now: now) == "$42.50 is on hold while a refund or dispute is reviewed.")
+        let sent = try status(#"{"state":"sent","amountCents":4250,"currency":"usd","dueAt":null,"sentAt":"2026-12-20T15:00:00.000Z"}"#)
+        #expect(NativePartyPayoutStatus.line(sent, now: now).hasPrefix("$42.50 was sent to your bank on "))
+        let none = try status(#"{"state":"sent","amountCents":0,"currency":"usd","dueAt":null,"sentAt":null}"#)
+        #expect(NativePartyPayoutStatus.line(none, now: now) == "No ticket money is owed for this party.")
+    }
+
     @Test func feeAndTimingComeFromTheServerQuote() throws {
         let quote = try JSONDecoder().decode(NativeTicketFeeQuote.self, from: Data(#"{"feeBps":1250,"feePercent":12.5,"hostSharePercent":87.5,"payoutsEnabled":false,"payoutDelayHours":48,"note":"x"}"#.utf8))
         #expect(NativeHostPayoutsContract.feeLine(quote) == "You keep 87.5% of each ticket. Bytspot keeps 12.5%.")

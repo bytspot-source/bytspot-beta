@@ -18,6 +18,8 @@ struct NativePartyControlSummary: Codable {
     var startsAt: String? = nil
     var endsAt: String? = nil
     var music: NativePartyControlMusic? = nil
+    /// Where this host's ticket money is. Older servers omit it.
+    var payout: NativePartyPayoutStatus? = nil
 
     var partyMusic: NativePartyMusic? {
         guard let music else { return nil }
@@ -495,6 +497,8 @@ struct NativePartyControlView: View {
 
             if let summary { controlSection("Music") { musicCard(summary) } }
 
+            if let payout = summary?.payout { controlSection("Payouts") { payoutCard(payout) } }
+
             if let summary, summary.retrievedShareURL != nil || showOnDiscover != nil {
                 controlSection("Share") {
                     VStack(alignment: .leading, spacing: 12) {
@@ -676,6 +680,18 @@ struct NativePartyControlView: View {
             content()
         }
         .padding(.top, 10)
+    }
+
+    private func payoutCard(_ payout: NativePartyPayoutStatus) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(NativePartyPayoutStatus.line(payout))
+                .font(.system(size: 14, weight: .bold)).foregroundColor(.white)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("native-party-control-payout")
+            Text("Stripe pays your bank after that, usually within 2 business days. This is not a balance you can spend.")
+                .font(.system(size: 11, weight: .semibold)).foregroundColor(.white.opacity(0.62))
+                .fixedSize(horizontal: false, vertical: true)
+        }.padding(14).partyControlSurface()
     }
 
     private func musicCard(_ value: NativePartyControlSummary) -> some View {

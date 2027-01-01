@@ -1438,6 +1438,42 @@ struct NativeHostPayoutStatus: Decodable, Equatable {
     let payoutsLive: Bool
 }
 
+/// Where one party's ticket money is for its host. Amounts are the host's
+/// own share only, never money owed to a business that sold a table.
+struct NativePartyPayoutStatus: Decodable, Equatable {
+    enum State: String, Decodable { case setup, coming, held, sent }
+    let state: State
+    let amountCents: Int
+    let currency: String
+    let dueAt: String?
+    let sentAt: String?
+
+    /// One line, and never a promise the server did not make.
+    static func line(_ status: NativePartyPayoutStatus, now: Date = Date()) -> String {
+        let money = NativePartyCommerceFormat.money(status.amountCents, currency: status.currency)
+        switch status.state {
+        case .setup:
+            return "Stripe setup needed before \(money) can be sent."
+        case .coming:
+            guard let due = ISO8601DateFormatter.partyControlDate(from: status.dueAt ?? "") else {
+                return "\(money) is coming to you after your party ends."
+            }
+            let when = due.formatted(date: .abbreviated, time: .omitted)
+            return due > now ? "\(money) is coming to you on \(when)." : "\(money) is coming to you. It is due now."
+        case .held:
+            return status.amountCents > 0
+                ? "\(money) is on hold while a refund or dispute is reviewed."
+                : "A payout is on hold while a refund or dispute is reviewed."
+        case .sent:
+            guard status.amountCents > 0 else { return "No ticket money is owed for this party." }
+            guard let sent = ISO8601DateFormatter.partyControlDate(from: status.sentAt ?? "") else {
+                return "\(money) was sent to your bank."
+            }
+            return "\(money) was sent to your bank on \(sent.formatted(date: .abbreviated, time: .omitted))."
+        }
+    }
+}
+
 struct NativeTicketFeeQuote: Decodable, Equatable {
     let feePercent: Double
     let hostSharePercent: Double

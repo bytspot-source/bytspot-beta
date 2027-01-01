@@ -76,6 +76,15 @@ final class NativeDiscoverFeedsTests: XCTestCase {
         XCTAssertEqual(NativeDiscoverPills.decode("broken,stay:x"), [:])
     }
 
+    func testAnAreaWithNoPlacesCountsAsLoadedButAFailureDoesNot() {
+        func empty(error: String?) -> NativeTabContentSnapshot {
+            NativeTabContentSnapshot(venues: [], discoverCards: [], events: [], source: .live, lastUpdated: Date(), errorMessage: error)
+        }
+        XCTAssertFalse(NativeTabContentSnapshot.unresolved.hasLoaded, "still loading keeps the last pills")
+        XCTAssertTrue(empty(error: nil).hasLoaded, "nothing here clears them")
+        XCTAssertFalse(empty(error: "offline").hasLoaded, "a failed load keeps them")
+    }
+
     func testAnActivityIsUnderWhatIsOnAndWhereItIs() throws {
         func promo(_ kind: String, at category: String) -> NativeVenuePromo {
             NativeVenuePromo(id: kind, kind: kind, title: "T", details: nil, startsAt: "2027-01-16T03:00:00.000Z", endsAt: "2027-01-16T07:00:00.000Z", timeZone: "America/New_York",

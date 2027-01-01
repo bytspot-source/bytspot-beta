@@ -27,10 +27,15 @@ Thank you for reviewing Bytspot.
 
 - Bytspot is an invitation and access app for parties and venues. A host
   publishes a Party, shares a link, and guests hold a pass to get in.
+- **Signing in with the demo accounts:** on the first screen, tap **Other ways to
+  sign in**, then **Continue with email**. **Look around** opens the app without
+  an account.
 - The main reviewable flows for this build are:
   - **Party Pass** — open a party invitation, RSVP, and view the resulting pass.
     After a confirmed RSVP the pass opens with its door QR and Apple's **Add to
-    Apple Wallet** button; the Wallet pass carries the same single-use code
+    Apple Wallet** button; the Wallet pass carries the same single-use code.
+    After the Party ends and its host publishes a recap, admitted guests see its
+    photos on the pass, with **Host your own** and **Plan the next one** below
   - **Plan Budget and trip dates** — in **Start Plan → Details**, or **Edit** on a
     saved Plan, set a start and end date, a group size and a budget. Costs are the
     member's own estimates plus any Bytspot offers they accepted
@@ -62,8 +67,9 @@ Thank you for reviewing Bytspot.
     draw the code; it is not sent or stored. Needs a business account Bytspot
     has approved, so it may not be reviewable with the demo accounts
   - **Host Studio** — create and publish a Party, then share its link
-  - **Party Control** — the host's view of their guest list, admissions, and
-    share-link expiry
+  - **Party Control** — the host's view of their guest list, admissions,
+    share-link expiry, and where their ticket money is. The **Payouts** line is
+    information only: it is not a balance, and nothing can be spent or withdrawn
   - **Network** — find contacts already on Bytspot (requires Contacts access).
     **Invite friends** shares a link that earns points when a friend joins
   - **Feedback** — after a Party or Plan ends, guests can rate it (1–5 stars,
@@ -152,7 +158,8 @@ Thank you for reviewing Bytspot.
 
 ## Suggested Quick Path
 
-1. Open the app and sign in with `appreview+1@bytspot.com`
+1. Open the app, tap **Other ways to sign in → Continue with email**, and sign
+   in with `appreview+1@bytspot.com`
 2. From **Home**, open **Host Studio** and publish a Party, then share its link
 3. Open that link to see the Party Pass and RSVP flow, then tap **Add to Apple
    Wallet**

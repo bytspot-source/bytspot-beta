@@ -403,7 +403,7 @@ struct NativeHostPayoutsTests {
     }
 
     @Test func aPartySaysWhereItsOwnTicketMoneyIs() throws {
-        let now = Date(timeIntervalSince1970: 1_767_225_600)
+        let now = Date(timeIntervalSince1970: 1_798_675_200)
         func status(_ json: String) throws -> NativePartyPayoutStatus {
             try JSONDecoder().decode(NativePartyPayoutStatus.self, from: Data(json.utf8))
         }
@@ -416,7 +416,7 @@ struct NativeHostPayoutsTests {
         let held = try status(#"{"state":"held","amountCents":4250,"currency":"usd","dueAt":null,"sentAt":null}"#)
         #expect(NativePartyPayoutStatus.line(held, now: now) == "$42.50 is on hold while a refund or dispute is reviewed.")
         let sent = try status(#"{"state":"sent","amountCents":4250,"currency":"usd","dueAt":null,"sentAt":"2026-12-20T15:00:00.000Z"}"#)
-        #expect(NativePartyPayoutStatus.line(sent, now: now).hasPrefix("$42.50 was sent to your bank on "))
+        #expect(NativePartyPayoutStatus.line(sent, now: now).hasPrefix("$42.50 was sent to your Stripe account on "))
         let none = try status(#"{"state":"sent","amountCents":0,"currency":"usd","dueAt":null,"sentAt":null}"#)
         #expect(NativePartyPayoutStatus.line(none, now: now) == "No ticket money is owed for this party.")
     }

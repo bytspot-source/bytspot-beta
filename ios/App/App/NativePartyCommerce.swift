@@ -1467,9 +1467,9 @@ struct NativePartyPayoutStatus: Codable, Equatable {
         case .sent:
             guard status.amountCents > 0 else { return "No ticket money is owed for this party." }
             guard let sent = ISO8601DateFormatter.partyControlDate(from: status.sentAt ?? "") else {
-                return "\(money) was sent to your bank."
+                return "\(money) was sent to your Stripe account."
             }
-            return "\(money) was sent to your bank on \(sent.formatted(date: .abbreviated, time: .omitted))."
+            return "\(money) was sent to your Stripe account on \(sent.formatted(date: .abbreviated, time: .omitted))."
         }
     }
 }

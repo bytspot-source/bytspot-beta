@@ -5955,6 +5955,9 @@ struct NativeTabContentSnapshot: Equatable {
     var hasLiveVenueInventory = false
     var hasLiveEventInventory = false
 
+    /// The area answered, even if it has nothing. False while loading and after a failure.
+    var hasLoaded: Bool { lastUpdated != nil && errorMessage == nil }
+
     var trustworthyLiveVenues: [NativeVenueSummary] {
         guard hasLiveVenueInventory, source != .fallback, errorMessage == nil else { return [] }
         return venues.filter { !Self.isFallbackVenueFixture($0) }

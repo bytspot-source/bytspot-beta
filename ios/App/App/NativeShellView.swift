@@ -13164,6 +13164,8 @@ private struct NativeDiscoverView: View {
             .onAppear { showSelectedPill(in: rail, filter: selectedFilter) }
             .onChange(of: RailTarget(filter: selectedFilter, handoff: handoffCount)) { showSelectedPill(in: rail, filter: $0.filter) }
         }
+        // An area with no places changes no cards, so its load is watched too.
+        .onChange(of: regionalSnapshot.hasLoaded) { loaded in if loaded { updatePillCounts() } }
         .background(NativeVendorSurface())
         .clipShape(Capsule())
         .overlay(Capsule().stroke(Color.white.opacity(0.16), lineWidth: 1))
@@ -13182,9 +13184,9 @@ private struct NativeDiscoverView: View {
         return Self.categoryLabels.filter { shown.contains(Self.filterValue(for: $0) ?? "explore") }
     }
 
-    /// The cards under each pill. An empty deck is still loading, so the last counts stay.
+    /// The cards under each pill. The last counts stay until this area has loaded.
     private func updatePillCounts() {
-        guard isTabActive, !browseCards(matching: nil).isEmpty else { return }
+        guard isTabActive, regionalSnapshot.hasLoaded else { return }
         var counts: [String: Int] = [:]
         for rail in NativeDiscoverBookablePresentation.railTokens.dropFirst() {
             counts[rail] = browseCards(matching: rail).count

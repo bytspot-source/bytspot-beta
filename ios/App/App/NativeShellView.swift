@@ -1744,7 +1744,16 @@ struct NativePartyPassPreview: View {
     /// that was in the air when either changed must not be able to write its
     /// answer into a screen that has since moved on.
     @State private var recapGeneration = 0
+    @EnvironmentObject private var membershipStore: NativeMembershipTierStore
+    @State private var hostingNext = false
+    @State private var hostCircles: [NativeSocialCircle] = []
+    @State private var nextPlanDraft: NextPlanDraft?
+    @State private var createdPlan: CreatedPlan?
+    @State private var openedPlan: CreatedPlan?
     @Environment(\.scenePhase) private var scenePhase
+
+    private struct NextPlanDraft: Identifiable { let id = UUID() }
+    private struct CreatedPlan: Identifiable { let id: String; let userID: String }
 
     var body: some View {
         NativeScreenScroll {
@@ -1777,6 +1786,30 @@ struct NativePartyPassPreview: View {
             guard phase == .active else { return }
             forgetRecap()
             Task { await loadRecap() }
+        }
+        // Presented from the screen, not the recap: the album is dropped and
+        // asked for again while these are open, and must not take them with it.
+        .fullScreenCover(isPresented: $hostingNext, onDismiss: { Task { await loadRecap() } }) {
+            NativeHostStudioView(circles: hostCircles, membershipTier: membershipStore.tier)
+                .environmentObject(sessionStore)
+                .task { await loadHostCircles() }
+        }
+        .sheet(item: $nextPlanDraft, onDismiss: {
+            if let createdPlan, createdPlan.userID == sessionStore.authenticatedUserID { openedPlan = createdPlan }
+            createdPlan = nil
+        }) { draft in
+            NativePlanCreateSheet(sessionStore: sessionStore,
+                                  currentDraftID: { nextPlanDraft?.id == draft.id ? draft.id : nil }) { planID in
+                guard let userID = sessionStore.authenticatedUserID else { return }
+                createdPlan = CreatedPlan(id: planID, userID: userID)
+            }
+        }
+        .sheet(item: $openedPlan) { plan in
+            NativePlanDetailSheet(planID: plan.id, sessionStore: sessionStore, onChanged: {})
+        }
+        .onChange(of: sessionStore.authenticatedUserID) { _ in
+            hostingNext = false; hostCircles = []
+            nextPlanDraft = nil; createdPlan = nil; openedPlan = nil
         }
         .accessibilityIdentifier("native-party-pass")
     }
@@ -1992,12 +2025,39 @@ struct NativePartyPassPreview: View {
                 }
                 Text("Posted by \(party.hostName). Only the guests this door admitted can see these.")
                     .font(.system(size: 10.5, weight: .semibold)).foregroundColor(NativeTheme.textSecondary)
+                recapNextSteps
             }
             .padding(14)
             .background(Color.white.opacity(0.05))
             .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
             .accessibilityIdentifier("native-party-pass-recap")
         }
+    }
+
+    private var recapNextSteps: some View {
+        VStack(spacing: 8) {
+            Button(action: { nativeImpactLight(); hostingNext = true }) {
+                NativeCTA(title: "Host your own", color: NativeTheme.cyan, foreground: NativeProfileStyle.onVibrant)
+            }
+            .accessibilityIdentifier("native-party-recap-host")
+            Button(action: { nativeImpactLight(); createdPlan = nil; nextPlanDraft = NextPlanDraft() }) {
+                NativeCTA(title: "Plan the next one", color: Color.white.opacity(0.1), foreground: NativeTheme.textPrimary)
+            }
+            .accessibilityIdentifier("native-party-recap-plan")
+        }
+        .buttonStyle(.plain)
+        .padding(.top, 4)
+    }
+
+    @MainActor private func loadHostCircles() async {
+        let userID = sessionStore.authenticatedUserID
+        let api = NativeProfileDataAPI(client: BytspotAPIClient(tokenProvider: { [weak sessionStore] in
+            guard let sessionStore, sessionStore.canAttachBearerToken else { return nil }
+            return sessionStore.token
+        }))
+        let groups = await api.listSocialCirclesViaRpc().groups
+        guard !Task.isCancelled, userID == sessionStore.authenticatedUserID else { return }
+        hostCircles = groups
     }
 
     @MainActor private func loadParty() async {

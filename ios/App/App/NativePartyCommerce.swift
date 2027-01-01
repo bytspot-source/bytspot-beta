@@ -1440,7 +1440,7 @@ struct NativeHostPayoutStatus: Decodable, Equatable {
 
 /// Where one party's ticket money is for its host. Amounts are the host's
 /// own share only, never money owed to a business that sold a table.
-struct NativePartyPayoutStatus: Decodable, Equatable {
+struct NativePartyPayoutStatus: Codable, Equatable {
     enum State: String, Decodable { case setup, coming, held, sent }
     let state: State
     let amountCents: Int

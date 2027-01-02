@@ -474,6 +474,31 @@ enum NativeM5PrimaryAction: Equatable {
     }
 }
 
+/// Takeout is a handoff: the guest orders and pays with the restaurant, and
+/// Bytspot never learns whether an order was placed.
+enum NativeTakeoutPolicy {
+    static let note = "You order and pay with the restaurant, not Bytspot."
+
+    /// An admin-checked ordering page is enough anywhere. A phone number alone
+    /// means takeout only at a place that serves food or coffee.
+    static func isOffered(discoverType: String, hasOrderingPage: Bool, hasPhone: Bool) -> Bool {
+        hasOrderingPage || (hasPhone && ["dining", "coffee"].contains(discoverType))
+    }
+
+    static func orderTitle(provider: String?) -> String {
+        provider.map { "Order on \($0) ↗" } ?? "Order online ↗"
+    }
+
+    /// What the restaurant asks on the phone. Nothing without a known drive time.
+    static func awayLine(driveMinutes: Int?, canCall: Bool) -> String? {
+        guard let driveMinutes, driveMinutes > 0 else { return nil }
+        let hours = driveMinutes / 60, minutes = driveMinutes % 60
+        let parts = [hours > 0 ? "\(hours) hour\(hours == 1 ? "" : "s")" : nil,
+                     minutes > 0 ? "\(minutes) minute\(minutes == 1 ? "" : "s")" : nil].compactMap { $0 }
+        return "You're about \(parts.joined(separator: " ")) away by car." + (canCall ? " Tell them when they ask." : "")
+    }
+}
+
 enum NativeM5DetailPolicy {
     static let hoursUnknown = "Hours unknown · not provided by this place"
     static let activityUnknown = "Activity unknown · no live update provided"

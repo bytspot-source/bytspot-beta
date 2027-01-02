@@ -82,7 +82,7 @@ test('a cottage business can reach every requirement it must satisfy', () => {
     );
   }
 
-  // And the checklist itself must still offer all four, in either mode.
+  // And the checklist itself must still offer all of them, in either mode.
   const cottage = seller({ businessMode: 'cottage' });
   assert.deepEqual(
     onboardingItems(cottage).map((item) => item.requirement.id).sort(),
@@ -97,7 +97,7 @@ test('steps are ordered by the lifecycle rather than authored', () => {
   // Which for this catalog means review comes before going live.
   assert.deepEqual(
     onboardingItems(seller()).map((item) => item.blocks),
-    ['PENDING', 'PENDING', 'ACTIVE', 'ACTIVE'],
+    ['PENDING', 'PENDING', 'ACTIVE'],
   );
 });
 
@@ -108,7 +108,7 @@ test('a paused business always sees the gate, even with setup complete', () => {
 test('setup is derived, so a requirement that stops being met comes back', () => {
   const complete = seller({ state: 'ACTIVE', satisfied: ALL });
   assert.equal(shouldShowOnboarding(complete), false);
-  assert.deepEqual(onboardingProgress(complete), { done: 4, total: 4 });
+  assert.deepEqual(onboardingProgress(complete), { done: 3, total: 3 });
 
   // A live business whose only location closed is unfinished again. Nothing was
   // reset: the same function reads the same seller and reaches a new answer.
@@ -140,7 +140,7 @@ test('a pending business keeps its checklist, since verification waits on what i
 });
 
 test('a finished business is told it is waiting on Bytspot, not on itself', () => {
-  const all = ['legalName', 'contactEmail', 'activeLocation', 'payoutAccount'];
+  const all = ['legalName', 'contactEmail', 'activeLocation'];
   const finished = seller({ state: 'PENDING', satisfied: all });
   assert.equal(awaitingBytspotApproval(finished), true);
   assert.equal(onboardingHeadline(finished)?.title, vendorOnboardingContract().awaitingApproval.title);
@@ -153,7 +153,7 @@ test('a finished business is told it is waiting on Bytspot, not on itself', () =
 });
 
 test('submitting is gated on what blocks review, not on everything', () => {
-  // The two ACTIVE requirements are still open, and that is fine: they block
+  // The ACTIVE requirement is still open, and that is fine: it blocks
   // going live, not being reviewed.
   const ready = session({ satisfied: ['legalName', 'contactEmail'] });
   assert.equal(onboardingStage(ready.seller), 'ready-to-submit');
@@ -162,7 +162,7 @@ test('submitting is gated on what blocks review, not on everything', () => {
   assert.equal(submit?.verdict.ok, true);
 
   // And the vendor is warned that approval alone will not make them sellable.
-  assert.deepEqual(willStallAfterApproval(ready.seller).map((item) => item.id), ['activeLocation', 'payoutAccount']);
+  assert.deepEqual(willStallAfterApproval(ready.seller).map((item) => item.id), ['activeLocation']);
 });
 
 test('an incomplete business is refused with the list rather than a bare no', () => {

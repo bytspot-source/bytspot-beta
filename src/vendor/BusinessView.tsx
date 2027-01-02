@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { BusinessKindPicker } from './OnboardingView';
 import { onboardingItems, verifiedLabel } from './onboarding';
+import { PendingChanges } from './PendingChanges';
 import type { ProfileEdit, VendorProfile } from './profile';
 import { staffRoleLabel, getVendorBookableType } from './vendorConsole';
 import type { ConsoleTransport } from './consoleTransport';
@@ -13,6 +14,7 @@ interface BusinessViewProps {
   busy: boolean;
   canEdit: boolean;
   onEdit: (edit: ProfileEdit) => void;
+  onWithdraw: (changeId: string) => void;
 }
 
 function TextSetting({
@@ -51,8 +53,9 @@ function TextSetting({
 }
 
 /** Who the business is: name, contact email, what it sells, and where it stands. */
-export function BusinessView({ session, profile, blockers, busy, canEdit, onEdit }: BusinessViewProps) {
+export function BusinessView({ session, profile, blockers, busy, canEdit, onEdit, onWithdraw }: BusinessViewProps) {
   const verified = verifiedLabel(session.seller);
+  const namePending = (profile.pendingChanges ?? []).filter((change) => change.kind === 'name');
   const items = onboardingItems(session.seller);
   const extras = (profile.extraBookableTypes ?? []).map((id) => getVendorBookableType(id)?.label ?? id);
 
@@ -61,12 +64,20 @@ export function BusinessView({ session, profile, blockers, busy, canEdit, onEdit
       <section className="vendor-card">
         <h2 className="vendor-section-title">Details</h2>
         <TextSetting
+          // A held name leaves the approved one in place, so the box starts again from it.
+          key={namePending.map((change) => change.id).join()}
           label="Business name guests see"
           type="text"
           value={profile.legalName}
           disabled={!canEdit || busy}
           onSave={(value) => onEdit({ field: 'legalName', value })}
         />
+        <PendingChanges
+          changes={namePending}
+          busy={busy}
+          onWithdraw={canEdit ? onWithdraw : undefined}
+        />
+        {session.seller.state === 'ACTIVE' ? <p className="vendor-muted">Bytspot checks a new name before guests see it.</p> : null}
         <TextSetting
           label="Contact email for bookings"
           type="email"

@@ -28,6 +28,7 @@ export interface VendorSetupActions {
   startPayout: () => Promise<void>;
   move: (id: string, operation: BookableLocationOperationId) => Promise<void>;
   geocode: (query: string, kind: BookableLocationKindId) => Promise<GeocodeCandidate[]>;
+  withdraw: (changeId: string) => Promise<void>;
   reload: () => Promise<void>;
 }
 
@@ -193,7 +194,22 @@ export function useVendorSetup(
     [transport],
   );
 
-  return { profile, seller, blockers, busy, loaded, edit, startPayout, move, geocode, reload };
+  const withdraw = useCallback(
+    async (changeId: string) => {
+      setBlockers([]);
+      setBusy(true);
+      try {
+        const result = await transport.withdrawChange(changeId);
+        if (result.value) setProfile(result.value);
+        else setBlockers(result.blockers ?? ['Could not undo that. Try again.']);
+      } finally {
+        setBusy(false);
+      }
+    },
+    [transport],
+  );
+
+  return { profile, seller, blockers, busy, loaded, edit, startPayout, move, geocode, withdraw, reload };
 }
 
 const RETRY_KEY = 'bytspot.vendor.payoutRetryAt';

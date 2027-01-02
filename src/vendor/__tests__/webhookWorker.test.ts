@@ -27,7 +27,7 @@ const SELLER: Seller = {
   legalName: 'Midtown Table',
   state: 'ACTIVE',
   businessMode: 'standard',
-  satisfied: ['legalName', 'contactEmail', 'activeLocation', 'payoutAccount'],
+  satisfied: ['legalName', 'contactEmail', 'activeLocation'],
 };
 
 const OWNER_SEAT: Seat = {

@@ -12,6 +12,7 @@ import type { GeocodeCandidate } from './geocoding.ts';
 import { LocationForm } from './LocationForm.tsx';
 import { MediaPicker } from './MediaPicker.tsx';
 import type { MediaTransport } from './mediaTransport.ts';
+import { PendingChanges } from './PendingChanges.tsx';
 import { payoutIsUsable, payoutNeedsOwner, type ProfileEdit, type VendorProfile } from './profile.ts';
 import type { VendorSession } from './seller.ts';
 import type { AuthorizedFetch } from './setupTransport.ts';
@@ -23,6 +24,7 @@ export interface OnboardingViewProps {
   /** Rejected edits come back as blockers rather than being applied. */
   onEdit: (edit: ProfileEdit) => void;
   onStartPayout: () => void;
+  onWithdraw: (changeId: string) => void;
   onGeocode: (query: string, kind: BookableLocationKindId) => Promise<GeocodeCandidate[]>;
   blockers: string[];
   busy: boolean;
@@ -31,15 +33,17 @@ export interface OnboardingViewProps {
 }
 
 /**
- * The gate a business passes through on the way to selling. It reads the seller
- * rather than tracking a position, so closing a location puts an item back and
- * satisfying one takes it away without anything being reset.
+ * The gate a business passes through on the way to going live: one card, one
+ * open question at a time. It reads the seller rather than tracking a position,
+ * so closing a location puts an item back and satisfying one takes it away
+ * without anything being reset.
  */
 export function OnboardingView({
   session,
   profile,
   onEdit,
   onStartPayout,
+  onWithdraw,
   onGeocode,
   blockers,
   busy,
@@ -52,26 +56,32 @@ export function OnboardingView({
   const copy = onboardingHeadline(seller);
   const next = nextOnboardingItem(seller);
   const canAdvance = canAdvanceOnboarding(session);
+  const settingUp = seller.state === 'DRAFT' || seller.state === 'PENDING';
 
   return (
     <>
-      <section className="vendor-card">
-        <h2 className="vendor-section-title">{copy?.title ?? 'Set up'}</h2>
-        <p className="vendor-muted vendor-question">{copy?.body}</p>
+      <section className="vendor-card vendor-setup">
+        <h2 className="vendor-setup-title">{copy?.title ?? 'Set up'}</h2>
+        <p className="vendor-muted">{copy?.body}</p>
         {seller.state === 'SUSPENDED' && seller.pausedReason ? <p className="vendor-muted">Reason from Bytspot: {seller.pausedReason}</p> : null}
-        <p className="vendor-muted">
-          {progress.done} of {progress.total} done
-        </p>
+
+        {copy?.checklist ? (
+          <div className="vendor-progress">
+            <progress value={progress.done} max={progress.total} aria-label="Setup progress" />
+            <span className="vendor-muted">
+              {progress.done} of {progress.total}
+            </span>
+          </div>
+        ) : null}
 
         {!canAdvance ? (
           <p className="vendor-muted">
-            A {staffRoleLabel(session.seat.role)} seat can see what is missing but cannot supply it. The owner or a manager finishes
-            this.
+            A {staffRoleLabel(session.seat.role)} seat can see this but cannot change it. The owner or a manager finishes it.
           </p>
         ) : null}
 
         {blockers.length > 0 ? (
-          <ul className="vendor-reasons">
+          <ul className="vendor-reasons" role="alert">
             {blockers.map((blocker) => (
               <li key={blocker} className="vendor-reason-fixable">
                 {blocker}
@@ -79,9 +89,30 @@ export function OnboardingView({
             ))}
           </ul>
         ) : null}
+
+        <PendingChanges changes={profile.pendingChanges ?? []} busy={busy} onWithdraw={canAdvance ? onWithdraw : undefined} />
+
+        {copy?.checklist ? (
+          <ol className="vendor-setup-list">
+            {items.map((item, index) => (
+              <SetupRow
+                key={item.requirement.id}
+                number={index + 1}
+                item={item}
+                session={session}
+                profile={profile}
+                open={canAdvance && !item.done && item.requirement.id === next?.requirement.id}
+                canEdit={canAdvance}
+                busy={busy}
+                onEdit={onEdit}
+                onGeocode={onGeocode}
+              />
+            ))}
+          </ol>
+        ) : null}
       </section>
 
-      {canAdvance ? (
+      {settingUp && canAdvance && !next ? (
         <section className="vendor-card">
           <BusinessKindPicker
             mode={seller.businessMode}
@@ -92,103 +123,13 @@ export function OnboardingView({
         </section>
       ) : null}
 
-      {copy?.checklist ? <WhatHappensNext /> : null}
-
-      {copy?.checklist ? (
-        <ul className="vendor-demand-list">
-          {items.map((item) => (
-            <ChecklistRow
-              key={item.requirement.id}
-              item={item}
-              session={session}
-              profile={profile}
-              editable={canAdvance && !item.done && item.requirement.id === next?.requirement.id}
-              busy={busy}
-              onEdit={onEdit}
-              onStartPayout={onStartPayout}
-              onGeocode={onGeocode}
-              media={media}
-              authorizedFetch={authorizedFetch}
-            />
-          ))}
-        </ul>
-      ) : null}
-    </>
-  );
-}
-
-
-/**
- * The part a vendor cannot see happening, said once so a wait does not read
- * as a failure. Each line is something the console already enforces.
- */
-export function WhatHappensNext() {
-  return (
-    <section className="vendor-card" aria-label="What happens next">
-      <h2 className="vendor-section-title">What happens next</h2>
-      <ol className="vendor-demand-list">
-        <li>Finish the items below. Your offerings remain drafts until the business is approved, so you can build them now.</li>
-        <li>Upload your menu under Menu on each place, then add dishes using only names printed on it. Bytspot reviews the menu before guests see it, and each dish shows whether it is pending, approved or rejected.</li>
-        <li>Payout setup opens our payment provider&apos;s own form. If it does not open, your details are still saved. The wait is on our side, and we email you when it works.</li>
-        <li>When everything is in, this screen changes to &quot;Waiting for Bytspot to approve&quot;. We email you the moment you are approved, and a menu review lasts 30 days.</li>
-      </ol>
-    </section>
-  );
-}
-
-function ChecklistRow({
-  item,
-  session,
-  profile,
-  editable,
-  busy,
-  onEdit,
-  onStartPayout,
-  onGeocode,
-  media,
-  authorizedFetch,
-}: {
-  item: OnboardingItem;
-  session: VendorSession;
-  profile: VendorProfile;
-  editable: boolean;
-  busy: boolean;
-  onEdit: (edit: ProfileEdit) => void;
-  onStartPayout: () => void;
-  onGeocode: OnboardingViewProps['onGeocode'];
-  media: MediaTransport;
-  authorizedFetch?: AuthorizedFetch;
-}) {
-  const { step } = item;
-
-  return (
-    <li className="vendor-card">
-      <p className="vendor-section-title">
-        {item.done ? '✓ ' : ''}
-        {step.title}
-      </p>
-      <p className="vendor-muted">{step.question}</p>
-      <p className="vendor-muted">
-        {item.done ? 'Done. ' : `${item.requirement.label} — `}
-        {item.done ? `Needed before ${item.blocks.toLowerCase()}.` : `blocks ${item.blocks.toLowerCase()}.`}
-      </p>
-
-      {!editable ? null : step.kind === 'location' ? (
-        <LocationForm
-          session={session}
-          cottageKind={step.cottageKind}
-          busy={busy}
-          onEdit={onEdit}
-          onGeocode={onGeocode}
-        />
-      ) : step.kind === 'payout' ? (
-        <PayoutField profile={profile} busy={busy} onStartPayout={onStartPayout} />
-      ) : (
-        <TextField field={step.field} kind={step.kind} busy={busy} onEdit={onEdit} />
-      )}
-
-      {step.kind === 'location'
-        ? profile.locations.map((location) => (
+      {settingUp && canAdvance && profile.locations.length > 0 ? (
+        <details className="vendor-card vendor-optional">
+          <summary>
+            <span>Add photos and a menu</span>
+            <span className="vendor-optional-tag">Optional</span>
+          </summary>
+          {profile.locations.map((location) => (
             <MediaPicker
               key={location.id}
               session={session}
@@ -197,30 +138,118 @@ function ChecklistRow({
               parentId={location.id}
               authorizedFetch={authorizedFetch}
             />
-          ))
-        : null}
+          ))}
+        </details>
+      ) : null}
+
+      {settingUp && canAdvance && !next ? (
+        <details className="vendor-card vendor-optional">
+          <summary>
+            <span>Get paid through Bytspot</span>
+            <span className="vendor-optional-tag">{payoutIsUsable(profile.payout) ? 'Connected' : 'Optional'}</span>
+          </summary>
+          <PayoutField profile={profile} busy={busy} onStartPayout={onStartPayout} />
+        </details>
+      ) : null}
+    </>
+  );
+}
+
+/** What was saved for a finished row, so the vendor can check it at a glance. */
+function savedValue(item: OnboardingItem, profile: VendorProfile): string | undefined {
+  if (item.step.kind === 'email') return profile.contactEmail;
+  if (item.step.kind === 'text') return profile.legalName;
+  const place = profile.locations.find((location) => location.state === 'ACTIVE');
+  return place?.address || place?.label;
+}
+
+function SetupRow({
+  number,
+  item,
+  session,
+  profile,
+  open,
+  canEdit,
+  busy,
+  onEdit,
+  onGeocode,
+}: {
+  number: number;
+  item: OnboardingItem;
+  session: VendorSession;
+  profile: VendorProfile;
+  open: boolean;
+  canEdit: boolean;
+  busy: boolean;
+  onEdit: (edit: ProfileEdit) => void;
+  onGeocode: OnboardingViewProps['onGeocode'];
+}) {
+  const { step } = item;
+  const [changing, setChanging] = useState(false);
+  const saved = item.done ? savedValue(item, profile) : undefined;
+  const textual = step.kind !== 'location';
+  const editing = open || (changing && canEdit && textual);
+
+  return (
+    <li className={`vendor-setup-row${item.done ? ' vendor-setup-done' : ''}${editing ? ' vendor-setup-open' : ''}`}>
+      <span className="vendor-setup-mark" aria-hidden="true">
+        {item.done ? '✓' : number}
+      </span>
+      <div className="vendor-setup-body">
+        <p className="vendor-setup-name">
+          {step.title}
+          {item.done ? <span className="vendor-sr-only"> (done)</span> : null}
+        </p>
+        {editing ? <p className="vendor-muted">{step.question}</p> : saved ? <p className="vendor-muted">{saved}</p> : null}
+        {!editing ? null : step.kind === 'location' ? (
+          <LocationForm session={session} cottageKind={step.cottageKind} busy={busy} onEdit={onEdit} onGeocode={onGeocode} simple />
+        ) : (
+          <TextField
+            label={step.title}
+            kind={step.kind}
+            initial={saved ?? ''}
+            busy={busy}
+            onEdit={(edit) => {
+              setChanging(false);
+              onEdit(edit);
+            }}
+          />
+        )}
+      </div>
+      {item.done && canEdit && textual ? (
+        <button type="button" className="vendor-link" disabled={busy} aria-label={`${changing ? 'Cancel editing' : 'Edit'} ${step.title}`} onClick={() => setChanging((value) => !value)}>
+          {changing ? 'Cancel' : 'Edit'}
+        </button>
+      ) : null}
     </li>
   );
 }
 
 function TextField({
-  field,
+  label,
   kind,
+  initial,
   busy,
   onEdit,
 }: {
-  field: string;
+  label: string;
   kind: 'text' | 'email';
+  initial: string;
   busy: boolean;
   onEdit: (edit: ProfileEdit) => void;
 }) {
-  const [value, setValue] = useState('');
+  const [value, setValue] = useState(initial);
   const target = kind === 'email' ? 'contactEmail' : 'legalName';
 
   return (
-    <>
+    <form
+      onSubmit={(event) => {
+        event.preventDefault();
+        onEdit({ field: target, value } as ProfileEdit);
+      }}
+    >
       <label className="vendor-field">
-        <span>{field}</span>
+        <span className="vendor-sr-only">{label}</span>
         <input
           value={value}
           onChange={(event) => setValue(event.target.value)}
@@ -229,15 +258,10 @@ function TextField({
           autoComplete={kind === 'email' ? 'email' : 'organization'}
         />
       </label>
-      <button
-        type="button"
-        className="vendor-button"
-        disabled={busy || value.trim().length === 0}
-        onClick={() => onEdit({ field: target, value } as ProfileEdit)}
-      >
+      <button type="submit" className="vendor-button" disabled={busy || value.trim().length === 0 || value.trim() === initial}>
         Save
       </button>
-    </>
+    </form>
   );
 }
 
@@ -257,39 +281,27 @@ function PayoutField({
 }) {
   const payout = profile.payout;
 
-  if (payout && !payoutIsUsable(payout) && !payoutNeedsOwner(payout)) {
-    return (
-      <p className="vendor-muted">
-        Stripe is checking the details you sent. Nothing else is needed from you; this updates on its own, usually within
-        minutes.
-      </p>
-    );
+  if (payoutIsUsable(payout)) {
+    return <p className="vendor-muted">Stripe is connected. Your share of paid tickets goes to your own account.</p>;
   }
 
-  if (payout && !payoutIsUsable(payout)) {
+  if (payout && !payoutNeedsOwner(payout)) {
     return (
-      <>
-        <p className="vendor-muted">
-          {payout.status === 'restricted'
-            ? 'Your payout provider is holding this account.'
-            : 'Your payout provider is still checking this account.'}
-          {payout.detail ? ` ${payout.detail}` : ''}
-        </p>
-        <button type="button" className="vendor-button" disabled={busy} onClick={onStartPayout}>
-          Continue with provider
-        </button>
-      </>
+      <p className="vendor-muted">
+        Stripe is checking the details you sent. Nothing else is needed from you; this updates on its own.
+      </p>
     );
   }
 
   return (
     <>
       <p className="vendor-muted">
-        Bank details are entered with our payment provider, not here. We are given back an account reference and
-        whether it can receive money.
+        You do not need this to go live. Guests pay you directly, as they do today. Connect Stripe only if you want to sell
+        paid tickets on Bytspot. You enter your bank details with Stripe, never with us.
       </p>
-      <button type="button" className="vendor-button" disabled={busy} onClick={onStartPayout}>
-        Set up payouts
+      {payout?.detail ? <p className="vendor-muted">{payout.detail}</p> : null}
+      <button type="button" className="vendor-chip" disabled={busy} onClick={onStartPayout}>
+        {payout ? 'Continue with Stripe' : 'Connect Stripe'}
       </button>
     </>
   );
@@ -330,7 +342,7 @@ export function BusinessKindPicker({
     <>
       <p className="vendor-section-title">What kind of business are you?</p>
       <p className="vendor-muted">We only show you what fits. You can add another category later.</p>
-      <div className="vendor-filters" role="group" aria-label="Kind of business">
+      <div className="vendor-filters vendor-kinds" role="group" aria-label="Kind of business">
         {listBusinessKinds(mode).map((item) => (
           <button
             key={item.id}

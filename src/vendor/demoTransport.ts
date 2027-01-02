@@ -5,7 +5,7 @@ import type { DemandFeedSnapshot, DemandTransport } from './demandTransport.ts';
 import { vendorAuthContract } from './vendorConsole.ts';
 import type { AuthTransport, VendorMembership } from './auth.ts';
 import type { GeocodeCandidate } from './geocoding.ts';
-import type { PayoutAccount, VendorProfile } from './profile.ts';
+import type { PayoutAccount, PendingChange, VendorProfile } from './profile.ts';
 import type { Seat, Seller } from './seller.ts';
 import type { SetupTransport } from './setupTransport.ts';
 
@@ -29,7 +29,7 @@ const seller = (over: Partial<Seller>): Seller => ({
   legalName: 'Demo business',
   state: 'ACTIVE',
   businessMode: 'standard',
-  satisfied: ['legalName', 'contactEmail', 'activeLocation', 'payoutAccount'],
+  satisfied: ['legalName', 'contactEmail', 'activeLocation'],
   ...over,
 });
 
@@ -85,7 +85,7 @@ const MEMBERSHIPS: VendorMembership[] = [
     seller: seller({
       id: 'sel_lapsed',
       legalName: 'Riverside Lot',
-      satisfied: ['legalName', 'contactEmail', 'payoutAccount'],
+      satisfied: ['legalName', 'contactEmail'],
     }),
     seat: seat({ id: 'seat_owner_5', sellerId: 'sel_lapsed' }),
   },
@@ -110,6 +110,8 @@ export function demoAuthTransport(): AuthTransport {
       if (email.includes('nobody')) return { status: 403 };
       return { status: 200, challengeId: `demo_${(issued += 1)}` };
     },
+
+    register: async () => ({ status: 200, challengeId: `demo_${(issued += 1)}` }),
 
     submitCode: async ({ code }) => {
       // 000000 is reserved so the refusal path is reachable in a demo too.
@@ -155,7 +157,7 @@ function seededProfile(opened?: Seller): VendorProfile {
           },
         ]
       : [],
-    payout: met('payoutAccount') ? { reference: 'acct_demo', status: 'active', last4: '4242' } : undefined,
+    payout: opened?.state === 'ACTIVE' ? { reference: 'acct_demo', status: 'active', last4: '4242' } : undefined,
   };
 }
 
@@ -170,18 +172,34 @@ export function demoSetupTransport(opened?: Seller): SetupTransport {
   let payoutCalls = 0;
 
   const ok = () => ({ status: 200, value: { ...profile, locations: [...profile.locations] } });
+  const hold = (change: PendingChange) => {
+    profile = { ...profile, pendingChanges: [...(profile.pendingChanges ?? []).filter((item) => item.id !== change.id), change] };
+    return ok();
+  };
 
   return {
     loadProfile: async () => ok(),
 
     saveField: async (field, value) => {
+      // A live business's new name waits for approval, as the API does.
+      if (opened?.state === 'ACTIVE' && field === 'legalName') return hold({ id: 'chg_name', kind: 'name', value: String(value) });
       profile = { ...profile, [field]: value };
       return ok();
     },
 
     saveLocation: async (location) => {
+      const held = profile.locations.find((item) => item.id === location.id);
+      if (opened?.state === 'ACTIVE' && (!held || held.label !== location.label || held.address !== location.address)) {
+        const id = `chg_${location.id}`;
+        return hold({ id, kind: 'place', locationId: held?.id, value: [location.label, location.address].filter(Boolean).join(', ') });
+      }
       const rest = profile.locations.filter((item) => item.id !== location.id);
       profile = { ...profile, locations: [...rest, location] };
+      return ok();
+    },
+
+    withdrawChange: async (id) => {
+      profile = { ...profile, pendingChanges: (profile.pendingChanges ?? []).filter((change) => change.id !== id) };
       return ok();
     },
 

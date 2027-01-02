@@ -11,7 +11,8 @@ import { LocationForm } from './LocationForm';
 import { fulfillmentFor, locationPublishBlockers, type VendorLocation } from './locations';
 import { MediaPicker } from './MediaPicker';
 import type { MediaTransport } from './mediaTransport';
-import type { ProfileEdit } from './profile';
+import { PendingChanges } from './PendingChanges';
+import type { PendingChange, ProfileEdit } from './profile';
 import { authorizeLocation, canSeeLocation, publishBlockers, sessionCan, type VendorSession } from './seller';
 import type { AuthorizedFetch } from './setupTransport';
 import { locationStateCopy } from './vendorConsole';
@@ -19,6 +20,8 @@ import { locationStateCopy } from './vendorConsole';
 export interface LocationsViewProps {
   session: VendorSession;
   locations: VendorLocation[];
+  pending: PendingChange[];
+  onWithdraw: (changeId: string) => void;
   blockers: string[];
   busy: boolean;
   onEdit: (edit: ProfileEdit) => void;
@@ -39,6 +42,8 @@ export interface LocationsViewProps {
 export function LocationsView({
   session,
   locations: all,
+  pending,
+  onWithdraw,
   blockers,
   busy,
   onEdit,
@@ -74,6 +79,14 @@ export function LocationsView({
           A place is the exact spot on the map a guest is sent to. Whether you go to them or they come to you decides
           what it needs: a travel radius, or an address.
         </p>
+        {session.seller.state === 'ACTIVE' ? (
+          <p className="vendor-muted">Bytspot checks a new place, name or address before guests see it. Phone and website change right away.</p>
+        ) : null}
+        <PendingChanges
+          changes={pending.filter((change) => change.kind === 'place' && !change.locationId)}
+          busy={busy}
+          onWithdraw={canAdd ? onWithdraw : undefined}
+        />
 
         {blockers.length > 0 ? (
           <ul className="vendor-reasons">
@@ -137,6 +150,12 @@ export function LocationsView({
                 {location.phone ? ` · ${location.phone}` : ''}
                 {location.website ? ` · ${location.website.replace(/^https?:\/\//, '').replace(/\/$/, '')}` : ''}
               </p>
+
+              <PendingChanges
+                changes={pending.filter((change) => change.locationId === location.id)}
+                busy={busy}
+                onWithdraw={canAdd ? onWithdraw : undefined}
+              />
 
               {reasons.length === 0 ? (
                 <p className="vendor-question">Ready to take {domainLabel.toLowerCase()} bookings.</p>

@@ -176,7 +176,7 @@ test('navigation follows the session, so suspending the business removes the tab
     legalName: 'Midtown Table',
     state: 'ACTIVE',
     businessMode: 'standard',
-    satisfied: ['legalName', 'contactEmail', 'activeLocation', 'payoutAccount'],
+    satisfied: ['legalName', 'contactEmail', 'activeLocation'],
   };
   const seat: Seat = {
     id: 'seat_1',
@@ -360,10 +360,10 @@ test('the onboarding guards reject the shapes that stranded a business', () => {
   // what is missing and given nowhere to supply it.
   const orphaned = {
     ...VENDOR_CONSOLE,
-    onboarding: { ...onboarding, steps: onboarding.steps.filter((step) => step.requirement !== 'payoutAccount') },
+    onboarding: { ...onboarding, steps: onboarding.steps.filter((step) => step.requirement !== 'activeLocation') },
   };
   assert.ok(
-    assertVendorConsoleContract(orphaned).some((error) => error.includes('payoutAccount blocks ACTIVE with no step')),
+    assertVendorConsoleContract(orphaned).some((error) => error.includes('activeLocation blocks ACTIVE with no step')),
     'a requirement with no step must fail the contract',
   );
 

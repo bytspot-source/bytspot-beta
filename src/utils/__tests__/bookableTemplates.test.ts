@@ -52,7 +52,7 @@ test('bookable template catalog stays a SKU printer, not a new noun set', () => 
   assert.equal(catalog.native.swiftType, 'BookableTemplateCatalog');
   assert.equal(catalog.native.kotlinType, 'BookableTemplateCatalog');
   assert.equal(catalog.native.decodeKeyStrategy, 'useDefaultKeys');
-  assert.equal(catalog.version, 8);
+  assert.equal(catalog.version, 9);
   assert.ok(catalog.coreNouns.includes('SKU'));
   assert.ok(catalog.coreNouns.includes('STALL'));
   assert.ok(catalog.coreNouns.includes('STAY'));
@@ -756,8 +756,8 @@ test('SELLER gains a lifecycle without gaining a second identity', () => {
   assert.equal(canRunSeatOperation({ granter: 'owner', target: 'door', operation: 'INVITE_SEAT' }), true);
   assert.equal(canRunSeatOperation({ granter: 'owner', target: 'door', operation: 'INVITE_SEAT', state: 'ACTIVE' }), false);
 
-  assert.deepEqual(unmetSellerRequirements('ACTIVE', []).map((item) => item.id), ['activeLocation', 'payoutAccount']);
-  assert.deepEqual(unmetSellerRequirements('ACTIVE', ['activeLocation', 'payoutAccount']), []);
+  assert.deepEqual(unmetSellerRequirements('ACTIVE', []).map((item) => item.id), ['activeLocation']);
+  assert.deepEqual(unmetSellerRequirements('ACTIVE', ['activeLocation']), []);
 });
 
 test('SKU capabilities and transitions stay capability-based', () => {

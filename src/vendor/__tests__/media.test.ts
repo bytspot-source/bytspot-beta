@@ -22,7 +22,7 @@ function session(sellerOver: Partial<Seller> = {}, seatOver: Partial<Seat> = {})
       legalName: 'Midtown Table',
       state: 'ACTIVE',
       businessMode: 'standard',
-      satisfied: ['legalName', 'contactEmail', 'activeLocation', 'payoutAccount'],
+      satisfied: ['legalName', 'contactEmail', 'activeLocation'],
       ...sellerOver,
     },
     {

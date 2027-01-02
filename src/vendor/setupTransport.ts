@@ -1,7 +1,7 @@
 import { VENDOR_API_BASE_URL } from './authTransport.ts';
 import { getBookableSeller, type BookableLocationOperationId } from '../utils/bookableTemplates.ts';
 import { reviveCandidates, type GeocodeCandidate } from './geocoding.ts';
-import type { PayoutAccount, VendorProfile } from './profile.ts';
+import type { PayoutAccount, PendingChange, VendorProfile } from './profile.ts';
 import type { VendorLocation } from './locations.ts';
 
 /**
@@ -44,6 +44,8 @@ export interface SetupTransport {
    * transition is legal instead of asking.
    */
   moveLocation: (id: string, operation: BookableLocationOperationId) => Promise<SetupResult<VendorProfile>>;
+  /** Takes back a change Bytspot has not decided yet. */
+  withdrawChange: (id: string) => Promise<SetupResult<VendorProfile>>;
   /** Starts hosted onboarding. This origin never sees the bank details. */
   startPayoutOnboarding: () => Promise<SetupResult<PayoutOnboardingHandoff>>;
   /** Reads back what the processor decided. The only source of payout status. */
@@ -97,7 +99,19 @@ function reviveProfile(json: Record<string, unknown>): VendorProfile {
     payout: revivePayout(json.payout),
     state: getBookableSeller().identity.states.find((state) => state === json.state),
     verifiedAt: reviveDate(json.verifiedAt),
+    pendingChanges: Array.isArray(json.pendingChanges) ? json.pendingChanges.flatMap(revivePendingChange) : [],
   };
+}
+
+function revivePendingChange(raw: unknown): PendingChange[] {
+  if (!raw || typeof raw !== 'object') return [];
+  const change = raw as Record<string, unknown>;
+  const text = (value: unknown) => (typeof value === 'string' && value.trim() ? value.trim() : undefined);
+  const id = text(change.id);
+  const value = change.kind === 'name' ? text(change.legalName)
+    : change.kind === 'place' ? [text(change.label), text(change.address)].filter(Boolean).join(', ') || undefined : undefined;
+  if (!id || !value) return [];
+  return [{ id, kind: change.kind as PendingChange['kind'], locationId: text(change.locationId), value }];
 }
 
 function reviveDate(raw: unknown): Date | undefined {
@@ -148,6 +162,7 @@ export function httpSetupTransport(authorized: AuthorizedFetch): SetupTransport 
     saveLocation: (location) => send('/vendor/locations', write(location), reviveProfile),
     moveLocation: (id, operation) =>
       send(`/vendor/locations/${encodeURIComponent(id)}/state`, write({ operation }), reviveProfile),
+    withdrawChange: (id) => send(`/vendor/changes/${encodeURIComponent(id)}/withdraw`, write({}), reviveProfile),
     startPayoutOnboarding: () =>
       send('/vendor/payout/onboarding', write({}), (json) => ({
         reference: String(json.reference ?? ''),

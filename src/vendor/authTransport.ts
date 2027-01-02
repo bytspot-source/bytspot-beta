@@ -49,17 +49,20 @@ export function httpAuthTransport(baseUrl: string = VENDOR_API_BASE_URL): AuthTr
       body: body === undefined ? undefined : JSON.stringify(body),
     });
 
+  const start = async (path: string, body: unknown) => {
+    const response = await post(path, body);
+    const json = await readJson(response);
+    return {
+      status: response.status,
+      challengeId: typeof json.challengeId === 'string' ? json.challengeId : undefined,
+      // Honour the server's own cooldown when it sends one.
+      retryAfterSecs: Number(response.headers.get('Retry-After')) || undefined,
+    };
+  };
+
   return {
-    requestCode: async (email) => {
-      const response = await post('/vendor/auth/code', { email });
-      const json = await readJson(response);
-      return {
-        status: response.status,
-        challengeId: typeof json.challengeId === 'string' ? json.challengeId : undefined,
-        // Honour the server's own cooldown when it sends one.
-        retryAfterSecs: Number(response.headers.get('Retry-After')) || undefined,
-      };
-    },
+    requestCode: (email) => start('/vendor/auth/code', { email }),
+    register: (business) => start('/vendor/auth/register', business),
 
     submitCode: async ({ challengeId, code }) => {
       // The code goes in the body, never the URL: a query string lands in

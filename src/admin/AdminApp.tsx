@@ -110,9 +110,14 @@ const VENDOR_STATUS_OPTIONS: Option[] = [
 ];
 const VENDOR_SORT_OPTIONS: Option[] = [{ id: 'priority', label: 'Waiting first' }, { id: 'az', label: 'A–Z' }, { id: 'newest', label: 'Newest' }];
 
+type VendorChange = { id: string; kind: 'name' | 'place'; locationId?: string; legalName?: string; label?: string; address?: string; createdAt: string };
 type Vendor = {
   sellerId: string; legalName: string; contactEmail: string | null; businessKind: string | null; state: string;
   awaitingApproval: boolean; approvedAt: string | null; createdAt: string; missing: string[];
+  /** Stripe is connected; without it guests pay the business directly. Absent from older servers. */
+  takesPayments?: boolean; selfRegistered?: boolean;
+  /** What an approved business wants instead of what guests see now. */
+  changes?: VendorChange[];
   locations: VendorLocationRow[];
   videoHostingAt: string | null;
   /** Checked by the Bytspot team; needed to sell bottle service. Absent from older servers. */
@@ -1447,7 +1452,7 @@ function NewVendorForm({ onCreated }: { onCreated: () => Promise<void> }) {
         <input className={input} type="email" placeholder="Owner's email" value={email} onChange={(e) => setEmail(e.target.value)} />
         <Button disabled={busy} onClick={create}>{busy ? 'Sending…' : 'Create and invite'}</Button>
       </div>
-      <p className="admin-small">They add their own payout and ID details. It still needs your approval to go live.</p>
+      <p className="admin-small">They finish setup themselves. Stripe is optional. It still needs your approval to go live.</p>
       {note && <p className="admin-small">{note}</p>}
       {error && <p className="admin-warn">{error}</p>}
     </div>
@@ -1521,6 +1526,42 @@ function VendorPlaceLink({ location, onChanged }: { location: VendorLocationRow;
         </div>
       )}
       {error && <p className="admin-warn">{error}</p>}
+    </div>
+  );
+}
+
+/** One change an approved business asked for, beside what guests see today. */
+function VendorChangeReview({ vendor, change, onChanged }: { vendor: Vendor; change: VendorChange; onChanged: () => Promise<void> }) {
+  const [note, setNote] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const place = vendor.locations.find((l) => l.id === change.locationId);
+  const now = change.kind === 'name' ? vendor.legalName : place ? [place.label, place.address].filter(Boolean).join(', ') : null;
+  const next = change.kind === 'name' ? change.legalName : [change.label, change.address].filter(Boolean).join(', ');
+
+  const decide = async (approve: boolean) => {
+    setBusy(true); setError(null);
+    try {
+      await trpc.admin.vendors.decideChange.mutate({ changeId: change.id, approve, note: approve ? undefined : note.trim() || undefined });
+      await onChanged();
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="admin-form" style={{ margin: '10px 0' }}>
+      <p className="admin-strong">{change.kind === 'name' ? 'Wants a new name' : now ? 'Wants to change a place' : 'Wants to add a place'}</p>
+      {now && <p className="admin-muted">Guests see now: {now}</p>}
+      <p>New: {next}</p>
+      <input className={input} aria-label="Reason" placeholder="Reason, if not approving (the business sees this)" value={note} onChange={(e) => setNote(e.target.value)} />
+      {error && <p className="admin-warn" role="alert">{error}</p>}
+      <div className="admin-inline">
+        <Button disabled={busy} onClick={() => void decide(true)}>Approve change</Button>
+        <Button kind="quiet" disabled={busy} onClick={() => void decide(false)}>Don't approve</Button>
+      </div>
     </div>
   );
 }
@@ -1697,9 +1738,11 @@ function VendorsTab({ onCount }: { onCount: (awaiting: number) => void }) {
               <div>
                 <p className="admin-strong">
                   {v.legalName}
-                  {v.awaitingApproval && <span className="admin-badge">Waiting for you</span>}
+                  {(v.awaitingApproval || (v.changes?.length ?? 0) > 0) && <span className="admin-badge">Waiting for you</span>}
                   <span className="admin-tag">{v.state === 'SUSPENDED' ? 'paused' : v.state.toLowerCase()}</span>
                   {v.ownerInvitePending && <span className="admin-tag">invite sent</span>}
+                  {v.selfRegistered && <span className="admin-tag">registered itself</span>}
+                  {v.takesPayments === false && <span className="admin-tag">free partner · no Stripe</span>}
                 </p>
                 <p className="admin-muted">{[v.contactEmail, v.businessKind].filter(Boolean).join(' · ') || 'No contact yet'}</p>
                 {v.pausedAt && <p className="admin-warn">Disapproved {dateLabel(v.pausedAt)}{v.pausedReason ? `: ${v.pausedReason}` : ''}</p>}
@@ -1710,7 +1753,11 @@ function VendorsTab({ onCount }: { onCount: (awaiting: number) => void }) {
                   </div>
                 ))}
                 {v.missing.length > 0 && (
-                  <p className="admin-warn">Still missing: {v.missing.map((m) => MISSING_LABELS[m] ?? m).join(', ')}</p>
+                  <p className="admin-warn">Still missing: {v.missing.map((m) => MISSING_LABELS[m] ?? m).join(', ')}{v.approvedAt ? '' : '. You can approve once it is added.'}</p>
+                )}
+                {(v.changes ?? []).map((change) => <VendorChangeReview key={change.id} vendor={v} change={change} onChanged={load} />)}
+                {v.awaitingApproval && v.takesPayments === false && (
+                  <p className="admin-warn">Nobody has checked who this is yet. Before approving, call the business on a number you found yourself.</p>
                 )}
                 <p className="admin-small">Joined {dateLabel(v.createdAt)}{v.approvedAt ? ` · Approved ${dateLabel(v.approvedAt)}` : ''}</p>
                 <p className="admin-small">{v.videoHostingAt ? `Premium video hosting since ${dateLabel(v.videoHostingAt)}` : 'No premium video hosting'}</p>
@@ -1720,7 +1767,7 @@ function VendorsTab({ onCount }: { onCount: (awaiting: number) => void }) {
               </div>
               <div className="admin-inline">
                 {!v.approvedAt && (
-                  <Button onClick={() => approve(v)} disabled={busy === v.sellerId}>{busy === v.sellerId ? 'Approving…' : 'Approve'}</Button>
+                  <Button onClick={() => approve(v)} disabled={busy === v.sellerId || v.missing.length > 0}>{busy === v.sellerId ? 'Approving…' : 'Approve'}</Button>
                 )}
                 <Button kind="quiet" disabled={busy === v.sellerId} onClick={() => setVideoHosting(v, !v.videoHostingAt)}>
                   {v.videoHostingAt ? 'Turn off video hosting' : 'Turn on video hosting'}

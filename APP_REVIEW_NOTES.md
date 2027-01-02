@@ -44,6 +44,12 @@ Thank you for reviewing Bytspot.
     opens Aviasales in the browser. Back in the app, **Start a Plan for this
     trip** fills in a Plan. It is also in a Plan with **Flight** among its needs,
     and on Home at some times of day
+  - **Add your flight** — in a saved Plan, type a flight number and choose the
+    departure date. Times and delays come from FlightAware. Use a real upcoming
+    flight; the app does not ask for the airline's confirmation code
+  - **Takeout** — open a restaurant or coffee place. **Call to order** calls it,
+    and **Order online**, where there is a link, opens its ordering page outside
+    the app. The drive time shows only when location is allowed
   - **Concierge events** — in **Concierge**, type "events near me this weekend"
     or "something fun for kids". Event cards link to Ticketmaster in the browser,
     or open a Bytspot party in the app
@@ -135,6 +141,8 @@ Thank you for reviewing Bytspot.
   are on Aviasales and the airline or agency it links to, in the browser. The
   screen labels it a paid link. Flights are real-world
   travel (Guideline 3.1.3(e)), so In-App Purchase is not used.
+- **Takeout** is ordered from and paid to the restaurant, for real-world food
+  (Guideline 3.1.3(e)). Bytspot takes no order or payment for it.
 - **Concierge events** come from Ticketmaster, Bytspot hosts and the Bytspot team.
   Tickets are for real-world, in-person events and are bought on Ticketmaster in
   the browser, not in the app (Guideline 3.1.3(e)).

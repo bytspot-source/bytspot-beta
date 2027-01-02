@@ -12,6 +12,7 @@ import type { GeocodeCandidate } from './geocoding.ts';
 import { LocationForm } from './LocationForm.tsx';
 import { MediaPicker } from './MediaPicker.tsx';
 import type { MediaTransport } from './mediaTransport.ts';
+import { PendingChanges } from './PendingChanges.tsx';
 import { payoutIsUsable, payoutNeedsOwner, type ProfileEdit, type VendorProfile } from './profile.ts';
 import type { VendorSession } from './seller.ts';
 import type { AuthorizedFetch } from './setupTransport.ts';
@@ -23,6 +24,7 @@ export interface OnboardingViewProps {
   /** Rejected edits come back as blockers rather than being applied. */
   onEdit: (edit: ProfileEdit) => void;
   onStartPayout: () => void;
+  onWithdraw: (changeId: string) => void;
   onGeocode: (query: string, kind: BookableLocationKindId) => Promise<GeocodeCandidate[]>;
   blockers: string[];
   busy: boolean;
@@ -41,6 +43,7 @@ export function OnboardingView({
   profile,
   onEdit,
   onStartPayout,
+  onWithdraw,
   onGeocode,
   blockers,
   busy,
@@ -86,6 +89,8 @@ export function OnboardingView({
             ))}
           </ul>
         ) : null}
+
+        <PendingChanges changes={profile.pendingChanges ?? []} busy={busy} onWithdraw={canAdvance ? onWithdraw : undefined} />
 
         {copy?.checklist ? (
           <ol className="vendor-setup-list">

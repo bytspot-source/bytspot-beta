@@ -26,6 +26,16 @@ export interface PayoutAccount {
   detail?: string;
 }
 
+/** A change an approved business asked for. Guests see it only once Bytspot approves. */
+export interface PendingChange {
+  id: string;
+  kind: 'name' | 'place';
+  /** Absent for the name, and for a place that is not added yet. */
+  locationId?: string;
+  /** What guests would see: the new name, or the place and its address. */
+  value: string;
+}
+
 /** The writable half of a business. What the gate collects and the API stores. */
 export interface VendorProfile {
   legalName?: string;
@@ -38,6 +48,8 @@ export interface VendorProfile {
   payout?: PayoutAccount;
   /** The business's state as the server last decided it. Read-only. */
   state?: BookableSellerState;
+  /** Waiting for Bytspot. Read-only, and empty from older servers. */
+  pendingChanges?: PendingChange[];
   /** When the server first found every requirement met. Read-only. */
   verifiedAt?: Date;
 }

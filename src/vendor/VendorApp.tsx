@@ -688,6 +688,7 @@ function VendorConsole({
             busy={setup.busy}
             onEdit={(edit) => void setup.edit(edit)}
             onStartPayout={() => void setup.startPayout()}
+            onWithdraw={(id) => void setup.withdraw(id)}
             onGeocode={setup.geocode}
             media={media}
             authorizedFetch={authorizedFetch}
@@ -705,6 +706,8 @@ function VendorConsole({
         <LocationsView
           session={session}
           locations={setup.profile.locations}
+          pending={setup.profile.pendingChanges ?? []}
+          onWithdraw={(id) => void setup.withdraw(id)}
           blockers={setup.blockers}
           busy={setup.busy}
           onEdit={(edit) => void setup.edit(edit)}
@@ -741,6 +744,7 @@ function VendorConsole({
           busy={setup.busy}
           canEdit={canAdvanceOnboarding(session)}
           onEdit={(edit) => void setup.edit(edit)}
+          onWithdraw={(id) => void setup.withdraw(id)}
         />
       }
       payouts={<PayoutsView transport={consoleApi} busy={setup.busy} onStartPayout={() => void setup.startPayout()} />}

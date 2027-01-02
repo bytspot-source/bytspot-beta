@@ -307,3 +307,23 @@ test('a website that is not http(s) is not kept from the server', async () => {
   const { authorized } = stubFetch(() => ({ status: 200, body: { id: 'w', website: 'javascript:alert(1)' } }));
   assert.equal((await httpWindowsTransport(authorized).setWebsite('w', '')).value?.website, undefined);
 });
+
+test('waiting changes are read with what guests would see, and a malformed one is dropped', async () => {
+  const calls: string[] = [];
+  const transport = httpSetupTransport(async (path) => {
+    calls.push(path);
+    return new Response(JSON.stringify({ locations: [], pendingChanges: [
+      { id: 'c1', kind: 'name', legalName: 'Ama Kitchen & Bar' },
+      { id: 'c2', kind: 'place', locationId: 'loc_1', label: 'Midtown', address: '5 Side St' },
+      { id: 'c3', kind: 'place' }, { kind: 'name', legalName: 'x' }, null,
+    ] }), { status: 200 });
+  });
+  const result = await transport.withdrawChange('c/1');
+  assert.equal(calls[0], '/vendor/changes/c%2F1/withdraw');
+  assert.deepEqual(result.value?.pendingChanges, [
+    { id: 'c1', kind: 'name', locationId: undefined, value: 'Ama Kitchen & Bar' },
+    { id: 'c2', kind: 'place', locationId: 'loc_1', value: 'Midtown, 5 Side St' },
+  ]);
+  const older = httpSetupTransport(async () => new Response(JSON.stringify({ locations: [] }), { status: 200 }));
+  assert.deepEqual((await older.loadProfile()).value?.pendingChanges, []);
+});

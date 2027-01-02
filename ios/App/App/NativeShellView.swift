@@ -14756,6 +14756,7 @@ private struct NativeVenueDetailView: View {
     @State private var askingOffering: NativeWindowListing?
     @StateObject private var driveEstimate = NativeM2RouteModel()
     @State private var bestTime: NativeBestTimeToGo?
+    @State private var takeoutOrder: NativeTakeoutOrder?
 
     private var openStatus: NativeVenueOpenStatus { NativeVenueHours.openStatus(category: venue.discoverType) }
     private var currentTrustLevel: BytspotTrustLevel { .staticDiscovery }
@@ -15588,16 +15589,24 @@ private struct NativeVenueDetailView: View {
                 }
                 if let url = details?.orderingURL {
                     placeButton(NativeTakeoutPolicy.orderTitle(provider: details?.orderingProvider), icon: "bag", supported: true) {
-                        openListedURL(url, title: "the ordering page")
+                        openListedURL(url, title: "the ordering page", onOpen: beginTakeout)
                     }
                     .accessibilityIdentifier("native-takeout-order")
                 }
                 if let url = details?.phoneURL {
-                    placeButton("Call to order", icon: "phone") { openListedURL(url, title: "Call") }
+                    placeButton("Call to order", icon: "phone") { openListedURL(url, title: "Call", onOpen: beginTakeout) }
                         .accessibilityIdentifier("native-takeout-call")
                 }
                 Text(NativeTakeoutPolicy.note).font(.footnote).foregroundColor(.white.opacity(0.72))
+                if let place = NativeTakeoutPlace(venue: venue), takeoutOrder != nil {
+                    NativeTakeoutFollowUp(place: place, restaurant: venue.name, driveMinutes: knownDriveMinutes,
+                                          order: Binding(get: { takeoutOrder }, set: saveTakeout), sessionStore: sessionStore,
+                                          signIn: { openNativeAuth?() }, openRoute: openRoute,
+                                          refreshDriveTime: { locationStore.refreshForVisitIfNeeded(); refreshDriveEstimate() })
+                }
             }
+            .onAppear(perform: loadTakeout)
+            .onChange(of: detailUserID) { _ in loadTakeout() }
             .padding(16).frame(maxWidth: .infinity, alignment: .leading)
             .background(Color.white.opacity(0.06)).clipShape(RoundedRectangle(cornerRadius: 18))
             .accessibilityElement(children: .contain)
@@ -15614,8 +15623,25 @@ private struct NativeVenueDetailView: View {
         .buttonStyle(.plain)
     }
 
-    private func openListedURL(_ url: URL, title: String) {
+    private func loadTakeout() {
+        takeoutOrder = NativeTakeoutPlace(venue: venue).flatMap { NativeTakeoutStore.order(for: $0.key, userID: detailUserID) }
+    }
+
+    private func saveTakeout(_ order: NativeTakeoutOrder?) {
+        takeoutOrder = order
+        if let place = NativeTakeoutPlace(venue: venue) { NativeTakeoutStore.save(order, for: place.key) }
+    }
+
+    /// The guest left to order. An order they already told us about is kept.
+    private func beginTakeout() {
+        guard takeoutOrder?.stage != .ordered else { return }
+        saveTakeout(NativeTakeoutOrder(stage: .asking, orderName: NativeSignedInIdentity.firstName(from: NativeSignedInIdentity.displayName) ?? "",
+                                       userID: detailUserID, startedAt: Date()))
+    }
+
+    private func openListedURL(_ url: URL, title: String, onOpen: @escaping () -> Void = {}) {
         handoffURL(url) { accepted in
+            if accepted { onOpen() }
             if !accepted { statusMessage = "Could not open \(title). Please try again." }
         }
     }

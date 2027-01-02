@@ -98,7 +98,7 @@ enum NativeTakeoutHeadingOut: Equatable {
         case .tellRestaurant: return "Bytspot sends \(restaurant) this name and your arrival time, once. Never your location."
         case .needsSignIn: return "Sign in and Bytspot can tell \(restaurant) when you'll arrive."
         case .needsDriveTime: return "Bytspot doesn't know your drive time yet, so it can't tell \(restaurant). Check that location is on, or call them."
-        case .directionsOnly: return "\(restaurant) doesn't get arrival messages from Bytspot. Call if they need to know when you'll be there."
+        case .directionsOnly: return "Bytspot can't message \(restaurant) right now. Call if they need to know when you'll be there."
         }
     }
 

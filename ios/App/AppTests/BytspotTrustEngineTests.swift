@@ -8216,7 +8216,7 @@ final class NativePlanBookablesContractTests: XCTestCase {
         XCTAssertEqual(Plan.tellRestaurant(driveMinutes: 18).note(restaurant: "Example Grill"),
                        "Bytspot sends Example Grill this name and your arrival time, once. Never your location.")
         XCTAssertEqual(Plan.directionsOnly.note(restaurant: "Example Grill"),
-                       "Example Grill doesn't get arrival messages from Bytspot. Call if they need to know when you'll be there.")
+                       "Bytspot can't message Example Grill right now. Call if they need to know when you'll be there.")
         XCTAssertEqual(Plan.cleanName("  Ama\n\u{7} "), "Ama")
         XCTAssertEqual(Plan.cleanName(String(repeating: "x", count: 60)).count, 40)
 

@@ -3879,7 +3879,7 @@ struct NativePlanDetailSheet: View {
             NativePlanOffersSheet(ask: ask, accept: { offer in await take(offer, from: ask) })
         }
         .sheet(isPresented: $showAddFlight, onDismiss: { Task { await reload() } }) {
-            NativePlanAddFlightSheet(planID: planID, api: NativePlanFlightsAPI(client: authorizedClient()))
+            NativePlanAddFlightSheet(planID: planID, plan: plan, api: NativePlanFlightsAPI(client: authorizedClient()))
         }
         .sheet(isPresented: $showFindFlight, onDismiss: {
             guard addFlightNext else { return }
@@ -6485,10 +6485,17 @@ struct NativePlanAddFlightSheet: View {
     let api: NativePlanFlightsAPI
     @Environment(\.dismiss) private var dismiss
     @State private var number = ""
-    @State private var day = Date()
+    @State private var day: Date
     @State private var share = false
     @State private var saving = false
     @State private var message: String?
+
+    /// Starts on the Plan's first day: a flight found on the wrong day is the wrong flight.
+    init(planID: String, plan: NativePlan?, api: NativePlanFlightsAPI, now: Date = Date()) {
+        self.planID = planID
+        self.api = api
+        _day = State(initialValue: NativeFlightSearchDisplay.tripDays(startsAt: plan?.startsAt, endsAt: plan?.endsAt, zone: NativePlanTimeZone.zone(plan?.timeZone), now: now).leave)
+    }
 
     private var trimmed: String { number.trimmingCharacters(in: .whitespacesAndNewlines) }
 
@@ -6496,19 +6503,22 @@ struct NativePlanAddFlightSheet: View {
         NavigationView {
             Form {
                 Group {
-                    Section(footer: Text("Use the flight number and date on your ticket. Bytspot follows it on FlightAware and tells you when to leave, about delays and about gate changes.")) {
+                    if let message {
+                        Text(message).foregroundColor(NativeTheme.orange).accessibilityIdentifier("native-plan-flight-error")
+                    }
+                    Section(footer: Text("Use the flight number on your ticket, not the confirmation code. Only the airline can look up a confirmation code.")) {
                         TextField("Flight number, e.g. DL 1234", text: $number)
                             .textInputAutocapitalization(.characters).autocorrectionDisabled()
                             .accessibilityIdentifier("native-plan-flight-number")
+                    }
+                    Section(header: Text("Departure date"), footer: Text("The day it leaves, where it leaves from. Bytspot follows it on FlightAware and tells you when to leave, about delays and about gate changes.")) {
                         DatePicker("Departure date", selection: $day, in: Calendar.current.startOfDay(for: Date())..., displayedComponents: .date)
+                            .datePickerStyle(.graphical)
                             .accessibilityIdentifier("native-plan-flight-date")
                     }
                     Section(footer: Text("Off: only you see it and get its reminders. On: friends on this Plan see its times and delays, never your gate.")) {
                         Toggle("Share with the Plan", isOn: $share).tint(NativeTheme.cyan)
                             .accessibilityIdentifier("native-plan-flight-share")
-                    }
-                    if let message {
-                        Text(message).foregroundColor(NativeTheme.orange).accessibilityIdentifier("native-plan-flight-error")
                     }
                 }
                 .listRowBackground(NativePolish.elevatedSurface)
@@ -6530,6 +6540,7 @@ struct NativePlanAddFlightSheet: View {
 
     @MainActor private func save() async {
         saving = true
+        message = nil
         defer { saving = false }
         do {
             _ = try await api.add(planID: planID, flight: trimmed, date: NativePlanFlightDisplay.dayString(day), share: share)

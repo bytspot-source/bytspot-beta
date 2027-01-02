@@ -1452,7 +1452,7 @@ function NewVendorForm({ onCreated }: { onCreated: () => Promise<void> }) {
         <input className={input} type="email" placeholder="Owner's email" value={email} onChange={(e) => setEmail(e.target.value)} />
         <Button disabled={busy} onClick={create}>{busy ? 'Sending…' : 'Create and invite'}</Button>
       </div>
-      <p className="admin-small">They add their own payout and ID details. It still needs your approval to go live.</p>
+      <p className="admin-small">They finish setup themselves. Stripe is optional. It still needs your approval to go live.</p>
       {note && <p className="admin-small">{note}</p>}
       {error && <p className="admin-warn">{error}</p>}
     </div>
@@ -1552,7 +1552,7 @@ function VendorChangeReview({ vendor, change, onChanged }: { vendor: Vendor; cha
   };
 
   return (
-    <div className="admin-form">
+    <div className="admin-form" style={{ margin: '10px 0' }}>
       <p className="admin-strong">{change.kind === 'name' ? 'Wants a new name' : now ? 'Wants to change a place' : 'Wants to add a place'}</p>
       {now && <p className="admin-muted">Guests see now: {now}</p>}
       <p>New: {next}</p>

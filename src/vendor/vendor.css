@@ -928,3 +928,8 @@ fieldset.vendor-field {
   background: #1d1809;
   overflow-wrap: anywhere;
 }
+
+.vendor-pending .vendor-link {
+  flex: none;
+  overflow-wrap: normal;
+}

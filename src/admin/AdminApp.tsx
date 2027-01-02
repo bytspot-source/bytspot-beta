@@ -65,6 +65,8 @@ type ListedPlace = {
   booking: TableBooking | null; checkedAt: string | null; listedAt: string | null; bookingStale?: boolean; bookingDueAt?: string | null;
   expiresAt?: string | null; bookingExpired?: boolean;
   online?: boolean; website?: string | null; manual?: boolean; verificationNote?: string | null; verifiedAt?: string | null;
+  /** The restaurant's own ordering page; no label means its own website. Absent from older servers. */
+  ordering?: { label: string | null; url: string } | null; orderingCheckedAt?: string | null; orderingStale?: boolean;
   numbers: { checkIns: Count; bookingTaps: Count; planAdds: Count; bookedByGuests: Count };
 };
 type VenueControlRow = { venueId: string; name: string; address: string; category: string; control: 'bytspot' | 'listed'; controlledAt: string | null; placeId: string | null;
@@ -795,6 +797,48 @@ function ControlledVenues() {
   );
 }
 
+/** The restaurant's own ordering page, for the app's Takeout section. */
+function OrderingForm({ place, onDone, onCancel }: { place: ListedPlace; onDone: () => void; onCancel: () => void }) {
+  const [url, setUrl] = useState(place.ordering?.url ?? '');
+  const [opened, setOpened] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const valid = /^https:\/\/[^\s/]+\.[^\s]+$/i.test(url.trim());
+
+  const save = async (next: string | null) => {
+    setBusy(true); setError(null);
+    try {
+      await trpc.admin.places.setOrdering.mutate({ venueId: place.venueId, url: next });
+      onDone();
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="admin-form">
+      <p className="admin-strong">Ordering link</p>
+      <p className="admin-muted">The restaurant's own Toast, Square or website ordering page. Guests order and pay there. No DoorDash, Uber Eats or Grubhub links.</p>
+      <input className={input} aria-label="Ordering link" placeholder="https://order.toasttab.com/online/…" value={url}
+        onChange={(e) => { setUrl(e.target.value); setOpened(false); }} />
+      {url.trim() && !valid && <p className="admin-warn">Paste the full https:// link.</p>}
+      {valid && <a href={url.trim()} target="_blank" rel="noopener noreferrer" className="admin-link">Open the link to check it ↗</a>}
+      <label className="admin-check">
+        <input type="checkbox" checked={opened} disabled={!valid} onChange={(e) => setOpened(e.target.checked)} />
+        I opened this link and it takes orders for this place.
+      </label>
+      {error && <p className="admin-warn" role="alert">{error}</p>}
+      <div className="admin-inline">
+        <Button onClick={() => void save(url.trim())} disabled={busy || !valid || !opened}>{busy ? 'Saving…' : 'Save'}</Button>
+        {place.ordering && <Button kind="quiet" disabled={busy} onClick={() => void save(null)}>Remove link</Button>}
+        <Button kind="quiet" onClick={onCancel}>Cancel</Button>
+      </div>
+    </div>
+  );
+}
+
 /** Corrects a listed place's name or address, or removes one added by mistake. */
 function PlaceDetailsForm({ place, onDone, onCancel }: { place: ListedPlace; onDone: () => void; onCancel: () => void }) {
   const [name, setName] = useState(place.name);
@@ -949,6 +993,7 @@ function PlacesTab() {
   const [error, setError] = useState<string | null>(null);
   const [pitch, setPitch] = useState<{ venueId: string; url: string; message: string; copied: boolean } | null>(null);
   const [details, setDetails] = useState<string | null>(null);
+  const [ordering, setOrdering] = useState<string | null>(null);
   const [filters, setFilters] = useState<PlaceFilters>(NO_PLACE_FILTERS);
   const [listQuery, setListQuery] = useState('');
   const searched = useDebounced(listQuery.trim());
@@ -1124,6 +1169,11 @@ function PlacesTab() {
                         {p.booking.label} ↗
                       </a>
                     )}
+                    {p.ordering && (
+                      <a href={p.ordering.url} target="_blank" rel="noopener noreferrer" className="admin-link">
+                        Order: {p.ordering.label ?? 'their website'} ↗
+                      </a>
+                    )}
                     {categoryOf(p.category) && (
                       <span className="admin-tag">{railLabel(categoryOf(p.category)!.rail)} · {categoryOf(p.category)!.label}</span>
                     )}
@@ -1136,14 +1186,23 @@ function PlacesTab() {
                     {p.bookingStale && (
                       <span className="admin-tag admin-warn">Not checked in 90 days: hidden from guests. Edit and save to check it again.</span>
                     )}
+                    {p.ordering && (
+                      <span className={p.orderingStale ? 'admin-tag admin-warn' : 'admin-tag'}>
+                        {p.orderingStale ? 'Ordering link not checked in 90 days: hidden from guests. Open and save it again.' : `ordering checked ${dateLabel(p.orderingCheckedAt ?? null)}`}
+                      </span>
+                    )}
                   </div>
                   <div className="admin-inline">
                     {p.placeId && <Button kind="quiet" onClick={() => edit(p)}>Edit booking</Button>}
+                    <Button kind="quiet" onClick={() => setOrdering(ordering === p.venueId ? null : p.venueId)}>Ordering link</Button>
                     <Button kind="quiet" onClick={() => setDetails(details === p.venueId ? null : p.venueId)}>Name &amp; address</Button>
                     <Button kind="quiet" onClick={() => setHidden(p, !p.hidden)}>{p.hidden ? 'Show' : 'Hide'}</Button>
                     <Button kind="quiet" onClick={() => makePitch(p)}>Pitch link</Button>
                   </div>
                 </div>
+                {ordering === p.venueId && (
+                  <OrderingForm place={p} onCancel={() => setOrdering(null)} onDone={() => { setOrdering(null); void load(); }} />
+                )}
                 {details === p.venueId && (
                   <PlaceDetailsForm place={p} onCancel={() => setDetails(null)} onDone={() => { setDetails(null); void load(); }} />
                 )}

@@ -8148,6 +8148,40 @@ final class NativePlanBookablesContractTests: XCTestCase {
         XCTAssertNil(NativeVenueDetailsDTO.placeDetails(from: foreign, googlePlaceID: "ChIJ_example-1")?.tableBookingURL)
     }
 
+    func testTakeoutUsesOnlyTheCheckedOrderingPageAndAPhone() {
+        func details(_ ordering: Any?) -> NativeVenueRichDetails? {
+            var place: [String: Any] = ["placeId": "ChIJ_example-1", "phone": "(404) 555-0100", "websiteUri": "https://example.com"]
+            place["ordering"] = ordering
+            return NativeVenueDetailsDTO.placeDetails(from: ["result": ["data": ["place": place]]], googlePlaceID: "ChIJ_example-1")
+        }
+        let toast = details(["label": "Toast", "url": "https://order.toasttab.com/online/example"])
+        XCTAssertEqual(toast?.orderingURL?.absoluteString, "https://order.toasttab.com/online/example")
+        XCTAssertEqual(NativeTakeoutPolicy.orderTitle(provider: toast?.orderingProvider), "Order on Toast ↗")
+        let own = details(["label": NSNull(), "url": "https://example.com/order"])
+        XCTAssertEqual(NativeTakeoutPolicy.orderTitle(provider: own?.orderingProvider), "Order online ↗")
+        for bad: Any? in [nil, NSNull(), ["label": "Toast", "url": "http://example.com"], ["label": "Toast", "url": "javascript:alert(1)"], ["label": "Toast"]] {
+            XCTAssertNil(details(bad)?.orderingURL)
+            XCTAssertNil(details(bad)?.orderingProvider, "a refused link leaves no provider behind")
+        }
+        XCTAssertNotNil(NativeVenueDetailsDTO.venueDetails(from: ["ordering": ["label": "Square", "url": "https://example.square.site/"]])?.orderingURL,
+                        "a Bytspot partner gets its link from venues.list")
+        XCTAssertEqual(NativeVenueRichDetails(description: "Own").supplementing(with: toast!).orderingProvider, "Toast")
+    }
+
+    func testTakeoutShowsForFoodAndSaysHowFarAwayOnlyWhenKnown() {
+        XCTAssertTrue(NativeTakeoutPolicy.isOffered(discoverType: NativeDiscoverCategoryNormalizer.type(for: "restaurant"), hasOrderingPage: false, hasPhone: true))
+        XCTAssertTrue(NativeTakeoutPolicy.isOffered(discoverType: NativeDiscoverCategoryNormalizer.type(for: "cafe"), hasOrderingPage: false, hasPhone: true))
+        XCTAssertFalse(NativeTakeoutPolicy.isOffered(discoverType: "dining", hasOrderingPage: false, hasPhone: false))
+        XCTAssertFalse(NativeTakeoutPolicy.isOffered(discoverType: "parking", hasOrderingPage: false, hasPhone: true))
+        XCTAssertTrue(NativeTakeoutPolicy.isOffered(discoverType: "nightlife", hasOrderingPage: true, hasPhone: false))
+
+        XCTAssertEqual(NativeTakeoutPolicy.awayLine(driveMinutes: 18, canCall: true), "You're about 18 minutes away by car. Tell them when they ask.")
+        XCTAssertEqual(NativeTakeoutPolicy.awayLine(driveMinutes: 1, canCall: false), "You're about 1 minute away by car.")
+        XCTAssertEqual(NativeTakeoutPolicy.awayLine(driveMinutes: 75, canCall: false), "You're about 1 hour 15 minutes away by car.")
+        XCTAssertNil(NativeTakeoutPolicy.awayLine(driveMinutes: nil, canCall: true))
+        XCTAssertNil(NativeTakeoutPolicy.awayLine(driveMinutes: 0, canCall: true))
+    }
+
     func testDerivedBookedFlagWinsOverUnbookedStoredStatus() throws {
         let booked = try item(["partyId": "party-1", "capability": "book", "booked": true])
         XCTAssertEqual(NativePlanDisplay.itemStatusLabel(booked), "Booked")

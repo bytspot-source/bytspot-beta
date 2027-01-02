@@ -4443,6 +4443,10 @@ struct NativeVenueRichDetails: Equatable {
     /// label so the button always names where the guest is going.
     var tableBookingURL: URL? = nil
     var tableBookingProvider: String? = nil
+    /// The restaurant's own ordering page, checked by an admin. The guest orders
+    /// and pays there. No provider means the page is on its own website.
+    var orderingURL: URL? = nil
+    var orderingProvider: String? = nil
     /// Set only from places.details. A listed place shows these as its cover;
     /// a Bytspot-controlled venue never does.
     var googlePhotos: [NativeGooglePhoto]? = nil
@@ -4471,6 +4475,10 @@ struct NativeVenueRichDetails: Equatable {
             result.tableBookingURL = extra.tableBookingURL
             result.tableBookingProvider = extra.tableBookingProvider
         }
+        if orderingURL == nil {
+            result.orderingURL = extra.orderingURL
+            result.orderingProvider = extra.orderingProvider
+        }
         return result
     }
 
@@ -4479,7 +4487,7 @@ struct NativeVenueRichDetails: Equatable {
             || phone != nil || menuURL != nil || websiteURL != nil || hours != nil
             || amenities != nil || accessibility != nil || rules != nil
             || cancellationPolicy != nil || price != nil || vendorName != nil
-            || tableBookingURL != nil
+            || tableBookingURL != nil || orderingURL != nil
     }
 }
 
@@ -4543,6 +4551,7 @@ enum NativeVenueDetailsDTO {
         details.cancellationPolicy = text(item["cancellationPolicy"])
         details.price = text(item["entryPrice"])
         details.vendorName = text(item["vendorName"])
+        (details.orderingURL, details.orderingProvider) = ordering(item["ordering"])
         return details.hasSuppliedFacts ? details : nil
     }
 
@@ -4571,6 +4580,7 @@ enum NativeVenueDetailsDTO {
             details.tableBookingURL = booking.url
             details.tableBookingProvider = booking.label
         }
+        (details.orderingURL, details.orderingProvider) = ordering(place["ordering"])
         return details.hasSuppliedFacts ? details : nil
     }
 
@@ -4582,6 +4592,12 @@ enum NativeVenueDetailsDTO {
               let host = url.host?.lowercased(),
               let rule = NativeBookingProviders.all[provider], rule.hosts.contains(host) else { return nil }
         return (url, rule.label)
+    }
+
+    /// Only the server's admin-checked ordering page, and only over https.
+    static func ordering(_ value: Any?) -> (URL?, String?) {
+        guard let link = value as? [String: Any], let url = safeHTTPSURL(link["url"] as? String) else { return (nil, nil) }
+        return (url, text(link["label"]))
     }
 
     private static func text(_ value: Any?) -> String? {

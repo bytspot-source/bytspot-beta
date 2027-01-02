@@ -15290,7 +15290,8 @@ private struct NativeVenueDetailView: View {
 
     private func refreshDriveEstimate() {
         guard venue.hasKnownCoordinates, locationStore.authorizationState == .allowed else { return }
-        if case .ready = driveEstimate.state { return }
+        // Takeout tells the restaurant this number, so it is redone as the guest moves.
+        if case .ready(_, let updatedAt) = driveEstimate.state, Date().timeIntervalSince(updatedAt) < 300 { return }
         if case .loading = driveEstimate.state { return }
         driveEstimate.load(destination: NativeM2RouteDestination(venue: venue), location: locationStore.lastLocation, authorized: true)
     }
@@ -15408,6 +15409,7 @@ private struct NativeVenueDetailView: View {
     private var bytspotContent: some View {
         VStack(alignment: .leading, spacing: 20) {
             placeHeader
+            takeoutSection
             bestTimeSection
             if let transaction = currentTransaction { transactionPanel(transaction) }
             else if exactOffering?.sourceKind == .coffeeSpot && !requestStatusReady {
@@ -15445,6 +15447,7 @@ private struct NativeVenueDetailView: View {
     private var listedContent: some View {
         VStack(alignment: .leading, spacing: 20) {
             listedHeader
+            takeoutSection
             bestTimeSection
             statusMessageBanner
             listedFacts
@@ -15557,7 +15560,7 @@ private struct NativeVenueDetailView: View {
                     listedLink("Route", icon: "arrow.triangle.turn.up.right") { openRoute() }
                         .accessibilityIdentifier("native-listed-route")
                 }
-                if let url = details?.phoneURL {
+                if let url = details?.phoneURL, !offersTakeout {
                     listedLink("Call", icon: "phone") { openListedURL(url, title: "Call") }
                         .accessibilityIdentifier("native-listed-call")
                 }
@@ -15566,6 +15569,39 @@ private struct NativeVenueDetailView: View {
                         .accessibilityIdentifier("native-listed-site")
                 }
             }
+        }
+    }
+
+    private var offersTakeout: Bool {
+        NativeTakeoutPolicy.isOffered(discoverType: venue.discoverType, hasOrderingPage: details?.orderingURL != nil,
+                                      hasPhone: details?.phoneURL != nil)
+    }
+
+    @ViewBuilder private var takeoutSection: some View {
+        if offersTakeout {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Takeout").font(.title3.bold()).accessibilityAddTraits(.isHeader)
+                if let line = NativeTakeoutPolicy.awayLine(driveMinutes: knownDriveMinutes, canCall: details?.phoneURL != nil) {
+                    Label(line, systemImage: "car").font(.subheadline)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("native-takeout-away")
+                }
+                if let url = details?.orderingURL {
+                    placeButton(NativeTakeoutPolicy.orderTitle(provider: details?.orderingProvider), icon: "bag", supported: true) {
+                        openListedURL(url, title: "the ordering page")
+                    }
+                    .accessibilityIdentifier("native-takeout-order")
+                }
+                if let url = details?.phoneURL {
+                    placeButton("Call to order", icon: "phone") { openListedURL(url, title: "Call") }
+                        .accessibilityIdentifier("native-takeout-call")
+                }
+                Text(NativeTakeoutPolicy.note).font(.footnote).foregroundColor(.white.opacity(0.72))
+            }
+            .padding(16).frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color.white.opacity(0.06)).clipShape(RoundedRectangle(cornerRadius: 18))
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("native-takeout")
         }
     }
 

@@ -8182,6 +8182,54 @@ final class NativePlanBookablesContractTests: XCTestCase {
         XCTAssertNil(NativeTakeoutPolicy.awayLine(driveMinutes: 0, canCall: true))
     }
 
+    func testTakeoutOrderIsKeptForThreeHoursAndForItsOwnAccount() throws {
+        let suite = "NativeTakeoutStoreTests"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defaults.removePersistentDomain(forName: suite)
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let now = Date()
+        func stored(_ place: String = "ven_1", user: String? = "u1", at date: Date) -> NativeTakeoutOrder? {
+            NativeTakeoutStore.order(for: place, userID: user, now: date, defaults: defaults)
+        }
+        let order = NativeTakeoutOrder(stage: .ordered, orderName: "Ama", userID: "u1", startedAt: now)
+        NativeTakeoutStore.save(order, for: "ven_1", now: now, defaults: defaults)
+        XCTAssertEqual(stored(at: now.addingTimeInterval(60))?.orderName, "Ama")
+        XCTAssertNil(stored("ven_2", at: now))
+        XCTAssertNil(stored(user: "u2", at: now), "another account never sees it")
+        XCTAssertNil(stored(user: nil, at: now))
+        XCTAssertNil(stored(at: now.addingTimeInterval(NativeTakeoutOrder.lifetime)))
+        NativeTakeoutStore.save(NativeTakeoutOrder(stage: .asking, orderName: "", userID: nil, startedAt: now), for: "ven_2", now: now, defaults: defaults)
+        XCTAssertNotNil(stored("ven_2", at: now), "a guest who signs in keeps the order")
+        NativeTakeoutStore.save(nil, for: "ven_1", now: now, defaults: defaults)
+        XCTAssertNil(stored(at: now))
+        XCTAssertNotNil(stored("ven_2", at: now))
+    }
+
+    func testHeadingOutTellsTheRestaurantOnlyWhenItReallyCan() {
+        typealias Plan = NativeTakeoutHeadingOut
+        XCTAssertEqual(Plan.plan(reach: .reachable, signedIn: true, driveMinutes: 18), .tellRestaurant(driveMinutes: 18))
+        XCTAssertEqual(Plan.plan(reach: .reachable, signedIn: true, driveMinutes: 0), .tellRestaurant(driveMinutes: 1))
+        XCTAssertEqual(Plan.plan(reach: .reachable, signedIn: true, driveMinutes: nil), .needsDriveTime)
+        XCTAssertEqual(Plan.plan(reach: .reachable, signedIn: false, driveMinutes: 18), .needsSignIn)
+        XCTAssertEqual(Plan.plan(reach: .unreachable, signedIn: true, driveMinutes: 18), .directionsOnly)
+        XCTAssertEqual(Plan.plan(reach: .checking, signedIn: true, driveMinutes: 18), .checking)
+        XCTAssertEqual(Plan.tellRestaurant(driveMinutes: 18).note(restaurant: "Example Grill"),
+                       "Bytspot sends Example Grill this name and your arrival time, once. Never your location.")
+        XCTAssertEqual(Plan.directionsOnly.note(restaurant: "Example Grill"),
+                       "Example Grill doesn't get arrival messages from Bytspot. Call if they need to know when you'll be there.")
+        XCTAssertEqual(Plan.cleanName("  Ama\n\u{7} "), "Ama")
+        XCTAssertEqual(Plan.cleanName(String(repeating: "x", count: 60)).count, 40)
+
+        var venue = NativeVenueSummary(id: "suggestion-1", name: "Example Grill", category: "restaurant", address: "", distance: "", rating: nil,
+                                       latitude: 33.7, longitude: -84.3, crowd: nil,
+                                       parking: NativeParkingSummary(totalAvailable: 0, priceLabel: "", isKnown: false), verifiedPatchId: nil, imageUrl: nil)
+        XCTAssertNil(NativeTakeoutPlace(venue: venue))
+        venue.googlePlaceID = "ChIJ_1"
+        XCTAssertEqual(NativeTakeoutPlace(venue: venue)?.input as? [String: String], ["placeId": "ChIJ_1"])
+        venue.checkInVenueID = "ven_1"
+        XCTAssertEqual(NativeTakeoutPlace(venue: venue)?.input as? [String: String], ["venueId": "ven_1"])
+    }
+
     func testDerivedBookedFlagWinsOverUnbookedStoredStatus() throws {
         let booked = try item(["partyId": "party-1", "capability": "book", "booked": true])
         XCTAssertEqual(NativePlanDisplay.itemStatusLabel(booked), "Booked")

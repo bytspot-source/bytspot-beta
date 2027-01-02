@@ -215,6 +215,7 @@ enum NativeSignedInIdentity {
         UserDefaults.standard.removeObject(forKey: namePromptDismissedKey)
         UserDefaults.standard.removeObject(forKey: NativeHomeVibeCard.dismissedKey)
         UserDefaults.standard.removeObject(forKey: NativeHomeFindFriendsCard.dismissedKey)
+        UserDefaults.standard.removeObject(forKey: NativeTakeoutStore.key)
     }
 
     /// One-shot: true only for the first call after a fresh sign-in.

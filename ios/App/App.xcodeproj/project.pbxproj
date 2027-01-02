@@ -8,6 +8,7 @@
 
 /* Begin PBXBuildFile section */
 		D52000112026091000000001 /* NativeM2RouteSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = D52000122026091000000001 /* NativeM2RouteSheet.swift */; };
+		D52000112027010300000013 /* NativeTakeout.swift in Sources */ = {isa = PBXBuildFile; fileRef = D52000122027010300000013 /* NativeTakeout.swift */; };
 		D52000112026091900000009 /* NativePlanDemand.swift in Sources */ = {isa = PBXBuildFile; fileRef = D52000122026091900000009 /* NativePlanDemand.swift */; };
 		D52000112026092100000011 /* NativePlanFeasibility.swift in Sources */ = {isa = PBXBuildFile; fileRef = D52000122026092100000011 /* NativePlanFeasibility.swift */; };
 		D52000112026110200000012 /* NativePlanTimeline.swift in Sources */ = {isa = PBXBuildFile; fileRef = D52000122026110200000012 /* NativePlanTimeline.swift */; };
@@ -161,6 +162,7 @@
 
 /* Begin PBXFileReference section */
 		D52000122026091000000001 /* NativeM2RouteSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeM2RouteSheet.swift; sourceTree = "<group>"; };
+		D52000122027010300000013 /* NativeTakeout.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeTakeout.swift; sourceTree = "<group>"; };
 		D52000122026091900000009 /* NativePlanDemand.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativePlanDemand.swift; sourceTree = "<group>"; };
 		D52000122026092100000011 /* NativePlanFeasibility.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativePlanFeasibility.swift; sourceTree = "<group>"; };
 		D52000122026110200000012 /* NativePlanTimeline.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativePlanTimeline.swift; sourceTree = "<group>"; };
@@ -395,6 +397,7 @@
 				D92400222026092400000001 /* NativePartyLineup.swift */,
 				D92400322026092400000001 /* NativePartySessionAuthoring.swift */,
 				D52000122026091000000001 /* NativeM2RouteSheet.swift */,
+				D52000122027010300000013 /* NativeTakeout.swift */,
 				D52000122026091900000009 /* NativePlanDemand.swift */,
 				D52000122026092100000011 /* NativePlanFeasibility.swift */,
 				D52000122026110200000012 /* NativePlanTimeline.swift */,
@@ -705,6 +708,7 @@
 				D92400212026092400000001 /* NativePartyLineup.swift in Sources */,
 				D92400312026092400000001 /* NativePartySessionAuthoring.swift in Sources */,
 				D52000112026091000000001 /* NativeM2RouteSheet.swift in Sources */,
+				D52000112027010300000013 /* NativeTakeout.swift in Sources */,
 				D52000112026091900000009 /* NativePlanDemand.swift in Sources */,
 				D52000112026092100000011 /* NativePlanFeasibility.swift in Sources */,
 				D52000112026110200000012 /* NativePlanTimeline.swift in Sources */,

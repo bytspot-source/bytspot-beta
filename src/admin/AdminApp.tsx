@@ -822,7 +822,7 @@ function OrderingForm({ place, onDone, onCancel }: { place: ListedPlace; onDone:
       <p className="admin-strong">Ordering link</p>
       <p className="admin-muted">The restaurant's own Toast, Square or website ordering page. Guests order and pay there. No DoorDash, Uber Eats or Grubhub links.</p>
       <input className={input} aria-label="Ordering link" placeholder="https://order.toasttab.com/online/…" value={url}
-        onChange={(e) => { setUrl(e.target.value); setOpened(false); }} />
+        onChange={(e) => { setUrl(e.target.value); setOpened(false); setError(null); }} />
       {url.trim() && !valid && <p className="admin-warn">Paste the full https:// link.</p>}
       {valid && <a href={url.trim()} target="_blank" rel="noopener noreferrer" className="admin-link">Open the link to check it ↗</a>}
       <label className="admin-check">

@@ -49,7 +49,11 @@ Thank you for reviewing Bytspot.
     flight; the app does not ask for the airline's confirmation code
   - **Takeout** — open a restaurant or coffee place. **Call to order** calls it,
     and **Order online**, where there is a link, opens its ordering page outside
-    the app. The drive time shows only when location is allowed
+    the app. The drive time shows only when location is allowed. Back in the
+    app, the guest can answer **Did you order?** and tap **I'm heading out**,
+    which opens directions. If the restaurant has a Bytspot business that can
+    receive messages, a signed-in guest can instead send it the name on the
+    order and their drive time, once. Their location is never sent
   - **Concierge events** — in **Concierge**, type "events near me this weekend"
     or "something fun for kids". Event cards link to Ticketmaster in the browser,
     or open a Bytspot party in the app

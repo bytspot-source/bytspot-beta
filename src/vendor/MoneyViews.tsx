@@ -167,7 +167,7 @@ export function EarningsView({ transport }: { transport: ConsoleTransport }) {
 }
 
 function payoutLine(payout?: PayoutAccount): string {
-  if (!payout) return 'Not set up yet. Guests can only pay at the venue until you connect a payout account.';
+  if (!payout) return 'Optional. Guests pay you directly. Connect Stripe to sell paid tickets and party tables on Bytspot.';
   if (payout.status === 'active') return `Active${payout.last4 ? `, paying out to the account ending ${payout.last4}` : ''}.`;
   if (payout.status === 'restricted') return 'Paused by the processor. Finish the steps it asks for.';
   return 'Being reviewed by the processor.';
@@ -219,7 +219,7 @@ export function PayoutsView({
         <div className="vendor-demand-actions">
           {data && payoutNeedsOwner(payout) ? (
             <button type="button" className="vendor-chip vendor-chip-on" disabled={busy} onClick={onStartPayout}>
-              {payout ? 'Continue setup' : 'Set up payouts'}
+              {payout ? 'Continue setup' : 'Connect Stripe'}
             </button>
           ) : null}
           {payout?.status === 'active' ? (

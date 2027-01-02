@@ -21,7 +21,7 @@ final class BookableTemplatesTests: XCTestCase {
         XCTAssertTrue(catalog.coreNouns.contains(.sku))
         XCTAssertTrue(catalog.coreNouns.contains(.stall))
         XCTAssertTrue(catalog.coreNouns.contains(.stay))
-        XCTAssertEqual(catalog.version, 8)
+        XCTAssertEqual(catalog.version, 9)
         XCTAssertGreaterThanOrEqual(catalog.templates.count, 12)
         XCTAssertNil(catalog.templates.first { $0.id.contains("TABLE_OBJECT") })
     }
@@ -219,8 +219,8 @@ final class BookableTemplatesTests: XCTestCase {
         XCTAssertFalse(catalog.canRunSellerOperation(.owner, .approve, in: .pending))
         XCTAssertFalse(catalog.canRunSellerOperation(.owner, .submit, in: .active))
 
-        XCTAssertEqual(catalog.unmetSellerRequirements(.active, satisfied: []).map(\.id), ["activeLocation", "payoutAccount"])
-        XCTAssertTrue(catalog.unmetSellerRequirements(.active, satisfied: ["activeLocation", "payoutAccount"]).isEmpty)
+        XCTAssertEqual(catalog.unmetSellerRequirements(.active, satisfied: []).map(\.id), ["activeLocation"])
+        XCTAssertTrue(catalog.unmetSellerRequirements(.active, satisfied: ["activeLocation"]).isEmpty)
     }
 
     func testALocationIsAPinASellerHoldsAndItsKindDecidesWhoTravels() throws {

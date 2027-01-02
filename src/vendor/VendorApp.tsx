@@ -837,7 +837,7 @@ function ConsoleShell({
           Sign out
         </button>
         {/* Activities are open before a business can sell, so "cannot publish" would be untrue there. */}
-        {withheld.length > 0 && current !== 'activities' && current !== 'welcome' ? (
+        {withheld.length > 0 && current !== SETUP_TAB.id && current !== 'activities' && current !== 'welcome' ? (
           <p className="vendor-muted">
             Business is {session.seller.state.toLowerCase()}, so this seat cannot {withheld.join(', ').toLowerCase()}.
           </p>
@@ -860,13 +860,13 @@ function ConsoleShell({
       )}
 
       <main className="vendor-main">
-        <InstallCard />
+        {gateReplacesConsole ? null : <InstallCard />}
         {justVerified(session.seller) && !verifiedSeen ? (
           <section className="vendor-card vendor-card-verified">
-            <h2 className="vendor-section-title">✓ You are verified</h2>
+            <h2 className="vendor-section-title">✓ You are live</h2>
             <p className="vendor-muted">
-              {session.seller.legalName} passed every check: business name, contact email, a live location and a payout
-              account. You can now publish times and take bookings.
+              Guests can find {session.seller.legalName} on Bytspot. They pay you directly. To sell paid tickets here,
+              connect Stripe under Payouts any time.
             </p>
             <button type="button" className="vendor-chip" onClick={() => setVerifiedSeen(true)}>
               Got it

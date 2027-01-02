@@ -55,8 +55,9 @@ test('a requirement is met by the record, not by having filled in a form', () =>
     'legalName',
     'contactEmail',
     'activeLocation',
-    'payoutAccount',
   ]);
+  // Stripe is optional, so a business without it is just as ready to go live.
+  assert.deepEqual(unmetFor({ ...complete, payout: undefined }), []);
 
   // A location that exists but is not usable satisfies nothing. This is the
   // whole reason the list is derived: an appended tick would still be there.
@@ -68,21 +69,21 @@ test('a requirement is met by the record, not by having filled in a form', () =>
 });
 
 test('a tick disappears when the reason for it does', () => {
-  const live = seller({ state: 'ACTIVE', satisfied: ['legalName', 'contactEmail', 'activeLocation', 'payoutAccount'] });
+  const live = seller({ state: 'ACTIVE', satisfied: ['legalName', 'contactEmail', 'activeLocation'] });
   assert.equal(shouldShowOnboarding(reconcileSeller(live, complete)), false);
 
-  // The only location closes. The server's stale list said four; the records
-  // say three, and the records win.
+  // The only location closes. The server's stale list said three; the records
+  // say two, and the records win.
   const closed = { ...complete, locations: [location({ state: 'CLOSED' })] };
   const reconciled = reconcileSeller(live, closed);
-  assert.deepEqual(reconciled.satisfied, ['legalName', 'contactEmail', 'payoutAccount']);
+  assert.deepEqual(reconciled.satisfied, ['legalName', 'contactEmail']);
   assert.equal(shouldShowOnboarding(reconciled), true);
   assert.deepEqual(unmetFor(closed).map((item) => item.id), ['activeLocation']);
 });
 
 test('only an account that can receive money counts', () => {
   // A processor parks an account in pending while it decides. Treating that as
-  // done would let a business go live and then fail to be paid.
+  // usable would take money that cannot be paid out.
   assert.equal(payoutIsUsable({ reference: 'a', status: 'pending' }), false);
   assert.equal(payoutIsUsable({ reference: 'a', status: 'restricted' }), false);
   assert.equal(payoutIsUsable({ reference: 'a', status: 'active' }), true);

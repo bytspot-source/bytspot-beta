@@ -95,7 +95,7 @@ export interface VendorWebhookUiContract {
   }[];
 }
 
-export type VendorOnboardingStepKind = 'text' | 'email' | 'location' | 'payout';
+export type VendorOnboardingStepKind = 'text' | 'email' | 'location';
 
 export interface VendorOnboardingStep {
   /** The one requirement this step closes. Requirements and steps are a bijection. */

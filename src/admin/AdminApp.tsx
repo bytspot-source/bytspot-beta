@@ -113,6 +113,8 @@ const VENDOR_SORT_OPTIONS: Option[] = [{ id: 'priority', label: 'Waiting first' 
 type Vendor = {
   sellerId: string; legalName: string; contactEmail: string | null; businessKind: string | null; state: string;
   awaitingApproval: boolean; approvedAt: string | null; createdAt: string; missing: string[];
+  /** Stripe is connected; without it guests pay the business directly. Absent from older servers. */
+  takesPayments?: boolean; selfRegistered?: boolean;
   locations: VendorLocationRow[];
   videoHostingAt: string | null;
   /** Checked by the Bytspot team; needed to sell bottle service. Absent from older servers. */
@@ -1700,6 +1702,8 @@ function VendorsTab({ onCount }: { onCount: (awaiting: number) => void }) {
                   {v.awaitingApproval && <span className="admin-badge">Waiting for you</span>}
                   <span className="admin-tag">{v.state === 'SUSPENDED' ? 'paused' : v.state.toLowerCase()}</span>
                   {v.ownerInvitePending && <span className="admin-tag">invite sent</span>}
+                  {v.selfRegistered && <span className="admin-tag">registered itself</span>}
+                  {v.takesPayments === false && <span className="admin-tag">free partner · no Stripe</span>}
                 </p>
                 <p className="admin-muted">{[v.contactEmail, v.businessKind].filter(Boolean).join(' · ') || 'No contact yet'}</p>
                 {v.pausedAt && <p className="admin-warn">Disapproved {dateLabel(v.pausedAt)}{v.pausedReason ? `: ${v.pausedReason}` : ''}</p>}
@@ -1711,6 +1715,9 @@ function VendorsTab({ onCount }: { onCount: (awaiting: number) => void }) {
                 ))}
                 {v.missing.length > 0 && (
                   <p className="admin-warn">Still missing: {v.missing.map((m) => MISSING_LABELS[m] ?? m).join(', ')}</p>
+                )}
+                {v.awaitingApproval && v.takesPayments === false && (
+                  <p className="admin-warn">Nobody has checked who this is yet. Before approving, call the business on a number you found yourself.</p>
                 )}
                 <p className="admin-small">Joined {dateLabel(v.createdAt)}{v.approvedAt ? ` · Approved ${dateLabel(v.approvedAt)}` : ''}</p>
                 <p className="admin-small">{v.videoHostingAt ? `Premium video hosting since ${dateLabel(v.videoHostingAt)}` : 'No premium video hosting'}</p>

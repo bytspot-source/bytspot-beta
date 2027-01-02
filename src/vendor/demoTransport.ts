@@ -29,7 +29,7 @@ const seller = (over: Partial<Seller>): Seller => ({
   legalName: 'Demo business',
   state: 'ACTIVE',
   businessMode: 'standard',
-  satisfied: ['legalName', 'contactEmail', 'activeLocation', 'payoutAccount'],
+  satisfied: ['legalName', 'contactEmail', 'activeLocation'],
   ...over,
 });
 
@@ -85,7 +85,7 @@ const MEMBERSHIPS: VendorMembership[] = [
     seller: seller({
       id: 'sel_lapsed',
       legalName: 'Riverside Lot',
-      satisfied: ['legalName', 'contactEmail', 'payoutAccount'],
+      satisfied: ['legalName', 'contactEmail'],
     }),
     seat: seat({ id: 'seat_owner_5', sellerId: 'sel_lapsed' }),
   },
@@ -110,6 +110,8 @@ export function demoAuthTransport(): AuthTransport {
       if (email.includes('nobody')) return { status: 403 };
       return { status: 200, challengeId: `demo_${(issued += 1)}` };
     },
+
+    register: async () => ({ status: 200, challengeId: `demo_${(issued += 1)}` }),
 
     submitCode: async ({ code }) => {
       // 000000 is reserved so the refusal path is reachable in a demo too.
@@ -155,7 +157,7 @@ function seededProfile(opened?: Seller): VendorProfile {
           },
         ]
       : [],
-    payout: met('payoutAccount') ? { reference: 'acct_demo', status: 'active', last4: '4242' } : undefined,
+    payout: opened?.state === 'ACTIVE' ? { reference: 'acct_demo', status: 'active', last4: '4242' } : undefined,
   };
 }
 

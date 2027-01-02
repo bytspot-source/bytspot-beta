@@ -28,7 +28,7 @@ const seller = (over: Partial<Seller> = {}): Seller => ({
   legalName: 'Midtown Table',
   state: 'ACTIVE',
   businessMode: 'standard',
-  satisfied: ['legalName', 'contactEmail', 'activeLocation', 'payoutAccount'],
+  satisfied: ['legalName', 'contactEmail', 'activeLocation'],
   ...over,
 });
 
@@ -53,6 +53,7 @@ const principal = (over: Partial<VendorPrincipal> = {}): VendorPrincipal => ({
 function transport(over: Partial<AuthTransport> = {}): AuthTransport {
   return {
     requestCode: async () => ({ status: 200, challengeId: 'chal_1' }),
+    register: async () => ({ status: 200, challengeId: 'chal_2' }),
     submitCode: async () => ({
       status: 200,
       accessToken: 'at_live',
@@ -269,4 +270,17 @@ test('the flow cannot reach the console without passing through a seat', () => {
   // A session alone is enough, because there is no way to hold one without a
   // principal having been verified first.
   assert.equal(currentAuthStep({ session: opened.session }), 'console');
+});
+
+test('registering sends the business name, and signing in never does', async () => {
+  const calls: unknown[] = [];
+  const wire = transport({
+    requestCode: async (email: string) => { calls.push(email); return { status: 200, challengeId: 'chal_1' }; },
+    register: async (business: { email: string; legalName: string }) => { calls.push(business); return { status: 200, challengeId: 'chal_2' }; },
+  });
+  assert.equal((await startSignIn(' Ama@Kitchen.com ', wire, ' Ama Kitchen ')).ok, true);
+  assert.equal((await startSignIn('ama@kitchen.com', wire)).ok, true);
+  assert.deepEqual(calls, [{ email: 'ama@kitchen.com', legalName: 'Ama Kitchen' }, 'ama@kitchen.com']);
+  assert.equal((await startSignIn('not-an-email', wire, 'Ama Kitchen')).ok, false);
+  assert.equal(calls.length, 2, 'a malformed address never leaves the browser');
 });

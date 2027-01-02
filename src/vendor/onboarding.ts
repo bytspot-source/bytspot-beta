@@ -13,7 +13,7 @@ import { vendorOnboardingContract, type VendorOnboardingStep } from './vendorCon
  * A requirement paired with the step that closes it and whether it is met.
  * Nothing here is stored: the same rule that keeps a slot's state derived keeps
  * setup derived, so a business cannot be ninety percent onboarded and also
- * missing its payout account.
+ * missing its place.
  */
 export interface OnboardingItem {
   requirement: BookableSellerRequirement;

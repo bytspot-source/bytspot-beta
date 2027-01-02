@@ -52,6 +52,8 @@ export type VerifyResult =
  */
 export interface AuthTransport {
   requestCode: (email: string) => Promise<{ status: number; challengeId?: string; retryAfterSecs?: number }>;
+  /** Emails a code that, once entered, creates the business and signs its owner in. */
+  register: (input: { email: string; legalName: string }) => Promise<{ status: number; challengeId?: string; retryAfterSecs?: number }>;
   submitCode: (input: { challengeId: string; code: string }) => Promise<{
     status: number;
     accessToken?: string;
@@ -95,13 +97,18 @@ export function refusalForStatus(status: number): AuthRefusal {
 export async function startSignIn(
   email: string,
   transport: AuthTransport,
+  /** Given when registering a new business rather than signing in. */
+  legalName?: string,
 ): Promise<StartResult> {
   const { code } = vendorAuthContract();
   // A malformed address is refused locally, which keeps the rate limit for
   // addresses that could actually exist.
   if (!isPlausibleEmail(email)) return { ok: false, reason: 'invalid-code' };
 
-  const response = await transport.requestCode(email.trim().toLowerCase());
+  const address = email.trim().toLowerCase();
+  const response = legalName === undefined
+    ? await transport.requestCode(address)
+    : await transport.register({ email: address, legalName: legalName.trim() });
   if (response.status !== 200 || !response.challengeId) {
     return { ok: false, reason: refusalForStatus(response.status) };
   }

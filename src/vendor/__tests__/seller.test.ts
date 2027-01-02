@@ -35,7 +35,7 @@ import {
 } from '../../utils/bookableTemplates.ts';
 
 const NOW = new Date('2026-09-04T12:00:00Z');
-const ALL_REQUIREMENTS = ['legalName', 'contactEmail', 'activeLocation', 'payoutAccount'];
+const ALL_REQUIREMENTS = ['legalName', 'contactEmail', 'activeLocation'];
 
 function seller(overrides: Partial<Seller> = {}): Seller {
   return {
@@ -199,7 +199,7 @@ test('publishing needs the seat, the business and the location to all agree', ()
 test('going live is a checklist, and a business cannot approve itself', () => {
   const empty = seller({ state: 'DRAFT', satisfied: [] });
   assert.deepEqual(submitBlockers(empty).map((item) => item.id), ['legalName', 'contactEmail']);
-  assert.deepEqual(goLiveBlockers(empty).map((item) => item.id), ['activeLocation', 'payoutAccount']);
+  assert.deepEqual(goLiveBlockers(empty).map((item) => item.id), ['activeLocation']);
 
   // An incomplete profile cannot move forward, and says exactly what is missing.
   const draft = session({ state: 'DRAFT', satisfied: [] });

@@ -35,7 +35,10 @@ export interface VendorAuthState {
 }
 
 export interface VendorAuthActions {
-  requestCode: (email: string) => Promise<void>;
+  /** With a business name, registers it; without one, signs in. */
+  requestCode: (email: string, legalName?: string) => Promise<void>;
+  /** Back to the email screen, keeping nothing. */
+  startOver: () => void;
   submitCode: (code: string) => Promise<void>;
   chooseSeller: (sellerId: string) => void;
   signOut: () => Promise<void>;
@@ -55,6 +58,8 @@ export interface VendorAuthActions {
 export function useVendorAuth(transport: AuthTransport): VendorAuthState & VendorAuthActions {
   const token = useRef<AccessToken | undefined>(undefined);
   const challengeId = useRef<string | undefined>(undefined);
+  // The business being registered, so that one opens even for an owner of several.
+  const registeredName = useRef<string | undefined>(undefined);
 
   // Mirrors whether a challenge is outstanding. The handle itself stays in a
   // ref; only its presence drives which screen renders.
@@ -81,21 +86,28 @@ export function useVendorAuth(transport: AuthTransport): VendorAuthState & Vendo
   }, []);
 
   const requestCode = useCallback(
-    async (email: string) => {
+    async (email: string, legalName?: string) => {
       setBusy(true);
       setRefusal(undefined);
-      const result = await startSignIn(email, transport);
+      const result = await startSignIn(email, transport, legalName);
       setBusy(false);
       if (!result.ok) {
         setRefusal(result.reason);
         return;
       }
       challengeId.current = result.started.challengeId;
+      registeredName.current = legalName?.trim().toLowerCase();
       setCodeSent(true);
       setResendAfterSecs(result.started.resendAfterSecs);
     },
     [transport],
   );
+
+  const startOver = useCallback(() => {
+    forget();
+    setRefusal(undefined);
+    setResendAfterSecs(0);
+  }, [forget]);
 
   const submitCode = useCallback(
     async (code: string) => {
@@ -117,7 +129,10 @@ export function useVendorAuth(transport: AuthTransport): VendorAuthState & Vendo
       setMemberships(result.memberships);
 
       const remembered = typeof localStorage === 'undefined' ? undefined : recallSeller(localStorage);
-      const preferred = preferredMembership(result.principal, result.memberships, nowSecs(), remembered);
+      const registered = registeredName.current
+        ? result.memberships.find((item) => item.seller.legalName.toLowerCase() === registeredName.current)?.seller.id
+        : undefined;
+      const preferred = preferredMembership(result.principal, result.memberships, nowSecs(), registered ?? remembered);
       if (!preferred) {
         setRefusal('no-seats');
         return;
@@ -209,6 +224,7 @@ export function useVendorAuth(transport: AuthTransport): VendorAuthState & Vendo
     busy,
     resendAfterSecs,
     requestCode,
+    startOver,
     submitCode,
     chooseSeller,
     signOut,

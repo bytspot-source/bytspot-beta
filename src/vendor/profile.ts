@@ -46,8 +46,7 @@ export const EMPTY_PROFILE: VendorProfile = { locations: [] };
 
 /**
  * Only an active account can receive money. A pending one is the state a
- * processor parks an account in while it decides, so treating it as satisfied
- * would let a business go live and then fail to be paid.
+ * processor parks an account in while it decides. Going live does not need one.
  */
 export function payoutIsUsable(payout?: PayoutAccount): boolean {
   return payout?.status === 'active';
@@ -56,7 +55,7 @@ export function payoutIsUsable(payout?: PayoutAccount): boolean {
 /** Where Stripe sends the owner when its link could not open its form. */
 export const PAYOUT_RETRY_PATH = /^\/payout\/retry\/?$/;
 export const PAYOUT_BOUNCED_NOTE =
-  'Stripe sent you back without opening its form. Bytspot has been told; try Set up payouts again in a few minutes, and tell Bytspot if it keeps happening.';
+  'Stripe sent you back without opening its form. Bytspot has been told; try Connect Stripe again in a few minutes, and tell Bytspot if it keeps happening.';
 
 /**
  * Landing on Stripe's retry link: fetch a fresh link once, as Stripe asks, but
@@ -95,7 +94,6 @@ export function requirementIsMet(requirementId: string, profile: VendorProfile):
   if (requirementId === 'activeLocation') {
     return activeLocations(profile.locations).some((location) => locationSetupBlockers(location).length === 0);
   }
-  if (requirementId === 'payoutAccount') return payoutIsUsable(profile.payout);
   // An unknown requirement is never quietly satisfied. assertVendorConsoleContract
   // rejects one with no step, so reaching here means the catalog moved.
   return false;

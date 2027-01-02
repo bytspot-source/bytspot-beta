@@ -29,6 +29,8 @@ export interface LocationFormProps {
   onEdit: (edit: ProfileEdit) => void;
   onGeocode: (query: string, kind: BookableLocationKindId) => Promise<GeocodeCandidate[]>;
   onDone?: () => void;
+  /** During setup: only the address, with everything else one tap away. */
+  simple?: boolean;
 }
 
 /**
@@ -46,7 +48,9 @@ export function LocationForm({
   onEdit,
   onGeocode,
   onDone,
+  simple = false,
 }: LocationFormProps) {
+  const [more, setMore] = useState(!simple);
   const isCottage = session.seller.businessMode === 'cottage';
   const fixedKind = isCottage ? cottageKind : undefined;
   const [kind, setKind] = useState<BookableLocationKindId>(
@@ -134,7 +138,7 @@ export function LocationForm({
         <p className="vendor-muted">
           Set up as “{chosen?.label}”, which is what a {session.seller.businessMode} business gets.
         </p>
-      ) : (
+      ) : !more ? null : (
         <nav className="vendor-filters" aria-label="Location kind">
           {getBookableLocations().kinds.map((option) => (
             <button
@@ -149,12 +153,14 @@ export function LocationForm({
         </nav>
       )}
 
-      {chosen ? <p className="vendor-muted vendor-question">{chosen.question}</p> : null}
+      {chosen && more ? <p className="vendor-muted vendor-question">{chosen.question}</p> : null}
 
-      <label className="vendor-field">
-        <span>label</span>
-        <input value={label} onChange={(event) => setLabel(event.target.value)} type="text" />
-      </label>
+      {more ? (
+        <label className="vendor-field">
+          <span>label</span>
+          <input value={label} onChange={(event) => setLabel(event.target.value)} type="text" />
+        </label>
+      ) : null}
 
       <label className="vendor-field">
         {/* A visiting provider is placed but not published, so the ask is
@@ -176,9 +182,11 @@ export function LocationForm({
         <p className="vendor-muted">Used to measure your radius. It is not shown to guests.</p>
       ) : null}
 
-      <button type="button" className="vendor-button" disabled={looking || !query.trim()} onClick={() => void look()}>
-        {looking ? 'Looking…' : 'Find this address'}
-      </button>
+      {simple && pinned ? null : (
+        <button type="button" className="vendor-button" disabled={looking || !query.trim()} onClick={() => void look()}>
+          {looking ? 'Looking…' : 'Find this address'}
+        </button>
+      )}
 
       {searched && usable.length > 0 ? (
         <fieldset className="vendor-field">
@@ -227,6 +235,8 @@ export function LocationForm({
         </label>
       ) : null}
 
+      {more ? (
+        <>
       <label className="vendor-field">
         <span>phone (optional, shown to guests)</span>
         <input value={phone} onChange={(event) => setPhone(event.target.value)} type="tel" autoComplete="tel" />
@@ -235,6 +245,8 @@ export function LocationForm({
         <span>website (optional, shown to guests)</span>
         <input value={website} onChange={(event) => setWebsite(event.target.value)} type="url" inputMode="url" autoComplete="url" />
       </label>
+        </>
+      ) : null}
       {contactProblems.length ? (
         <ul className="vendor-reasons">
           {contactProblems.map((problem) => (
@@ -245,11 +257,19 @@ export function LocationForm({
         </ul>
       ) : null}
 
+      {more ? null : (
+        <button type="button" className="vendor-link" onClick={() => setMore(true)}>
+          We travel to guests, or add a phone and website
+        </button>
+      )}
+
       {/* No pin, no save. The alternative is a location that looks saved and
           cannot be published, with the reason two screens away. */}
-      <button type="button" className="vendor-button" disabled={busy || !pinned || contactProblems.length > 0} onClick={submit}>
-        Save
-      </button>
+      {simple && !pinned ? null : (
+        <button type="button" className="vendor-button" disabled={busy || !pinned || contactProblems.length > 0} onClick={submit}>
+          {simple ? 'Save my place' : 'Save'}
+        </button>
+      )}
     </>
   );
 }

@@ -39,6 +39,10 @@ export function AuthGate({ transport, children }: AuthGateProps) {
   const auth = useVendorAuth(transport);
   const [email, setEmail] = useState('');
   const [code, setCode] = useState('');
+  // A link can open straight on registering: vendor.bytspot.app/?register
+  const [registering, setRegistering] = useState(() => typeof location !== 'undefined' && new URLSearchParams(location.search).has('register'));
+  const [businessName, setBusinessName] = useState('');
+  const send = () => auth.requestCode(email, registering ? businessName : undefined);
   const { code: codeRules, steps } = vendorAuthContract();
   const step = steps.find((item) => item.id === auth.step);
 
@@ -48,7 +52,7 @@ export function AuthGate({ transport, children }: AuthGateProps) {
     <div className="vendor-shell">
       <header className="vendor-header">
         <p className="vendor-eyebrow">Bytspot vendor{VENDOR_DEMO_MODE ? ' · demo build' : ''}</p>
-        <h1>{step?.title ?? 'Sign in'}</h1>
+        <h1>{registering && auth.step === 'email' ? 'Join Bytspot free' : (step?.title ?? 'Sign in')}</h1>
         {VENDOR_DEMO_MODE ? (
           <p className="vendor-muted">
             No API attached. Any email and any {codeRules.length}-digit code signs in; use 000000 to see a refusal.
@@ -59,12 +63,25 @@ export function AuthGate({ transport, children }: AuthGateProps) {
       <main className="vendor-main">
         {auth.step === 'email' ? (
           <form
-            className="vendor-card"
+            className="vendor-card vendor-setup"
             onSubmit={(event) => {
               event.preventDefault();
-              void auth.requestCode(email);
+              void send();
             }}
           >
+            {registering ? (
+              <label className="vendor-field">
+                <span>Business name</span>
+                <input
+                  type="text"
+                  autoComplete="organization"
+                  maxLength={200}
+                  value={businessName}
+                  onChange={(event) => setBusinessName(event.target.value)}
+                  placeholder="The name guests will see"
+                />
+              </label>
+            ) : null}
             <label className="vendor-field">
               <span>Work email</span>
               <input
@@ -77,18 +94,26 @@ export function AuthGate({ transport, children }: AuthGateProps) {
               />
             </label>
             <p className="vendor-muted vendor-question">
-              We send a {codeRules.length}-digit code instead of asking for a password. A console that stores no
-              password cannot leak one.
+              {registering ? 'No card, no bank details. ' : ''}We email you a {codeRules.length}-digit code, so there is no password to remember.
             </p>
-            <button type="submit" className="vendor-chip vendor-chip-on" disabled={auth.busy || !isPlausibleEmail(email)}>
-              {auth.busy ? 'Sending…' : 'Send code'}
+            <button type="submit" className="vendor-button" disabled={auth.busy || !isPlausibleEmail(email) || (registering && businessName.trim().length < 2)}>
+              {auth.busy ? 'Sending…' : registering ? 'Continue' : 'Send code'}
             </button>
           </form>
         ) : null}
 
+        {auth.step === 'email' ? (
+          <p className="vendor-muted">
+            {registering ? 'Already on Bytspot? ' : 'New to Bytspot? '}
+            <button type="button" className="vendor-link" onClick={() => { auth.startOver(); setRegistering(!registering); }}>
+              {registering ? 'Sign in' : 'Register your business free'}
+            </button>
+          </p>
+        ) : null}
+
         {auth.step === 'code' ? (
           <form
-            className="vendor-card"
+            className="vendor-card vendor-setup"
             onSubmit={(event) => {
               event.preventDefault();
               void auth.submitCode(code);
@@ -106,7 +131,7 @@ export function AuthGate({ transport, children }: AuthGateProps) {
               />
             </label>
             <p className="vendor-muted">
-              Sent to {email}. It expires in {Math.round(codeRules.ttlSecs / 60)} minutes and works once.
+              {registering ? 'Sent' : 'If this email is on a business, we sent a code'} to {email}. It expires in {Math.round(codeRules.ttlSecs / 60)} minutes and works once.
             </p>
             <div className="vendor-demand-actions">
               <button type="submit" className="vendor-chip vendor-chip-on" disabled={auth.busy || !isWellFormedCode(code)}>
@@ -116,11 +141,14 @@ export function AuthGate({ transport, children }: AuthGateProps) {
                 type="button"
                 className="vendor-chip"
                 disabled={auth.resendAfterSecs > 0 || auth.busy}
-                onClick={() => void auth.requestCode(email)}
+                onClick={() => void send()}
               >
                 {auth.resendAfterSecs > 0 ? `Resend in ${auth.resendAfterSecs}s` : 'Resend'}
               </button>
             </div>
+            <button type="button" className="vendor-link" onClick={() => { setCode(''); auth.startOver(); }}>
+              Use a different email{registering ? '' : ', or register'}
+            </button>
           </form>
         ) : null}
 
